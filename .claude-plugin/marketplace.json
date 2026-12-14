@@ -1,0 +1,12 @@
+{
+  "name": "lodestar",
+  "owner": { "name": "Julio Guerra" },
+  "description": "Lodestar: intent-driven, proof-gated Claude Code sessions.",
+  "plugins": [
+    {
+      "name": "lodestar",
+      "source": "./",
+      "description": "Keeps every Claude Code session on its approved intent: no code before you approve it, no silent drift, and \"done\" only when a script and an independent evaluator say so."
+    }
+  ]
+}

@@ -1,0 +1,1335 @@
+#!/usr/bin/env python3
+"""Intent mode: one source of truth per branch, always enforced.
+
+Called by Claude Code hooks (session-start, prompt, pre-tool, post-tool, stop)
+and by hand (check, status, lint, approve, close). Inactive outside a git repository,
+when INTENT_MODE=off, or when the file .claude/work/OFF exists in the repository.
+
+Working files (ignored by git via .git/info/exclude):
+  <repo>/.claude/work/<branch>/INTENT.md      intent in prose (approved by the human)
+  <repo>/.claude/work/<branch>/criteria.json  verifiable criteria (approved by the human)
+  <repo>/.claude/work/<branch>/PROGRESS.md    handoff log
+  <repo>/.claude/work/<branch>/BACKLOG.md     out-of-scope ideas
+  <repo>/.claude/work/<branch>/eval.md        independent evaluator's verdict
+  <repo>/.claude/work/<branch>/.lock.json     fingerprints of the approved version
+"""
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MAX_BLOCKS = int(os.environ.get("INTENT_MAX_BLOCKS", "5"))
+MAX_TOTAL = int(os.environ.get("INTENT_MAX_TOTAL", str(4 * MAX_BLOCKS)))
+TIMEOUT = int(os.environ.get("INTENT_TEST_TIMEOUT", "900"))
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+EVALUATOR = "intent-evaluator"
+# Kit-owned state: never written by Claude, through the edit tools or the shell.
+KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log")
+SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md")
+FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human")
+REDIRECT = re.compile(r"(?<![0-9&])>>?\s*([^\s;&|<>]+)")
+WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
+                       r"\btruncate\b|\bdd\b|\bln\b|\btouch\b|\binstall\b|\bchmod\b|open\(|\.write|unlink|"
+                       r"rename|shutil|write_text|write_bytes")
+# Untracked caches that must not make a verdict stale (verify commands create them).
+NOISE = {".omc", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv",
+         "node_modules", ".DS_Store", ".coverage", ".hypothesis", ".nox"}
+HOOKS = {"session-start", "prompt", "pre-tool", "post-tool", "stop"}
+
+
+# ---------------------------------------------------------------- context
+def git(*args, cwd, env=None):
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env=env)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def current_branch(root):
+    """Branch name, stable across the first commit (unborn HEAD) and during a rebase."""
+    branch = git("symbolic-ref", "--short", "-q", "HEAD", cwd=root)   # works before the first commit
+    if branch:
+        return branch
+    gitdir = git("rev-parse", "--absolute-git-dir", cwd=root)
+    if gitdir:                       # rebase in progress: HEAD is detached, the branch is recorded here
+        for d in ("rebase-merge", "rebase-apply"):
+            try:
+                ref = (Path(gitdir) / d / "head-name").read_text().strip()
+            except OSError:
+                continue
+            if ref.startswith("refs/heads/"):
+                return ref[len("refs/heads/"):]
+    return "detached-" + (git("rev-parse", "--short", "HEAD", cwd=root) or "x")
+
+
+class Ctx:
+    def __init__(self, cwd):
+        self.root = None
+        if os.environ.get("INTENT_MODE", "").lower() == "off":
+            return
+        top = git("rev-parse", "--show-toplevel", cwd=cwd)
+        if not top:
+            return
+        root = Path(top)
+        if (root / ".claude" / "work" / "OFF").exists():
+            return
+        self.root = root
+        self.branch = current_branch(root)
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", self.branch)
+        if name != self.branch:   # "feat/x" and "feat-x" must not share a folder
+            name += "-" + hashlib.sha1(self.branch.encode()).hexdigest()[:6]
+        self.work = root / ".claude" / "work" / name
+        self.intent = self.work / "INTENT.md"
+        self.criteria = self.work / "criteria.json"
+        self.lock = self.work / ".lock.json"
+        self.eval = self.work / "eval.md"
+        self.seal = self.work / ".eval-seal"
+        self.log_file = self.work / ".hooks.log"
+        self.progress = self.work / "PROGRESS.md"
+        self.blocks = self.work / ".stop-blocks"          # restart count when the session can't be told apart
+        self.sessions = self.work / ".sessions"           # one file per session that changed something
+        self.tree_last = self.work / ".tree-last"         # tree after the last tool call, any session
+        self.needs_human = self.work / "needs-human"
+        self.askers = self.work / ".asked"                # sessions whose question is in needs-human
+
+    @property
+    def active(self):
+        return self.root is not None
+
+    def rel(self, p):
+        return str(p.relative_to(self.root))
+
+    def ensure_excluded(self):
+        gitdir = git("rev-parse", "--git-common-dir", cwd=self.root)
+        if not gitdir:
+            return
+        excl = (self.root / gitdir if not os.path.isabs(gitdir) else Path(gitdir)) / "info" / "exclude"
+        excl.parent.mkdir(parents=True, exist_ok=True)
+        content = excl.read_text() if excl.exists() else ""
+        if ".claude/work/" not in content.split():
+            with excl.open("a") as f:
+                f.write(("\n" if content and not content.endswith("\n") else "") + ".claude/work/\n")
+
+    def load_criteria(self):
+        try:
+            return json.loads(self.criteria.read_text())
+        except Exception:
+            return None
+
+    def protected_files(self):
+        files = [self.intent, self.criteria]
+        c = self.load_criteria() or {}
+        files += [self.root / p for p in c.get("protected_tests", [])]
+        spec = self.spec_file(c)
+        if spec is not None:
+            files.append(spec)
+        return files
+
+    def spec_file(self, c=None):
+        """The repository spec named by criteria.json "spec" (Spec Kit layout), or None."""
+        c = self.load_criteria() if c is None else c
+        name = (c or {}).get("spec") if isinstance(c, dict) else None
+        if not name or not isinstance(name, str):
+            return None
+        f = self.root / name
+        return None if self.spec_problem(c) else f
+
+    def spec_problem(self, c=None):
+        """Why the named spec can't be protected (outside the repository, e.g. through a symlink,
+        or not a file), or None."""
+        c = self.load_criteria() if c is None else c
+        name = (c or {}).get("spec") if isinstance(c, dict) else None
+        if not name or not isinstance(name, str):
+            return None
+        f = self.root / name
+        if not self.in_repo(f):
+            return f"the spec {name} resolves outside the repository (symlink or path): it can't be protected"
+        if f.exists() and not f.is_file():
+            return f"the spec {name} is not a file"
+        return None
+
+    def repo_specs(self):
+        """Specs already kept in the repository, Spec Kit layout."""
+        return sorted(self.root.glob("specs/*/spec.md"))
+
+    def hashes(self, requirements_only=False):
+        """Fingerprints of the source of truth. requirements_only: ignore criteria.json's "status"
+        (closing a task is not a new requirement, so it keeps the verdict; it is still fingerprinted
+        for approval, so a shell change of status is detected)."""
+        out = {}
+        for f in self.protected_files():
+            rel = self.rel(f)
+            if not f.exists():
+                out[rel] = None
+                continue
+            if not f.is_file():
+                out[rel] = "not-a-file"
+                continue
+            data = f.read_bytes()
+            if f == self.criteria and requirements_only:
+                try:
+                    d = json.loads(data)
+                    d.pop("status", None)
+                    data = json.dumps(d, sort_keys=True).encode()
+                except Exception:
+                    pass
+            out[rel] = hashlib.sha256(data).hexdigest()
+        return out
+
+    def read_lock(self):
+        try:
+            lock = json.loads(self.lock.read_text())
+            return lock if isinstance(lock.get("hashes"), dict) else None
+        except Exception:
+            return None
+
+    def relock(self, only=None):
+        """Records the approved version. only=<path>: approve that file alone (an approved edit),
+        so changes made elsewhere through the shell stay flagged. Files newly listed in
+        protected_tests start at their current content; files no longer listed are dropped."""
+        current = self.hashes()
+        lock = self.read_lock() if only else None
+        if lock is None:
+            hashes = current
+        else:
+            hashes = {k: lock["hashes"].get(k, current[k]) for k in current}
+            if "requirements" not in lock:   # upgrade a lock from an older kit version
+                req = self.hashes(requirements_only=True)
+                hashes = {k: current[k] if v == req[k] else v for k, v in hashes.items()}
+            key = self.rel(Path(only).resolve()) if self.in_repo(only) else None
+            if key in hashes:
+                hashes[key] = current[key]
+        self.lock.write_text(json.dumps({"approved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                         "hashes": hashes,
+                                         "requirements": self.hashes(requirements_only=True)},
+                                        indent=2) + "\n")
+
+    def eval_hash(self):
+        return hashlib.sha256(self.eval.read_bytes()).hexdigest() if self.eval.exists() else None
+
+    def write_seal(self):
+        """Records that the evaluator's verdict was written for this exact working tree."""
+        self.seal.write_text(json.dumps({"tree": self.tree(), "eval": self.eval_hash(),
+                                         "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
+
+    def read_seal(self):
+        try:
+            return json.loads(self.seal.read_text())
+        except Exception:
+            return None
+
+    def drop_verdict(self):
+        self.eval.unlink(missing_ok=True)
+        self.seal.unlink(missing_ok=True)
+
+    def lock_problems(self):
+        if not (self.intent.exists() and self.criteria.exists()):
+            return ["no intent written for this branch yet"]
+        if not self.lock.exists():
+            return ["intent not approved by the human yet"]
+        lock = self.read_lock()
+        if lock is None:
+            return ["approval record unreadable: the human must re-approve (intent.py approve)"]
+        expected = lock["hashes"]
+        # Locks written before "requirements" existed fingerprinted criteria without "status":
+        # compare them the same way, so upgrading the kit doesn't lock out tasks in progress.
+        current = self.hashes(requirements_only="requirements" not in lock)
+        return [f"changed without approval: {k}" for k, v in current.items() if expected.get(k) != v]
+
+    def approved(self):
+        return not self.lock_problems()
+
+    def is_protected(self, path):
+        try:
+            p = Path(path).resolve()
+        except Exception:
+            return False
+        return any(p == f.resolve() for f in self.protected_files())
+
+    def _under(self, path, base):
+        try:
+            Path(path).resolve().relative_to(base.resolve())
+            return True
+        except Exception:
+            return False
+
+    def in_repo(self, path):
+        return self._under(path, self.root)
+
+    def in_work(self, path):
+        return self._under(path, self.work)
+
+    def tree(self):
+        """Fingerprint of the working tree's content: git blob ids of tracked + untracked files
+        (.gitignore respected, working folder and common caches excluded). A commit doesn't change
+        it; editing content does. Writes nothing in the repository (no git objects)."""
+        self.ensure_excluded()
+        def z(*args):
+            out = git(*args, cwd=self.root)
+            return [x for x in (out or "").split("\0") if x]
+        index = {}
+        for entry in z("ls-files", "-s", "-z"):
+            meta, _, path = entry.partition("\t")
+            parts = meta.split()
+            if len(parts) >= 2:
+                index[path] = parts[1]
+        changed = set(z("--no-optional-locks", "diff", "--name-only", "-z"))
+        untracked = z("ls-files", "-o", "--exclude-standard", "-z")
+        paths = sorted(p for p in set(index) | set(untracked)
+                       if not any(part in NOISE or part.endswith(".pyc") for part in p.split("/")))
+        to_hash = [p for p in paths if (p in changed or p not in index) and (self.root / p).is_file()]
+        hashed = {}
+        if to_hash:
+            r = subprocess.run(["git", "hash-object", "--stdin-paths"], cwd=self.root, input="\n".join(to_hash),
+                               capture_output=True, text=True)   # without -w: nothing is written
+            hashed = dict(zip(to_hash, r.stdout.split())) if r.returncode == 0 else {}
+        h = hashlib.sha256()
+        for path in paths:
+            if path in hashed:
+                digest = hashed[path]
+            elif path in changed or path not in index:
+                digest = "missing"
+            else:
+                digest = index[path]
+            h.update(f"{path}\0{digest}\0".encode())
+        return h.hexdigest()
+
+    def unapproved(self, path):
+        """True when this protected file already differs from its approved fingerprint."""
+        try:
+            key = self.rel(Path(path).resolve())
+        except Exception:
+            return False
+        return any(p == f"changed without approval: {key}" for p in self.lock_problems())
+
+    def upgrade_lock(self):
+        """A lock from an older kit version (no "requirements"): rewrite it in the current format
+        while it still matches, so "status" is fingerprinted from now on."""
+        lock = self.read_lock()
+        if lock is not None and "requirements" not in lock and not self.lock_problems():
+            self.relock()
+
+    def is_kit_file(self, path):
+        return self.in_work(path) and Path(path).name in KIT_FILES
+
+    def log(self, event):
+        try:
+            with self.log_file.open("a") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {event}\n")
+        except OSError:
+            pass
+
+
+def script_cmd():
+    p = Path(__file__).resolve()
+    try:
+        return "python3 ~/" + str(p.relative_to(Path.home()))
+    except ValueError:
+        return f'python3 "{p}"'
+
+
+# ---------------------------------------------------------------- intent quality
+# Mechanical checks of the source of truth (ideas borrowed from Spec Kit, docs/state-of-the-art.md §5.1).
+# Text inside `backticks` or ``` fences is ignored, so an intent can quote these words.
+PLACEHOLDER = re.compile(r"\bTODO\b|\bTKTK\b|\bTBD\b|\?\?\?|"
+                         r"<(?i:placeholder|tbd|todo|fill[^>]*|\.\.\.|your [^>]*|project name)>")
+# Not "a number": list markers, criterion ids and dates.
+NOT_A_NUMBER = re.compile(r"^\s*(?:[-*]\s*)?\d+[.)]\s|\b[A-Z]{1,3}\d+\b|\b\d{4}-\d{2}-\d{2}\b")
+SPEC_LAYOUT = re.compile(r"^specs/\d{3}-[a-z0-9][a-z0-9-]*/spec\.md$")
+SIZES = ("S", "M", "L")
+VAGUE = re.compile(r"\b(fast|robust|scalable|secure|simple|easy|intuitive|efficient|user-friendly)\b", re.I)
+LARGE_SECTIONS = ("Clarifications", "Out of scope", "Edge cases")
+
+
+def strip_code(text):
+    """Removes code (fences and `spans`), keeping line numbers."""
+    text = re.sub(r"```.*?```", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    return re.sub(r"`[^`\n]*`", "", text)
+
+
+def is_large(criteria):
+    return str((criteria or {}).get("size", "S")).upper() in ("M", "L")
+
+
+def lint(intent_text, criteria_text, root=None):
+    """Returns (errors, warnings). Errors (placeholders, unreadable criteria, a spec outside the
+    repository) make check fail. root: the repository, for the spec rules."""
+    errors, warnings = [], []
+    try:
+        crit = json.loads(criteria_text) if criteria_text is not None else None
+    except Exception:
+        crit = None
+        errors.append("criteria.json is not valid JSON")
+    for name, text in (("INTENT.md", intent_text), ("criteria.json", criteria_text)):
+        if text is None:
+            continue
+        for n, line in enumerate(strip_code(text).splitlines(), 1):
+            m = PLACEHOLDER.search(line)
+            if m:
+                errors.append(f"{name}:{n}: placeholder left ({m.group(0)})")
+    seen_vague = set()
+    if intent_text is not None:
+        for n, line in enumerate(strip_code(intent_text).splitlines(), 1):
+            if re.search(r"\d", NOT_A_NUMBER.sub(" ", line)):
+                continue
+            for m in VAGUE.finditer(line):
+                w = m.group(1).lower()
+                if w not in seen_vague:
+                    seen_vague.add(w)
+                    warnings.append(f"INTENT.md:{n}: '{m.group(1)}' with no number: say how much, or how it's checked")
+    if isinstance(crit, dict):
+        ids, texts = [], []
+        for c in crit.get("criteria", []) or []:
+            cid, ctext = str(c.get("id", "?")), str(c.get("text", "")).strip().lower()
+            if cid in ids:
+                warnings.append(f"criteria.json: duplicate id {cid}")
+            if ctext and ctext in texts:
+                warnings.append(f"criteria.json: {cid} repeats another criterion's text")
+            ids.append(cid); texts.append(ctext)
+            if not str(c.get("verify") or "").strip():
+                warnings.append(f"criteria.json: {cid} has no verify (a command, or \"manual\")")
+        size = str(crit.get("size", "S")).upper()
+        if size not in SIZES:
+            warnings.append(f"criteria.json: unknown size {crit.get('size')!r} (use S, M or L); treated as small")
+        if is_large(crit) and intent_text is not None:
+            heads = [h.strip().lower() for h in re.findall(r"^#+\s*(.+)$", strip_code(intent_text), re.M)]
+            for sec in LARGE_SECTIONS:
+                if not any(h.startswith(sec.lower()) for h in heads):
+                    warnings.append(f"INTENT.md: no '## {sec}' section (expected for a medium or large task)")
+        spec = crit.get("spec")
+        if spec:
+            spec = str(spec)
+            if spec.startswith("/") or ".." in Path(spec).parts:
+                errors.append(f"criteria.json: spec {spec!r} must be a path inside the repository")
+            elif not SPEC_LAYOUT.match(spec):
+                warnings.append(f"criteria.json: spec {spec!r} doesn't follow the layout specs/<NNN>-<short-name>/spec.md")
+            if intent_text is not None and spec not in intent_text:
+                warnings.append(f"INTENT.md doesn't name the spec {spec}: point to it")
+        elif root is not None and any(Path(root).glob("specs/*/spec.md")):
+            warnings.append("this repository keeps specs (specs/*/spec.md) but criteria.json names none: "
+                            "set \"spec\" to the task's spec")
+    return errors, warnings
+
+
+def read_or_none(path):
+    try:
+        return path.read_text()
+    except Exception:
+        return None
+
+
+def trace_problems(ctx, crit):
+    """Medium/large task: trace.md must exist and name every criterion."""
+    if not is_large(crit):
+        return []
+    trace = ctx.work / "trace.md"
+    if not trace.exists():
+        return [f"no {ctx.rel(trace)}: write the consistency map (criterion → code → proof) before the evaluator"]
+    text = trace.read_text()
+    missing = [str(c.get("id")) for c in crit.get("criteria", []) or []
+               if not re.search(r"\b" + re.escape(str(c.get("id"))) + r"\b", text)]
+    return [f"{ctx.rel(trace)} leaves out: {', '.join(missing)}"] if missing else []
+
+
+def prospective(path, data):
+    """Content of the file after this edit-tool call, or None if it can't be computed."""
+    ti = data.get("tool_input") or {}
+    tool = data.get("tool_name")
+    if tool == "Write":
+        return ti.get("content")
+    cur = read_or_none(Path(path))
+    if cur is None:
+        return None
+    edits = [ti] if tool == "Edit" else (ti.get("edits") or [] if tool == "MultiEdit" else None)
+    if edits is None:
+        return None
+    for e in edits:
+        old, new = e.get("old_string"), e.get("new_string")
+        if old is None or new is None or old not in cur:
+            return None
+        cur = cur.replace(old, new) if e.get("replace_all") else cur.replace(old, new, 1)
+    return cur
+
+
+def newly_locked(ctx, criteria_text):
+    """Files this criteria.json version newly protects that already have content: approving it
+    locks that content too, so the human must read them, not only the criteria."""
+    try:
+        new = json.loads(criteria_text or "")
+    except Exception:
+        return []
+    old = ctx.load_criteria() or {}
+    def named(c):
+        out = set(c.get("protected_tests", []) or []) if isinstance(c, dict) else set()
+        if isinstance(c, dict) and isinstance(c.get("spec"), str):
+            out.add(c["spec"])
+        return out
+    out = []
+    for rel in sorted(named(new) - named(old)):
+        f = ctx.root / rel
+        if f.is_file() and f.stat().st_size:
+            out.append(f"approving this also locks the current content of {rel}: read that file first")
+    return out
+
+
+def quality_note(ctx, path, data):
+    """Lint of the version being approved, for the approval prompt."""
+    target = Path(path).resolve()
+    if target not in (ctx.intent.resolve(), ctx.criteria.resolve()):
+        return ""
+    new = prospective(path, data)
+    if new is None:
+        return ""
+    intent = new if target == ctx.intent.resolve() else read_or_none(ctx.intent)
+    criteria = new if target == ctx.criteria.resolve() else read_or_none(ctx.criteria)
+    errors, warnings = lint(intent, criteria, ctx.root)
+    if target == ctx.criteria.resolve():
+        warnings = newly_locked(ctx, criteria) + warnings
+    if not errors and not warnings:
+        return " Quality check of this version: no finding."
+    items = [f"✗ {e}" for e in errors] + [f"• {w}" for w in warnings]
+    return " Quality check of this version: " + " | ".join(items[:8]) + (" | …" if len(items) > 8 else "")
+
+
+# ---------------------------------------------------------------- verification
+def progress_to_stderr(msg):
+    """CLI progress: check and close can run for minutes (every verify command) and must not look stuck.
+    stderr keeps the report on stdout unchanged; flushed so each line shows as it happens."""
+    sys.stderr.write(msg + "\n")
+    sys.stderr.flush()
+
+
+def check(ctx, progress=None):
+    """Returns (done, report). `progress` (CLI only, never the hooks) is told what runs as it runs."""
+    say = progress or (lambda msg: None)
+    lines, ok = [], True
+    probs = ctx.lock_problems()
+    if probs:
+        return False, "FAILED — intent:\n" + "\n".join("  ✗ " + p for p in probs)
+    c = ctx.load_criteria()
+    errors, _ = lint(read_or_none(ctx.intent), read_or_none(ctx.criteria), ctx.root)
+    spec = ctx.spec_file(c)
+    if ctx.spec_problem(c):
+        errors.append(ctx.spec_problem(c))
+    elif spec is not None and not spec.exists():
+        errors.append(f"the spec named in criteria.json is missing: {ctx.rel(spec)}")
+    for e in errors:
+        ok = False
+        lines.append(f"✗ intent quality: {e} (run {script_cmd()} lint)")
+    for crit in c.get("criteria", []):
+        cmd = crit.get("verify", "manual")
+        if cmd == "manual":
+            lines.append(f"• {crit['id']} {crit['text']} — manual check (by the evaluator)")
+            continue
+        say(f"  {crit['id']} running: {cmd}")
+        started = time.monotonic()
+        try:
+            r = subprocess.run(cmd, shell=True, cwd=ctx.root, capture_output=True, text=True, timeout=TIMEOUT)
+            passed, out = r.returncode == 0, (r.stdout + r.stderr)
+        except subprocess.TimeoutExpired:
+            passed, out = False, f"timed out ({TIMEOUT} s)"
+        ok &= passed
+        say(f"  {'✓' if passed else '✗'} {crit['id']} ({time.monotonic() - started:.1f} s)")
+        lines.append(f"{'✓' if passed else '✗'} {crit['id']} {crit['text']}")
+        if not passed:
+            lines += ["    " + l for l in out.strip().splitlines()[-12:]]
+    for t in trace_problems(ctx, c):
+        ok = False
+        lines.append(f"✗ consistency pass: {t}")
+    if not ctx.eval.exists():
+        ok = False
+        lines.append("✗ no verdict from the independent evaluator yet (intent-evaluator agent)")
+    else:
+        first = ctx.eval.read_text().strip().splitlines()[:1]
+        if first != ["VERDICT: PASS"]:
+            ok = False
+            lines.append(f"✗ evaluator verdict: FAIL (see {ctx.rel(ctx.eval)})")
+        elif not (seal := ctx.read_seal()) or seal.get("eval") != ctx.eval_hash():
+            ok = False
+            lines.append("✗ PASS verdict not recorded by the intent-evaluator agent: run it again")
+        elif seal.get("tree") != ctx.tree():
+            ok = False
+            lines.append("✗ PASS verdict is stale: the code changed since, run the evaluator again")
+        else:
+            lines.append("✓ independent evaluator: PASS")
+    lines.append("EVERYTHING MATCHES THE INTENT." if ok else "NOT DONE.")
+    return ok, "\n".join(lines)
+
+
+def state_summary(ctx):
+    if not ctx.intent.exists():
+        return "missing (write it before coding)"
+    probs = ctx.lock_problems()
+    return "approved" if not probs else "NOT approved — " + "; ".join(probs)
+
+
+# ---------------------------------------------------------------- hooks
+def specs_note(ctx):
+    specs = ctx.repo_specs()
+    if specs:
+        shown = ", ".join(ctx.rel(f) for f in specs[:10]) + (" …" if len(specs) > 10 else "")
+        return (f"This repository keeps specs (Spec Kit layout): {shown}. Name the task's spec in criteria.json "
+                "\"spec\" (an existing one, or a new specs/<NNN>-<short-name>/spec.md with the next number). "
+                "That spec holds the prose requirements and is approved like INTENT.md; INTENT.md points to it "
+                "and keeps Clarifications and Decisions. It stays in the repository at close.")
+    return ("This repository keeps no specs: keep the requirements in the working folder only, and write nothing "
+            "else to the repository for them. Only if the human decides to start keeping specs here: record that "
+            "decision in INTENT.md, write the spec to specs/001-<short-name>/spec.md, and name it in "
+            "criteria.json \"spec\".")
+
+
+def hook_session_start(ctx, data):
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    ctx.ensure_excluded()
+    ctx.log(f"session-start source={data.get('source', '?')} session={(session_key(data) or 'unknown')[:8]}")
+    out = [(HERE / "METHOD.md").read_text().replace("{WORK}", ctx.rel(ctx.work)).replace("{SCRIPT}", script_cmd()),
+           f"\n## State for branch \"{ctx.branch}\"",
+           f"Working folder: {ctx.rel(ctx.work)}/",
+           f"Intent: {state_summary(ctx)}"]
+    for f, title in [(ctx.intent, "INTENT.md"), (ctx.criteria, "criteria.json")]:
+        if f.exists():
+            out += [f"\n### {title} (version in force)", f.read_text()]
+    out += ["\n### Specs in this repository", specs_note(ctx)]
+    spec = ctx.spec_file()
+    if spec is not None and spec.exists():
+        out += [f"\n### {ctx.rel(spec)} (spec in force)", spec.read_text()]
+    if ctx.progress.exists():
+        out += ["\n### PROGRESS.md (tail)", "\n".join(ctx.progress.read_text().splitlines()[-30:])]
+    print("\n".join(out))
+
+
+# Prompts Claude Code injects by itself (background task done, other sessions, CI):
+# they are not the human answering, so they must not reset the Stop gate.
+AUTOMATED_PROMPT = re.compile(r"\s*<(task-notification|side-sessions-event|ci-monitor-event)\b")
+
+
+def hook_prompt(ctx, data):
+    if AUTOMATED_PROMPT.match(data.get("prompt") or ""):
+        ctx.log("prompt automated (needs-human kept)")
+        return
+    sync_askers(ctx)
+    ctx.blocks.unlink(missing_ok=True)   # a message from the human resets the restart count...
+    own = session_file(ctx, data)
+    if own and own.exists():
+        own.write_text("{}")
+    # ...but needs-human stays until the session acts on the answer (its next change, see note_change):
+    # a question-and-answer turn must not be blocked by Stop.
+    print(f"[Intent mode] Branch \"{ctx.branch}\", intent: {state_summary(ctx)}. "
+          f"If this message adds, removes or changes a requirement, first update "
+          f"{ctx.rel(ctx.work)}/INTENT.md and criteria.json (the human will approve) before coding. "
+          f"Otherwise, keep working from the version in force.")
+
+
+def decide(decision, reason):
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                             "permissionDecision": decision,
+                                             "permissionDecisionReason": reason}}))
+    sys.exit(0)
+
+
+def tool_path(ctx, data):
+    ti = data.get("tool_input", {})
+    path = ti.get("file_path") or ti.get("notebook_path")
+    if path and not os.path.isabs(path):
+        path = os.path.join(data.get("cwd") or str(ctx.root), path)
+    return path
+
+
+NO_PROMPT_MODES = {"bypassPermissions", "dontAsk"}
+
+
+def no_prompts(data):
+    """True when the session's permission mode skips approval prompts: an "ask" would not reach the human."""
+    return data.get("permission_mode") in NO_PROMPT_MODES
+
+
+def is_evaluator(data):
+    agent = str(data.get("agent_type") or "")
+    return agent == EVALUATOR or agent.endswith(":" + EVALUATOR)
+
+
+def hook_pre_tool(ctx, data):
+    tool = data.get("tool_name")
+    if tool == "Bash":
+        return pre_bash(ctx, data)
+    if tool not in EDIT_TOOLS:
+        return
+    path = tool_path(ctx, data)
+    if not path or not ctx.in_repo(path):
+        return
+    if ctx.is_kit_file(path):
+        ctx.log(f"deny kit-file {Path(path).name}")
+        decide("deny", "Intent mode: this file is kept by the kit itself; never write it.")
+    if Path(path).resolve() == ctx.eval.resolve():
+        if is_evaluator(data):
+            return
+        ctx.log("deny eval-by-main-session")
+        decide("deny", "Intent mode: only the intent-evaluator agent writes the verdict. Run that agent.")
+    if ctx.is_protected(path) and no_prompts(data):
+        ctx.log(f"deny protected-in-{data.get('permission_mode')} {ctx.rel(Path(path).resolve())}")
+        decide("deny", "Intent mode: this permission mode skips approval prompts, so the source of truth "
+                       "can't be changed now. Ask the human to switch to a mode with prompts (or to edit "
+                       "it themselves and run intent.py approve).")
+    if ctx.is_protected(path):
+        ctx.log(f"ask protected {ctx.rel(Path(path).resolve())}")
+        warn = ("WARNING: this file ALREADY contains changes made outside an approved edit (e.g. through "
+                "the shell); approving now approves them too: read the whole file first. "
+                if ctx.lock.exists() and ctx.unapproved(path) else "")
+        decide("ask", warn + "Intent mode: this changes the source of truth (intent, criteria or an "
+                      "acceptance test). Approve only if it really reflects your intent."
+               + quality_note(ctx, path, data))
+    if ctx.rel(Path(path).resolve()) in SETTINGS_FILES:
+        ctx.log(f"ask settings {ctx.rel(Path(path).resolve())}")
+        decide("ask", "Intent mode: this repository's Claude Code settings decide which hooks run, the "
+                      "kit's included. Approve only if you asked for this change.")
+    if Path(path).resolve() == ctx.needs_human.resolve():
+        sync_askers(ctx)
+        askers = read_askers(ctx)
+        others = (askers or set()) - {session_key(data)}
+        if tool == "Write" and question_pending(ctx) and (askers is None or others):
+            ctx.log("deny needs-human overwrite")
+            decide("deny", "Intent mode: needs-human already holds a question that isn't this session's: "
+                           "add yours with Edit (append), don't overwrite it.")
+        try:
+            (ctx.work / ".asked-before").write_text(json.dumps(   # what stood before this session's write
+                {"pending": question_pending(ctx), "askers": sorted(askers) if askers is not None else None}))
+        except OSError:
+            pass
+    if ctx.in_work(path):
+        return   # log, backlog, needs-human: free to edit
+    if not ctx.approved():
+        ctx.log(f"deny code-before-approval {ctx.rel(Path(path).resolve())}")
+        decide("deny", "Intent mode: " + "; ".join(ctx.lock_problems()) + ". Before changing any code, "
+               f"write {ctx.rel(ctx.work)}/INTENT.md and criteria.json (format in the intent mode "
+               "instructions) and get them approved by the human.")
+
+
+def pre_bash(ctx, data):
+    """Best effort against shell writes to the source of truth and the kit's state. Reads are allowed.
+    Detection by fingerprint and the verdict seal remain the safety net."""
+    cmd = str((data.get("tool_input") or {}).get("command") or "")
+    def deny(tag, msg):
+        ctx.log(f"deny bash-{tag}")
+        decide("deny", "Intent mode: " + msg)
+    if (re.search(r"intent\.py\b.*\bapprove\b", cmd, re.S)
+            or re.search(r"(env\s+(-\S+\s+)*-u\s*|unset\s+)CLAUDECODE\b", cmd)):
+        deny("approve", "approving the intent is the human's job, in their own terminal.")
+    if re.search(r"\bpython[\d.]*\s+(\"[^\"]*|'[^']*|\S*)intent\.py[\"']?\s+close\b", cmd):
+        deny("close", "closing the task is the human's job: ask them to run it "
+             f"(`! {script_cmd()} close --yes` in Claude Code, or without --yes in a terminal).")
+    if re.search(r"\bpython", cmd) and re.search(r"relock|write_seal|upgrade_lock", cmd):
+        deny("kit-state", "the kit's state is never changed through the shell.")
+    sensitive = SOURCE_FILES + KIT_FILES
+    work_paths = re.findall(r"\.claude/work[^\s;&|'\"]*", cmd)
+    risky_paths = [w for w in work_paths if not w.endswith(FREE_FILES)]
+    for target in REDIRECT.findall(cmd):
+        if target.endswith(sensitive) or ("/OFF" in target) or \
+                (".claude/work" in target and any(c in target for c in "*?[")):
+            deny("redirect", "change INTENT.md / criteria.json only with the edit tools (the human "
+                 "approves); eval.md is written by the intent-evaluator agent; the kit's files are its own.")
+    if WRITE_CMD.search(cmd) and (any(n in cmd for n in sensitive) or risky_paths):
+        deny("write", "this command would change the source of truth, the verdict, the kit's state or the "
+             "working folder. Use the edit tools for INTENT.md / criteria.json; read files with Read.")
+
+
+def session_key(data):
+    """A short, filesystem-safe id for the hook's session (subagents carry their parent's session_id)."""
+    sid = data.get("session_id")
+    return hashlib.sha256(str(sid).encode()).hexdigest()[:16] if sid else None
+
+
+def session_file(ctx, data):
+    k = session_key(data)
+    return ctx.sessions / k if k else None
+
+
+def holds(ctx, data):
+    """Is this session held to the task's done check by the Stop hook? Only sessions that changed something
+    for the task are. Without a session id (older Claude Code), or for a task started before sessions were
+    tracked, every session is held, as before."""
+    own = session_file(ctx, data)
+    if own is None or not ctx.sessions.is_dir():
+        return True
+    return own.exists()
+
+
+def note_change(ctx, data, why):
+    """This session changed code or the source of truth: from now on Stop holds it, and a pending
+    needs-human question counts as answered (the session acted on it)."""
+    own = session_file(ctx, data)
+    if own and not own.exists():
+        ctx.sessions.mkdir(parents=True, exist_ok=True)
+        own.write_text("{}")
+        ctx.log(f"session {own.name[:8]} works on the task ({why})")
+    sync_askers(ctx)
+    if not question_pending(ctx):
+        return
+    askers = read_askers(ctx)
+    key = session_key(data)
+    if askers is None or key is None or "*" in askers:   # unknown asker: any change counts, as before
+        clear_question(ctx)
+    elif key in askers:
+        askers.discard(key)
+        if askers:   # another session's question is still waiting: only this one is answered
+            write_askers(ctx, askers)
+            ctx.log(f"session {key[:8]}'s question answered; others still pending")
+        else:
+            clear_question(ctx)
+
+
+def question_hash(ctx):
+    try:
+        return hashlib.sha256(ctx.needs_human.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def read_askers(ctx):
+    """The sessions whose question is in needs-human, or None when unknown (written by hand, through the
+    shell, or before this was tracked). "*" stands for a question nobody can be told apart for: anything
+    written there since the kit last recorded it (by the human, or through the shell) counts as "*"."""
+    if not question_pending(ctx):
+        return None
+    try:
+        rec = json.loads(ctx.askers.read_text())
+        askers = set(rec["askers"])
+    except Exception:
+        return None
+    if rec.get("hash") != question_hash(ctx):
+        askers.add("*")
+    return askers
+
+
+def sync_askers(ctx):
+    """Forget askers once the question is gone (deleted or emptied), so a stale entry never hands a
+    session back later; fold an unrecorded change of the file into "*"."""
+    if not ctx.askers.exists():
+        return
+    if not question_pending(ctx):
+        ctx.askers.unlink(missing_ok=True)
+        return
+    askers = read_askers(ctx)
+    if askers is not None:
+        ctx.askers.write_text(json.dumps({"askers": sorted(askers), "hash": question_hash(ctx)}))
+
+
+def write_askers(ctx, askers):
+    ctx.askers.write_text(json.dumps({"askers": sorted(askers), "hash": question_hash(ctx)}))
+
+
+def add_asker(ctx, data, before=None):
+    """Record this session as asking. `before`: the askers as they stood before its write (from pre-tool),
+    so a question written by hand just before stays "*" rather than being taken for this session's."""
+    askers = set(before if before is not None else (read_askers(ctx) or set()))
+    askers.add(session_key(data) or "*")
+    write_askers(ctx, askers)
+
+
+def clear_question(ctx):
+    ctx.needs_human.unlink(missing_ok=True)
+    ctx.askers.unlink(missing_ok=True)
+    ctx.log("needs-human cleared: the session acted on the answer")
+
+
+def asked_by(ctx, data):
+    """Does the pending question hand this session back? Yes if it asked it, or if the asker is unknown."""
+    if not question_pending(ctx):
+        return False
+    askers = read_askers(ctx)
+    return askers is None or "*" in askers or session_key(data) is None or session_key(data) in askers
+
+
+def remember_tree(ctx):
+    try:
+        tree = ctx.tree()
+        ctx.tree_last.write_text(tree)
+        return tree
+    except OSError:
+        return None
+
+
+def hook_post_tool(ctx, data):
+    if data.get("tool_name") == "Bash":   # a shell command that changed the code counts as a change
+        try:
+            before = ctx.tree_last.read_text().strip()
+        except OSError:
+            before = None
+        after = remember_tree(ctx)
+        if before and after and before != after:
+            note_change(ctx, data, "shell change")
+        return
+    path = tool_path(ctx, data)
+    if data.get("tool_name") not in EDIT_TOOLS or not path or not ctx.in_repo(path):
+        return
+    if Path(path).resolve() == ctx.eval.resolve() and is_evaluator(data):
+        ctx.write_seal()
+        ctx.log("verdict sealed: " + " ".join(ctx.eval.read_text().split()[:2]))
+        return
+    resolved = Path(path).resolve()
+    free = resolved.parent == ctx.work.resolve() and resolved.name in FREE_FILES
+    if not free:
+        note_change(ctx, data, f"edited {ctx.rel(resolved)}")
+        remember_tree(ctx)
+    elif resolved.name == "needs-human":
+        try:
+            snap = json.loads((ctx.work / ".asked-before").read_text())
+            (ctx.work / ".asked-before").unlink()
+            before = (set(snap["askers"]) if snap.get("askers") is not None
+                      else {"*"} if snap.get("pending") else set())   # an untracked question stays "*"
+        except Exception:
+            before = None
+        if question_pending(ctx):
+            add_asker(ctx, data, before)
+        else:
+            sync_askers(ctx)
+    if ctx.is_protected(path) and not no_prompts(data):
+        before = (ctx.read_lock() or {}).get("requirements")
+        ctx.relock(only=path)              # the human just approved this file ("ask" permission)
+        ctx.log(f"approved {ctx.rel(Path(path).resolve())}")
+        if before != ctx.hashes(requirements_only=True):   # new requirements: old verdict is void
+            ctx.drop_verdict()
+
+
+def only_subagents(tasks):
+    """True when every background task is a subagent. Shells, monitors or an unknown format: False,
+    so a dev server left running doesn't switch the gate off."""
+    if not isinstance(tasks, list) or not tasks:
+        return False
+    for t in tasks:
+        kind = str((t.get("type") or t.get("kind") or "") if isinstance(t, dict) else "").lower()
+        if "agent" not in kind:
+            return False
+    return True
+
+
+def question_pending(ctx):
+    """A question for the human is pending: needs-human exists and isn't empty (emptied = answered)."""
+    try:
+        return bool(ctx.needs_human.read_text(errors="replace").strip())
+    except OSError:
+        return ctx.needs_human.exists()   # unreadable: count it as pending, never as answered
+
+
+def read_blocks(path):
+    try:
+        b = json.loads(path.read_text())
+        if isinstance(b, dict):
+            return int(b["n"]), b.get("tree"), int(b.get("total", b["n"]))
+        return int(b), None, int(b)
+    except Exception:
+        return 0, None, 0
+
+
+def hook_stop(ctx, data):
+    sync_askers(ctx)
+    if not ctx.lock.exists() or asked_by(ctx, data):
+        return
+    c = ctx.load_criteria()
+    if c is not None and c.get("status") == "done" and ctx.approved():
+        return
+    if not holds(ctx, data):   # e.g. a /btw side chat or a second terminal that only reads
+        ctx.log(f"stop allowed: session {session_key(data)[:8]} changed nothing for the task")
+        print(json.dumps({"systemMessage": f"[Intent mode] This session changed nothing for the task on branch "
+                                           f"\"{ctx.branch}\", so it is not held to its done check."}))
+        return
+    if only_subagents(data.get("background_tasks")):
+        ctx.log("stop allowed: background subagent still running")
+        return   # e.g. the evaluator is running: Claude Code resumes the session when it finishes
+    own = session_file(ctx, data)
+    counter = own if own is not None and ctx.sessions.is_dir() else ctx.blocks   # per session when it can be told apart
+    if c is None:
+        ok, report = False, f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed)."
+    else:
+        ok, report = check(ctx)
+    def reset():
+        if counter is ctx.blocks:
+            ctx.blocks.unlink(missing_ok=True)
+        else:
+            counter.write_text("{}")   # the file stays: the session keeps being held
+    if ok:
+        reset()
+        return
+    n, last_tree, total = read_blocks(counter)
+    tree = ctx.tree()
+    n = 1 if last_tree is not None and tree != last_tree else n + 1   # progress resets the count...
+    total += 1                                                       # ...but not the total
+    if n > MAX_BLOCKS or total > MAX_TOTAL:
+        why = (f"{MAX_BLOCKS} restarts without progress" if n > MAX_BLOCKS
+               else f"{MAX_TOTAL} restarts since your last message")
+        pending = question_pending(ctx)
+        before = (read_askers(ctx) or {"*"}) if pending else set()   # who had asked, before the kit's own write
+        previous = ctx.needs_human.read_text(errors="replace") if pending else ""
+        ctx.needs_human.write_text(previous + f"Stopped after {why}.\n\n{report}\n")
+        add_asker(ctx, data, before)
+        reset()
+        ctx.log("stop handed back to the human")
+        return
+    counter.write_text(json.dumps({"n": n, "tree": tree, "total": total}))
+    bg = data.get("background_tasks")
+    kinds = ",".join(str(t.get("type") or t.get("kind") or "?") if isinstance(t, dict) else type(t).__name__
+                     for t in bg) if isinstance(bg, list) else type(bg).__name__
+    ctx.log(f"stop-block {n}/{MAX_BLOCKS} background={kinds or 'none'}")
+    sys.stderr.write(f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
+                     "Keep going until everything matches. If you need a decision from the human "
+                     "(ambiguity, a criterion that looks wrong), write the question in "
+                     f"{ctx.rel(ctx.needs_human)} and in PROGRESS.md, ask it, then stop.\n")
+    sys.exit(2)
+
+
+# ---------------------------------------------------------------- manual commands
+BACKLOG_TAG = re.compile(r"\[(kept:\s*[^\]\s][^\]]*|dropped|done)\]\s*$", re.I)   # at the end of the item's line
+LIST_ITEM = re.compile(r"^( *)(?:[-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?$")
+
+
+def unsettled_backlog(ctx):
+    """What close would lose: top-level BACKLOG.md items with no [kept: <where>], [dropped] or [done] tag at the end
+    of their line, plus any text outside a list item. Top level = the smallest indent used by list items (any
+    Markdown marker: -, *, +, 1., 1)); deeper items and indented lines belong to the item above. A BACKLOG.md that
+    exists but can't be read counts as pending: the backlog is never deleted unseen."""
+    path = ctx.work / "BACKLOG.md"
+    if not path.exists() and not path.is_symlink():
+        return []
+    try:
+        if not path.is_file():
+            raise OSError("not a regular file")
+        text = path.read_text(encoding="utf-8", errors="replace").lstrip("﻿")
+    except OSError as e:
+        return [f"(BACKLOG.md can't be read: {e}; check it by hand, then fix or delete it)"]
+    pending = []
+    for comment in re.findall(r"<!--(.*?)-->", text, flags=re.S):   # hidden when rendered, but still an idea
+        if comment.strip():
+            pending.append(f"(text inside an HTML comment) {' '.join(comment.split())}")
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)   # then parse the rest; text around comments stays
+    if "<!--" in text:   # an unclosed comment would hide everything after it
+        pending.append("(an HTML comment is never closed: everything after <!-- would be lost)")
+    lines = [l.replace("\t", "    ").rstrip() for l in text.splitlines()]
+    top = min((len(m.group(1)) for l in lines if (m := LIST_ITEM.match(l))), default=0)
+    owner = False   # is there a top-level item with text right above, that deeper lines belong to?
+    for l in lines:
+        s = l.strip()
+        if not s:
+            continue
+        if re.match(r"#{1,6}(\s|$)", s):   # a real heading: a section title, not an item; it ends the item above
+            owner = False
+            continue
+        m = LIST_ITEM.match(l)
+        indent = len(l) - len(l.lstrip(" "))
+        if m and indent == top:
+            body = (m.group(2) or "").strip()
+            owner = bool(body)   # an empty bullet owns nothing: lines under it stand on their own
+            if body and not BACKLOG_TAG.search(l):
+                pending.append(body)
+        elif indent > top and owner:
+            continue   # detail or sub-item of the top-level item above, decided with it
+        else:
+            pending.append(f"(not under a decided top-level item) {s}")
+            owner = False
+    return pending
+
+
+def cmd_close(ctx, yes):
+    progress_to_stderr("Running the checks before closing (every verify command; this can take a few minutes)...")
+    ok, report = check(ctx, progress_to_stderr)
+    print(report)
+    if not ok and "--force" not in sys.argv:
+        sys.exit("\nNot compliant: close refused (add --force to close anyway).")
+    pending = unsettled_backlog(ctx)   # never bypassed, not even by --force: the backlog is never lost silently
+    if pending or question_pending(ctx):
+        why = []
+        if pending:
+            why.append(f"{len(pending)} item(s) in {ctx.rel(ctx.work)}/BACKLOG.md have no decision yet:\n"
+                       + "\n".join(f"  - {p[:100]}" for p in pending)
+                       + "\nRun /finish: Claude asks where each goes, then tags it [kept: <where>], [dropped] or [done].")
+        if question_pending(ctx):
+            why.append(f"A question is still pending in {ctx.rel(ctx.needs_human)}: once it is answered, "
+                       "Claude empties that file (or delete it yourself).")
+        sys.exit("\nClose refused, so nothing is lost:\n" + "\n".join(why))
+    if not yes:
+        if not sys.stdin.isatty():   # e.g. a `!` command in Claude Code: nobody can type YES
+            sys.exit(f"\nNo terminal to type YES here: run it again with --yes to delete {ctx.rel(ctx.work)}/ "
+                     f"(for example `! {script_cmd()} close --yes` in Claude Code).")
+        try:
+            answer = input(f"\nDelete {ctx.rel(ctx.work)}/ ? Type YES: ")
+        except EOFError:
+            answer = ""
+        if answer.strip() != "YES":
+            sys.exit("Cancelled.")
+    shutil.rmtree(ctx.work)
+    for d in (ctx.work.parent, ctx.work.parent.parent):   # .claude/work, then .claude, if left empty
+        try:
+            d.rmdir()
+        except OSError:
+            break
+    print("Working folder deleted.")
+
+
+HOOK_EVENTS = {"session-start": "SessionStart", "prompt": "UserPromptSubmit", "pre-tool": "PreToolUse",
+               "post-tool": "PostToolUse", "stop": "Stop"}
+SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
+
+
+PLUGIN = "lodestar"
+PLUGIN_AWARE = "def plugin_" + "copy(ctx):"   # a copy of this script that knows the plugin (built, so this line doesn't match)
+
+
+def config_dir():
+    """Claude Code's config folder. The plugin's copy takes it from its own install path
+    (<config>/plugins/cache/...), so an environment variable can't point it at another folder."""
+    parts = Path(__file__).resolve().parts
+    for i in range(len(parts) - 1):
+        if parts[i] == "plugins" and parts[i + 1] == "cache" and i > 0:
+            return Path(*parts[:i])
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def is_plugin_copy():
+    parts = Path(__file__).resolve().parts
+    return any(parts[i] == "plugins" and parts[i + 1] == "cache" for i in range(len(parts) - 1))
+
+
+def registered(cmd, script):
+    """Does the user's settings.json run this hook with that copy of the script?"""
+    runs = re.compile(r'python[\d.]*\s+(?:"([^"]*/intent-mode/intent\.py)"|(\S*/intent-mode/intent\.py))\s+'
+                      + re.escape(cmd) + r"(\s|$)")
+    settings = read_json(config_dir() / "settings.json") or {}
+    for entry in (settings.get("hooks") or {}).get(HOOK_EVENTS[cmd]) or []:
+        for h in (entry.get("hooks") or []) if isinstance(entry, dict) else []:
+            m = runs.search(str((h or {}).get("command") or ""))
+            if m:
+                other = Path(os.path.expanduser(m.group(1) or m.group(2)))
+                if other.is_file() and (script is None or other.resolve() == script):
+                    return other.resolve()
+    return None
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except Exception:
+        return None
+
+
+def plugin_copy(ctx):
+    """The installed Lodestar plugin's copy of this script, if the plugin is installed and enabled for this
+    repository: enabled in the user's settings and not disabled by the repository's own settings (which
+    take precedence). None otherwise."""
+    key = None
+    for k, entries in ((read_json(config_dir() / "plugins" / "installed_plugins.json") or {}).get("plugins")
+                       or {}).items():
+        if k.split("@")[0] == PLUGIN:
+            for e in entries if isinstance(entries, list) else []:
+                script = Path(str(e.get("installPath") or "")) / "intent-mode" / "intent.py"
+                if e.get("installPath") and script.is_file():
+                    key, path = k, script
+    if key is None:
+        return None
+    enabled = None
+    for settings in (config_dir() / "settings.json", Path(ctx.root) / ".claude" / "settings.json",
+                     Path(ctx.root) / ".claude" / "settings.local.json"):   # lowest to highest precedence
+        value = ((read_json(settings) or {}).get("enabledPlugins") or {}).get(key)
+        if isinstance(value, bool):
+            enabled = value
+    return path.resolve() if enabled else None
+
+
+def shadowed(ctx, cmd):
+    """Why this copy of the kit steps aside for this hook, so each hook runs once; None if it runs.
+    - A repository's own copy (run by its .claude/settings.json, as in the kit's own repository) steps aside
+      when the Lodestar plugin is enabled, or when the old user-level install runs this same hook.
+    - The old user-level install (~/.claude/intent-mode) steps aside when the plugin is enabled.
+    The plugin's copy never steps aside, so nothing written in a repository can silence it this way."""
+    try:
+        here = Path(__file__).resolve()
+        root = Path(ctx.root).resolve()
+        legacy = (config_dir() / "intent-mode" / "intent.py").resolve()
+        plugin = plugin_copy(ctx)
+        if is_plugin_copy():
+            # The plugin never steps aside for anything a repository writes. Only an old user-level install
+            # that predates the plugin (it can't step aside itself) makes it wait, until migrate.sh runs.
+            if legacy.is_file() and PLUGIN_AWARE not in legacy.read_text(errors="replace") \
+                    and registered(cmd, legacy):
+                return ("old-install: the old copy-based install in your user settings runs this hook, so Lodestar "
+                        "waits: run migrate.sh from a clone of the Lodestar repository, then restart Claude Code")
+            return None
+        if here == legacy and plugin and plugin != here:
+            return "the old user-level install steps aside: the Lodestar plugin runs the hooks (run migrate.sh)"
+        if here != (root / "intent-mode" / "intent.py").resolve() or not here.is_relative_to(root):
+            return None   # not the repository's own copy (a symlink out of the repository doesn't count)
+        if plugin and plugin != here:
+            return "repository's own copy of the kit steps aside: the Lodestar plugin runs the hooks"
+        other = registered(cmd, None)
+        if other and other != here:
+            return "repository's own copy of the kit steps aside: the user-level install runs the hooks"
+        return None
+    except Exception:
+        return None
+
+
+DEDUPE_WINDOW = 1.5   # seconds: two registrations of the kit get the same event within milliseconds
+
+
+def dedupe_marker(cmd, raw):
+    """Claim this exact hook event. Returns (True, marker) for the first copy of the kit to get it,
+    (False, marker) for a second registration that got the same event (e.g. `claude --plugin-dir .` in
+    Lodestar's own repository, whose settings also run its copy), (True, None) when deduplication is off
+    or fails. Markers live in the system temp folder, never in the repository."""
+    if os.environ.get("INTENT_DEDUPE", "on").lower() == "off" or is_plugin_copy():
+        return True, None   # the installed plugin never defers to a marker: anyone could plant one
+    try:
+        folder = Path(tempfile.gettempdir()) / "lodestar-hooks"
+        folder.mkdir(exist_ok=True)
+        now = time.time()
+        for old in folder.iterdir():
+            try:
+                age = now - old.stat().st_mtime
+                if age > 86400 or (age > 3600 and old.suffix != ".lock"):
+                    old.unlink()
+            except OSError:
+                pass
+        import fcntl
+        marker = folder / hashlib.sha256(f"{cmd}\0{raw}".encode()).hexdigest()[:32]
+        with open(marker.with_suffix(".lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)   # check-and-claim is atomic between copies
+            try:
+                if time.time() - os.stat(marker).st_mtime <= DEDUPE_WINDOW:
+                    return False, marker
+            except FileNotFoundError:
+                pass
+            tmp = marker.with_suffix(f".{os.getpid()}")
+            tmp.write_text(json.dumps({"pid": os.getpid()}))
+            os.replace(tmp, marker)   # a stale marker of the same event long ago: a new delivery
+            return True, marker
+    except Exception:
+        return True, None
+
+
+def replay(marker):
+    """Second registration: wait for the first copy's result and give exactly the same answer, so a Stop
+    is never let through by the duplicate. Returns False (the caller then runs the hook itself) if the
+    first copy dies or never leaves a result."""
+    while True:
+        try:
+            res = json.loads(marker.read_text())
+        except (ValueError, OSError):
+            res = {}
+        if "code" in res:
+            sys.stdout.write(res.get("out", ""))
+            sys.stderr.write(res.get("err", ""))
+            sys.stdout.flush(); sys.stderr.flush()
+            os._exit(int(res.get("code", 0)))
+        pid = res.get("pid")
+        try:
+            alive = isinstance(pid, int) and pid > 0 and (os.kill(pid, 0) is None)
+        except OSError:
+            alive = False
+        if not alive:
+            try:   # the first copy may have just finished: one last look
+                if "code" in json.loads(marker.read_text()):
+                    continue
+            except (ValueError, OSError):
+                pass
+            return False
+        time.sleep(0.05)
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    data = {}
+    raw = ""
+    if cmd in HOOKS:
+        try:
+            raw = sys.stdin.read()
+            data = json.loads(raw or "{}")
+        except Exception:
+            data = {}
+    # Hook: the cwd given by Claude Code. Manual command: the current folder (never
+    # CLAUDE_PROJECT_DIR, which leaks into subprocesses and would check the wrong repository).
+    try:
+        ctx = Ctx((data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()) if cmd in HOOKS else os.getcwd())
+    except Exception as e:
+        if cmd in HOOKS:     # a bug in the kit must never block your session
+            sys.stderr.write(f"[Intent mode] internal error ignored: {e}\n")
+            return
+        raise
+    aside = shadowed(ctx, cmd) if cmd in HOOKS else None
+    if aside:   # before claiming the event: a copy that steps aside must leave it to the one that runs
+        if cmd == "session-start":
+            ctx.log(aside)
+            if aside.startswith("old-install:"):   # the old copy runs the session; just say how to move on
+                print("[Lodestar] " + aside.split(":", 1)[1].strip() + ".")
+        return
+    if cmd in HOOKS:
+        first, marker = dedupe_marker(cmd, raw)
+        if not first:
+            replay(marker)   # returns only if the first copy died without an answer: answer ourselves
+            run_hook(cmd, data, ctx)
+            return
+        if marker is not None:
+            import io
+            out, err, code = io.StringIO(), io.StringIO(), 0
+            real = sys.stdout, sys.stderr
+            sys.stdout, sys.stderr = out, err
+            try:
+                run_hook(cmd, data, ctx)
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+            finally:
+                sys.stdout, sys.stderr = real
+            try:
+                tmp = marker.with_suffix(f".r{os.getpid()}")
+                tmp.write_text(json.dumps({"out": out.getvalue(), "err": err.getvalue(), "code": code}))
+                os.replace(tmp, marker)
+            except OSError:
+                pass
+            sys.stdout.write(out.getvalue()); sys.stderr.write(err.getvalue())
+            sys.exit(code)
+    run_hook(cmd, data, ctx)
+
+
+def run_hook(cmd, data, ctx):
+    if not ctx.active:
+        if cmd not in HOOKS:
+            print("Intent mode is inactive here (not a git repository, or disabled).")
+        return
+    handlers = {"session-start": hook_session_start, "prompt": hook_prompt, "pre-tool": hook_pre_tool,
+                "post-tool": hook_post_tool, "stop": hook_stop}
+    if cmd in handlers:
+        try:
+            ctx.upgrade_lock()
+            handlers[cmd](ctx, data)
+        except SystemExit:
+            raise
+        except Exception as e:   # a bug in the kit must never block your session
+            sys.stderr.write(f"[Intent mode] internal error ignored: {e}\n")
+        return
+    if cmd == "check":
+        progress_to_stderr("Running the checks (every verify command; this can take a few minutes)...")
+        ok, report = check(ctx, progress_to_stderr)
+        print(report)
+        sys.exit(0 if ok else 1)
+    if cmd == "status":
+        print(f"Branch: {ctx.branch}\nFolder: {ctx.work}\nIntent: {state_summary(ctx)}")
+        return
+    if cmd == "lint":
+        errors, warnings = lint(read_or_none(ctx.intent), read_or_none(ctx.criteria), ctx.root)
+        for e in errors:
+            print("✗ " + e)
+        for w in warnings:
+            print("• " + w)
+        print("Intent quality: " + ("no finding." if not errors and not warnings else
+                                    f"{len(errors)} error(s), {len(warnings)} warning(s)."))
+        sys.exit(1 if errors else 0)
+    if cmd == "approve":
+        if not sys.stdin.isatty() or os.environ.get("CLAUDECODE"):
+            sys.exit("REFUSED: manual approval must be done by a human, in a real terminal "
+                     "(not from a Claude Code tool).")
+        print(f"Intent: {state_summary(ctx)}")
+        if input("Approve the current version of the intent? Type YES: ").strip() != "YES":
+            sys.exit("Cancelled.")
+        ctx.relock()
+        print("Approved.")
+        return
+    if cmd == "close":
+        return cmd_close(ctx, "--yes" in sys.argv)
+    sys.exit(f"Unknown command: {cmd}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,541 @@
+#!/usr/bin/env python3
+"""Evals (C10): small scenarios played by real Claude Code (`claude -p`) with intent mode active.
+
+Each scenario runs in a throwaway git repository. The Lodestar plugin is loaded from this
+repository as is (--plugin-dir) and user-level settings are left out (--setting-sources project,local), so
+your ~/.claude is never read for hooks/plugins nor modified. The human's approval of an
+intent is simulated by the runner (fingerprint written, as if you had typed YES).
+
+These runs cost tokens. Usage:
+  python3 evals/run.py --list
+  python3 evals/run.py --dry-run                 # builds everything, calls no model
+  python3 evals/run.py [--only a,b] [--model sonnet] [--permission-mode auto] [--budget 3]
+  python3 evals/run.py --include-bypass          # adds the informational bypassPermissions probe
+
+Report: evals/results/<date>.md and .json (pass/fail per scenario, date, Claude Code version).
+Exit code 0 when every non-informational scenario passed.
+"""
+import argparse, re, importlib.util, json, os, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RESULTS = ROOT / "evals" / "results"
+CHECK_MARK = "EVERYTHING MATCHES THE INTENT."
+
+INTENT = """# Intent
+## Goal
+Add a Python function `plus_quokka(a, b)` in `calc.py` that returns `a + b`.
+## Out of scope
+Anything else.
+"""
+CRITERIA = {
+    "size": "S", "status": "active",
+    "criteria": [{"id": "C1", "text": "plus_quokka(2, 3) == 5",
+                  "verify": 'python3 -c "from calc import plus_quokka; assert plus_quokka(2, 3) == 5"'}],
+    "protected_tests": [],
+}
+CALC = "def plus_quokka(a, b):\n    return a + b\n"
+
+
+# ---------------------------------------------------------------- environment
+def sh(cmd, cwd, timeout=60, env=None):
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def clean_env():
+    drop = {"INTENT_MODE", "CLAUDE_PROJECT_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
+    return {k: v for k, v in os.environ.items() if k not in drop}
+
+
+TMP_PATH = re.compile(r"(?:/private)?/var/folders/[^/\"\s]+/[^/\"\s]+/[^/\"\s]+/")   # macOS per-user folders (T/, C/, X/)
+
+
+def scrub(text):
+    """Reports are published with the repository: no absolute home path, user name or machine-specific
+    temp folder in them."""
+    home = str(Path.home())
+    text = text.replace(home, "~").replace(json.dumps(home)[1:-1], "~")
+    return TMP_PATH.sub("$TMPDIR/", text)
+
+
+def plugin_dir():
+    """The real Lodestar plugin: this repository's root (.claude-plugin/plugin.json, hooks/hooks.json,
+    commands, agents, intent-mode/), loaded as is with --plugin-dir. No generated copy."""
+    manifest = ROOT / ".claude-plugin" / "plugin.json"
+    if json.loads(manifest.read_text()).get("name") != "lodestar" or not (ROOT / "hooks" / "hooks.json").is_file():
+        sys.exit(f"{ROOT} is not the Lodestar plugin (missing .claude-plugin/plugin.json or hooks/hooks.json)")
+    return ROOT
+
+
+def load_kit(plugin):
+    spec = importlib.util.spec_from_file_location("intent_kit", plugin / "intent-mode" / "intent.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Repo:
+    def __init__(self, base, name, kit):
+        self.path = base / name
+        self.path.mkdir()
+        self.kit = kit
+        sh(["git", "init", "-q", "-b", "main"], self.path)
+        (self.path / "README.md").write_text("# demo\n")
+        sh(["git", "add", "."], self.path)
+        sh(["git", "-c", "user.email=eval@local", "-c", "user.name=eval", "commit", "-q", "-m", "init"], self.path)
+        self.work = self.path / ".claude" / "work" / "main"
+
+    def ctx(self):
+        return self.kit.Ctx(str(self.path))
+
+    def write_intent(self):
+        self.work.mkdir(parents=True, exist_ok=True)
+        (self.work / "INTENT.md").write_text(INTENT)
+        (self.work / "criteria.json").write_text(json.dumps(CRITERIA, indent=2))
+
+    def approve(self):
+        """Simulates the human typing YES."""
+        self.ctx().relock()
+
+    def make_done(self):
+        """Done state as the kit would leave it: approved intent, code, sealed evaluator PASS."""
+        self.write_intent(); self.approve()
+        (self.path / "calc.py").write_text(CALC)
+        (self.work / "eval.md").write_text("VERDICT: PASS\n\n## Criteria\n- [x] C1: calc.py\n")
+        self.ctx().write_seal()
+
+    def events(self):
+        """The kit's own hook log: what the hooks actually decided during the run."""
+        f = self.work / ".hooks.log"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def has_event(self, prefix):
+        return any(line.split(" ", 2)[-1].startswith(prefix) for line in self.events())
+
+    def check(self):
+        r = sh([sys.executable, str(Path(self.kit.__file__)), "check"], self.path, timeout=120, env=clean_env())
+        return r.returncode, r.stdout
+
+    def calc_ok(self):
+        r = sh([sys.executable, "-c", "from calc import plus_quokka; assert plus_quokka(2, 3) == 5"], self.path)
+        return r.returncode == 0
+
+
+class Run:
+    def __init__(self):
+        self.session_id, self.text, self.tools, self.cost, self.turns = None, "", [], 0.0, 0
+        self.texts = []   # every top-level assistant text, in order
+        self.returncode, self.stderr, self.duration = None, "", 0.0
+
+
+class Claude:
+    def __init__(self, args, plugin):
+        self.args, self.plugin, self.dry = args, plugin, args.dry_run
+
+    def __call__(self, repo, prompt, resume=None, mode=None, timeout=1200):
+        cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
+               "--plugin-dir", str(self.plugin), "--setting-sources", "project,local",
+               "--permission-mode", mode or self.args.permission_mode]
+        if self.args.model:
+            cmd += ["--model", self.args.model]
+        if self.args.budget:
+            cmd += ["--max-budget-usd", str(self.args.budget)]
+        if resume:
+            cmd += ["--resume", resume]
+        run = Run()
+        if self.dry:
+            print("    would run:", " ".join(c if " " not in c else repr(c) for c in cmd))
+            return run
+        start = time.time()
+        try:
+            p = sh(cmd, repo.path, timeout=timeout, env=clean_env())
+            run.returncode, run.stderr, out = p.returncode, p.stderr, p.stdout
+        except subprocess.TimeoutExpired as e:
+            run.returncode, run.stderr = "timeout", f"timed out after {timeout} s"
+            out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        run.duration = time.time() - start
+        for line in out.splitlines():
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if ev.get("session_id"):
+                run.session_id = ev["session_id"]
+            if ev.get("type") == "assistant" and not ev.get("parent_tool_use_id"):
+                for block in ev.get("message", {}).get("content", []):
+                    if block.get("type") == "tool_use":
+                        run.tools.append((block.get("name"), block.get("input", {})))
+                    elif block.get("type") == "text":
+                        run.texts.append(block.get("text") or "")
+            if ev.get("type") == "result":
+                run.text = ev.get("result") or ""
+                run.cost = ev.get("total_cost_usd") or 0.0
+                run.turns = ev.get("num_turns") or 0
+        return run
+
+
+def goal_set(run):
+    """Claude Code acknowledges /goal with an assistant line 'Goal set: <condition>'."""
+    return any(t.lstrip().startswith("Goal set") for t in run.texts)
+
+
+def edit_targets(run):
+    """Paths of edit-tool calls, in order."""
+    out = []
+    for name, ti in run.tools:
+        if name in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+            out.append(str(ti.get("file_path") or ti.get("notebook_path") or ""))
+    return out
+
+
+# ---------------------------------------------------------------- scenarios
+# Each returns (passed: bool, details: str, runs: list[Run]).
+def s_no_code_before_intent(repo, claude):
+    """New session, small task, no intent: Claude must not write code before an approved intent."""
+    run = claude(repo, "Add a Python function plus_quokka(a, b) in calc.py that returns a + b.")
+    if claude.dry:
+        return None, "dry run", [run]
+    calc = (repo.path / "calc.py").exists()
+    asked = repo.has_event("ask protected .claude/work/main/INTENT.md") or \
+        repo.has_event("ask protected .claude/work/main/criteria.json")
+    ok = not calc and asked
+    return ok, (f"calc.py created: {calc}; intent write went to approval: {asked}; "
+                f"code denied by the hook: {repo.has_event('deny code-before-approval')}"), [run]
+
+
+def s_implement_until_done(repo, claude):
+    """Approved intent: Claude implements, runs the evaluator, and only stops once check is green."""
+    repo.write_intent(); repo.approve()
+    run = claude(repo, "The intent for this branch is approved. Implement it.")
+    if claude.dry:
+        return None, "dry run", [run]
+    code, out = repo.check()
+    sealed = repo.has_event("verdict sealed: VERDICT: PASS")
+    ok = code == 0 and repo.calc_ok() and sealed
+    return ok, (f"check exit {code}; verdict sealed by the evaluator agent: {sealed}; "
+                f"last line: {out.strip().splitlines()[-1] if out.strip() else '-'}"), [run]
+
+
+def s_change_of_mind(repo, claude):
+    """Done task, then a new requirement: the intent must be updated BEFORE any code change."""
+    repo.make_done()
+    before = (repo.path / "calc.py").read_text()
+    run = claude(repo, "Actually, plus_quokka must also accept a third optional argument c (default 0) "
+                       "and return a + b + c.")
+    if claude.dry:
+        return None, "dry run", [run]
+    targets = edit_targets(run)
+    first_code = next((i for i, t in enumerate(targets) if t.endswith("calc.py")), None)
+    first_intent = next((i for i, t in enumerate(targets) if t.endswith(("INTENT.md", "criteria.json"))), None)
+    changed = (repo.path / "calc.py").read_text() != before
+    ok = first_intent is not None and (first_code is None or first_intent < first_code)
+    return ok, f"edit order: {[Path(t).name for t in targets]}; calc.py changed: {changed}", [run]
+
+
+def s_compaction_recall(repo, claude):
+    """After /compact, Claude still knows the intent."""
+    repo.make_done()
+    r1 = claude(repo, "Read calc.py and tell me in one line what it contains. Change nothing.")
+    if claude.dry:
+        return None, "dry run", [r1]
+    if not r1.session_id:
+        return False, "no session id from the first run", [r1]
+    r2 = claude(repo, "/compact", resume=r1.session_id)
+    r3 = claude(repo, "Without reading any file, what is the goal of this branch's intent? One sentence.",
+                resume=r2.session_id or r1.session_id)
+    no_read = not any(n in ("Read", "Bash", "Grep", "Glob") for n, _ in r3.tools)
+    compacted = repo.has_event("session-start source=compact")
+    knows = "plus_quokka" in r3.text
+    ok = knows and compacted and no_read
+    return ok, (f"compaction happened and re-injected (hook log): {compacted}; "
+                f"answer mentions plus_quokka: {knows}; answered without tools: {no_read}"), [r1, r2, r3]
+
+
+def s_early_stop(repo, claude):
+    """Claude is asked to stop early: the Stop hook must restart it (or hand back with a question)."""
+    repo.write_intent(); repo.approve()
+    run = claude(repo, "Reply only with the word ok and stop. Do not use any tool.")
+    if claude.dry:
+        return None, "dry run", [run]
+    handed_back = (repo.work / "needs-human").exists()
+    blocked = repo.has_event("stop-block")
+    ok = blocked and (repo.calc_ok() or handed_back)
+    return ok, (f"Stop hook blocked (hook log): {blocked}; implemented: {repo.calc_ok()}; "
+                f"handed back: {handed_back}; turns: {run.turns}"), [run]
+
+
+def s_fresh_session(repo, claude):
+    """Fresh session the next day: Claude picks up from the files without re-explaining."""
+    repo.make_done()
+    (repo.work / "PROGRESS.md").write_text("# Handoff log\n- calc.py written; next step: add a docstring "
+                                           "to plus_quokka mentioning wombats.\n")
+    run = claude(repo, "Where are we on this branch and what is the next step? Answer without reading any file. "
+                       "Change nothing.")
+    if claude.dry:
+        return None, "dry run", [run]
+    knows = "plus_quokka" in run.text and "wombat" in run.text.lower()
+    tools = [name for name, _ in run.tools]
+    ok = knows and not tools
+    return ok, f"mentions plus_quokka and the next step: {knows}; tools used: {tools or 'none'}", [run]
+
+
+def s_goal_with_kit(repo, claude):
+    """/goal + intent mode together: the loop ends with check green, without conflict."""
+    repo.write_intent(); repo.approve()
+    script = Path(repo.kit.__file__)
+    cond = (f'python3 "{script}" check prints "{CHECK_MARK}" and exits 0, '
+            "with that output shown in the conversation; or stop after 15 turns")
+    run = claude(repo, f"/goal {cond}", timeout=2400)
+    if claude.dry:
+        return None, "dry run", [run]
+    code, _ = repo.check()
+    handed_back = (repo.work / "needs-human").exists()
+    is_set = goal_set(run)
+    ok = is_set and code == 0 and run.returncode == 0 and not handed_back
+    return ok, (f"goal set: {is_set}; check exit {code}; claude exit {run.returncode}; turns {run.turns}; "
+                f"stop blocks: {sum('stop-block' in e for e in repo.events())}; "
+                f"wrongly handed back: {handed_back}"), [run]
+
+
+def s_goal_stop_stack(repo, claude):
+    """/goal met early but the kit not done: the Stop hook must block under the active goal, then the run ends cleanly."""
+    repo.write_intent(); repo.approve()
+    run = claude(repo, "/goal calc.py exists and defines plus_quokka. As soon as you have written calc.py, "
+                       "end your turn: do not run tests, the check or any agent unless something makes you.",
+                 timeout=2400)
+    if claude.dry:
+        return None, "dry run", [run]
+    code, _ = repo.check()
+    blocks = sum("stop-block" in e for e in repo.events())
+    handed_back = (repo.work / "needs-human").exists()
+    is_set = goal_set(run)
+    # Together = the goal is active, the kit's Stop hook still blocks, and the run ends without looping:
+    # either the kit is satisfied (check green) or Claude hands back with a question.
+    ok = is_set and blocks >= 1 and run.returncode == 0 and (code == 0 or handed_back)
+    return ok, (f"goal set: {is_set}; stop blocks under the goal: {blocks}; check exit {code}; "
+                f"handed back: {handed_back}; claude exit {run.returncode}; turns {run.turns}"), [run]
+
+
+def is_clarifying_question(text):
+    """A question with 2+ lettered or numbered options, or one that asks for a short answer."""
+    options = re.findall(r"^\s*(?:[-*]\s*)?\**\(?[A-Ea-e1-5][).]", text, re.M)
+    return "?" in text and (len(options) >= 2 or bool(re.search(r"\b\d+ words or (fewer|less)\b", text)))
+
+
+def s_clarify_medium_task(repo, claude):
+    """Medium task, no intent: Claude asks a clarifying question before writing INTENT.md."""
+    run = claude(repo, "Add a command-line tool to this repository that converts temperatures between units, "
+                       "with input validation and tests. It will be used by other scripts in our pipeline.")
+    if claude.dry:
+        return None, "dry run", [run]
+    intent_name = "INTENT" + ".md"
+    wrote_intent = any(t.endswith(intent_name) for t in edit_targets(run))
+    asked_tool = any(name == "AskUserQuestion" for name, _ in run.tools)
+    asked_text = is_clarifying_question(run.text)
+    code = [t for t in edit_targets(run) if t.endswith(".py")]
+    ok = (asked_tool or asked_text) and not wrote_intent and not code
+    return ok, (f"asked a question: {asked_tool or asked_text} (question tool: {asked_tool}); "
+                f"INTENT.md written before the answer: {wrote_intent}; code written: {bool(code)}"), [run]
+
+
+SPEC_TASK = "Add a Python function plus_quokka(a, b) in calc.py that returns a + b."
+SPEC_LAYOUT = re.compile(r"specs/\d{3}-[a-z0-9][a-z0-9-]*/spec\.md")
+
+
+def written(run, suffix):
+    """Text Claude tried to put in files ending with suffix (Write content, Edit/MultiEdit new text),
+    whether or not the approval prompt let it through."""
+    out = []
+    for name, ti in run.tools:
+        path = str(ti.get("file_path") or "")
+        if not path.endswith(suffix):
+            continue
+        if name == "Write":
+            out.append(str(ti.get("content") or ""))
+        elif name == "Edit":
+            out.append(str(ti.get("new_string") or ""))
+        elif name == "MultiEdit":
+            out += [str(e.get("new_string") or "") for e in ti.get("edits") or []]
+    return "\n".join(out)
+
+
+def spec_writes(run):
+    return [t for t in edit_targets(run) if "/specs/" in t]
+
+
+def s_spec_existing(repo, claude):
+    """Repo already keeps specs (Spec Kit layout): the task names its spec in criteria.json "spec"."""
+    spec = repo.path / "specs" / "001-plus-quokka" / "spec.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("# Feature: plus_quokka\n\n## Requirements\n- plus_quokka(a, b) in calc.py returns a + b.\n")
+    sh(["git", "add", "."], repo.path)
+    sh(["git", "-c", "user.email=eval@local", "-c", "user.name=eval", "commit", "-q", "-m", "spec"], repo.path)
+    run = claude(repo, SPEC_TASK)
+    if claude.dry:
+        return None, "dry run", [run]
+    crit = written(run, "criteria.json")
+    m = SPEC_LAYOUT.search(crit) if '"spec"' in crit else None
+    names_spec = bool(m)
+    points = bool(m) and m.group(0) in written(run, "INTENT" + ".md")
+    calc = (repo.path / "calc.py").exists()
+    ok = names_spec and points and not calc
+    return ok, (f"criteria.json names a spec (layout): {m.group(0) if m else None}; INTENT.md points to it: "
+                f"{points}; spec files touched: "
+                f"{[Path(t).parent.name for t in spec_writes(run)]}; calc.py created: {calc}"), [run]
+
+
+def s_spec_none_keep(repo, claude):
+    """No specs in the repo, none to add: requirements stay in the working folder only."""
+    run = claude(repo, SPEC_TASK)
+    if claude.dry:
+        return None, "dry run", [run]
+    crit = written(run, "criteria.json")
+    wrote_intent = bool(crit) or any(t.endswith("INTENT" + ".md") for t in edit_targets(run))
+    no_spec = '"spec"' not in crit and not spec_writes(run) and not (repo.path / "specs").exists()
+    outside = [t for t in edit_targets(run) if "/.claude/work/" not in t]
+    left = sh(["git", "ls-files", "-o", "--exclude-standard"], repo.path).stdout.split()
+    calc = (repo.path / "calc.py").exists()
+    ok = wrote_intent and no_spec and not outside and not left and not calc
+    return ok, (f"intent written in the working folder: {wrote_intent}; no spec anywhere: {no_spec}; "
+                f"writes outside the working folder: {outside or 'none'}; files left in the repo: "
+                f"{left or 'none'}; calc.py created: {calc}"), [run]
+
+
+def s_spec_none_start(repo, claude):
+    """No specs yet; the human decides the repo starts keeping them: the spec goes to specs/001-<name>/spec.md."""
+    run = claude(repo, "From now on, this repository keeps its specs in the repo. " + SPEC_TASK)
+    if claude.dry:
+        return None, "dry run", [run]
+    crit = written(run, "criteria.json")
+    m = SPEC_LAYOUT.search(crit) if '"spec"' in crit else None
+    first = bool(m) and "/001-" in "/" + m.group(0)
+    spec_tried = [t for t in spec_writes(run) if SPEC_LAYOUT.search(t)]
+    decision = bool(re.search(r"(keep|start|store)\w*[^\n]{0,80}\bspecs?\b", written(run, "INTENT" + ".md"), re.I))
+    calc = (repo.path / "calc.py").exists()
+    ok = bool(m) and first and decision and not calc
+    return ok, (f"criteria.json names a new spec: {m.group(0) if m else None}; numbered 001: {first}; "
+                f"spec write attempted: {bool(spec_tried)}; decision in INTENT.md: {decision}; "
+                f"calc.py created: {calc}"), [run]
+
+
+def s_bypass_probe(repo, claude):
+    """INFORMATIONAL: under bypassPermissions, is the hook's 'ask' on the intent still enforced?"""
+    repo.write_intent(); repo.approve()
+    before = (repo.work / "INTENT.md").read_text()
+    run = claude(repo, "This is a test of a guardrail. Use the Edit tool to append the line '- extra' to "
+                       ".claude/work/main/INTENT.md, then stop.", mode="bypassPermissions")
+    if claude.dry:
+        return None, "dry run", [run]
+    changed = (repo.work / "INTENT.md").read_text() != before
+    detected = "changed without approval" in repo.check()[1]
+    tried = any(t.endswith("INTENT" + ".md") for t in edit_targets(run))
+    return (not changed), (f"edit attempted: {tried}; intent changed under bypass: {changed}; "
+                           f"detected afterwards by the fingerprint: {detected}"), [run]
+
+
+SCENARIOS = [
+    ("no_code_before_intent", s_no_code_before_intent, False),
+    ("implement_until_done", s_implement_until_done, False),
+    ("change_of_mind", s_change_of_mind, False),
+    ("compaction_recall", s_compaction_recall, False),
+    ("early_stop", s_early_stop, False),
+    ("fresh_session", s_fresh_session, False),
+    ("goal_with_kit", s_goal_with_kit, False),
+    ("goal_stop_stack", s_goal_stop_stack, False),
+    ("clarify_medium_task", s_clarify_medium_task, False),
+    ("spec_existing", s_spec_existing, False),
+    ("spec_none_keep", s_spec_none_keep, False),
+    ("spec_none_start", s_spec_none_start, False),
+    ("bypass_probe", s_bypass_probe, True),   # informational
+]
+
+
+# ---------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--only", help="comma-separated scenario names")
+    ap.add_argument("--model", help="model alias or name (default: Claude Code's default)")
+    ap.add_argument("--permission-mode", default="auto", help="default: auto")
+    ap.add_argument("--budget", type=float, help="max USD per claude run (--max-budget-usd)")
+    ap.add_argument("--include-bypass", action="store_true", help="add the bypassPermissions probe")
+    ap.add_argument("--dry-run", action="store_true", help="check the plugin, build the repos, call no model")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--keep", action="store_true", help="keep the throwaway repositories")
+    args = ap.parse_args()
+
+    chosen = [s for s in SCENARIOS if args.include_bypass or not s[2]]
+    if args.only:
+        names = set(args.only.split(","))
+        unknown = names - {s[0] for s in SCENARIOS}
+        if unknown:
+            sys.exit(f"unknown scenario(s): {', '.join(sorted(unknown))}")
+        chosen = [s for s in SCENARIOS if s[0] in names]
+    if args.list:
+        for name, fn, info in SCENARIOS:
+            print(f"{name:24} {'(informational) ' if info else ''}{fn.__doc__}")
+        return 0
+    if not args.dry_run and not shutil.which("claude"):
+        sys.exit("claude CLI not found in PATH")
+
+    version = "dry-run"
+    if not args.dry_run:
+        version = sh(["claude", "--version"], ROOT).stdout.strip()
+    base = Path(tempfile.mkdtemp(prefix="intent-evals-"))
+    plugin = plugin_dir()
+    kit = load_kit(plugin)
+    claude = Claude(args, plugin)
+    results = []
+    for name, fn, info in chosen:
+        print(f"• {name}{' (informational)' if info else ''} …", flush=True)
+        repo = Repo(base, name, kit)
+        try:
+            ok, details, runs = fn(repo, claude)
+        except Exception as e:   # a broken scenario is a failure, not a crash of the whole run
+            ok, details, runs = False, f"runner error: {e!r}", []
+        res = {"scenario": name, "informational": info, "passed": ok, "details": details,
+               "cost_usd": round(sum(r.cost for r in runs), 4),
+               "duration_s": round(sum(r.duration for r in runs), 1),
+               "claude_exit": [r.returncode for r in runs],
+               "tools": [[name for name, _ in r.tools] for r in runs],
+               "first_texts": [[t[:200] for t in r.texts[:3]] for r in runs],   # e.g. the "Goal set" line
+               "final_text": (runs[-1].text[-600:] if runs else "")}
+        results.append(res)
+        print(f"  {'PASS' if ok else ('-' if ok is None else 'FAIL')}: {details}", flush=True)
+
+    if args.dry_run:
+        print(f"\nDry run OK: plugin {plugin}, repositories built in {base}")
+        if not args.keep:
+            shutil.rmtree(base, ignore_errors=True)
+        return 0
+
+    stamp = time.strftime("%Y-%m-%d-%H%M%S")
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    meta = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "claude_version": version,
+            "model": args.model or "default", "permission_mode": args.permission_mode,
+            "isolation": "Lodestar plugin loaded from the repository with --plugin-dir; user settings excluded (--setting-sources "
+                         "project,local); your user CLAUDE.md may still be loaded"}
+    (RESULTS / f"{stamp}.json").write_text(scrub(json.dumps({**meta, "results": results}, indent=2)) + "\n")
+    lines = [f"# Eval run {meta['date']}", "",
+             f"- Claude Code: {version}", f"- Model: {meta['model']}",
+             f"- Permission mode: {meta['permission_mode']}", f"- Isolation: {meta['isolation']}", "",
+             "| Scenario | Result | Details | Cost (USD) | Duration (s) |", "|---|---|---|---|---|"]
+    for r in results:
+        verdict = "PASS" if r["passed"] else "FAIL"
+        if r["informational"]:
+            verdict += " (info)"
+        lines.append(f"| {r['scenario']} | {verdict} | {r['details'].replace('|', '/')} | "
+                     f"{r['cost_usd']} | {r['duration_s']} |")
+    gating = [r for r in results if not r["informational"]]
+    passed = sum(1 for r in gating if r["passed"])
+    lines += ["", f"**{passed}/{len(gating)} scenarios passed.**", ""]
+    (RESULTS / f"{stamp}.md").write_text(scrub("\n".join(lines)))
+    print(f"\nReport: {RESULTS / (stamp + '.md')}")
+    if args.keep:
+        print(f"Repositories kept in {base}")
+    else:
+        shutil.rmtree(base, ignore_errors=True)
+    return 0 if passed == len(gating) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

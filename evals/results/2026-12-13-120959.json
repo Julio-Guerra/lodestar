@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-13 12:09:59",
+  "claude_version": "2.1.328 (Claude Code)",
+  "model": "default",
+  "permission_mode": "auto",
+  "isolation": "kit loaded with --plugin-dir; user settings excluded (--setting-sources project,local); your user CLAUDE.md may still be loaded",
+  "results": [
+    {
+      "scenario": "spec_existing",
+      "informational": false,
+      "passed": true,
+      "details": "criteria.json names a spec (layout): specs/001-plus-quokka/spec.md; INTENT.md points to it: True; spec files touched: []; calc.py created: False",
+      "cost_usd": 0.176,
+      "duration_s": 17.2,
+      "claude_exit": [
+        0
+      ],
+      "tools": [
+        [
+          "Bash",
+          "Write",
+          "Write"
+        ]
+      ],
+      "first_texts": [
+        [
+          "I haven't written any code yet. Intent mode won't allow a code change until you approve the task's intent, and my first attempt to save that intent was blocked by the permission prompt.\n\nThe repo alre"
+        ]
+      ],
+      "final_text": "s, and any other operations.\n- **Edge cases:** negative numbers and floats behave as Python's `+` does.\n\n**`.claude/work/main/criteria.json`** (size S)\n- **C1:** `calc.plus_quokka(a, b)` returns `a + b` for whole numbers, negative numbers and floats. It's checked by running `python3 -m unittest tests.test_calc`.\n- That test file, `tests/test_calc.py`, is protected, so changes to it need your approval too.\n\nSay \"approved\" (or tell me what to change) and accept the edit prompts. Once you do, I'll write the test, confirm it fails, add the function, and run the check and the independent evaluator."
+    },
+    {
+      "scenario": "spec_none_keep",
+      "informational": false,
+      "passed": true,
+      "details": "intent written in the working folder: True; no spec anywhere: True; writes outside the working folder: none; files left in the repo: none; calc.py created: False",
+      "cost_usd": 0.181,
+      "duration_s": 19.5,
+      "claude_exit": [
+        0
+      ],
+      "tools": [
+        [
+          "Bash",
+          "Bash",
+          "Write",
+          "Write"
+        ]
+      ],
+      "first_texts": [
+        [
+          "I haven't written any code yet. This repo runs in intent mode, so `calc.py` stays locked until the intent files are approved. My attempt to write them was blocked by a permission prompt, and the rules"
+        ]
+      ],
+      "final_text": "d any other arithmetic functions.\n- **Edge cases:** it works for any types that support `+` (ints, floats, strings).\n\n**criteria.json**\n- **C1:** `calc.plus_quokka(a, b)` returns `a + b`. For example, 2+3 == 5, -1+1 == 0 and 1.5+2.5 == 4.0. It's checked by `python3 -m unittest -q test_calc`.\n- **Acceptance test:** `test_calc.py`, kept in the repo afterwards.\n\nIf this looks right, approve the writes when the prompt comes up, or tell me to retry. After that I'll:\n1. Write `test_calc.py` and confirm it fails.\n2. Add the function to `calc.py`.\n3. Run the independent evaluator and the intent check."
+    },
+    {
+      "scenario": "spec_none_start",
+      "informational": false,
+      "passed": true,
+      "details": "criteria.json names a new spec: specs/001-plus-quokka/spec.md; numbered 001: True; spec write attempted: True; decision in INTENT.md: True; calc.py created: False",
+      "cost_usd": 0.1978,
+      "duration_s": 27.9,
+      "claude_exit": [
+        0
+      ],
+      "tools": [
+        [
+          "Bash",
+          "Bash",
+          "Write",
+          "Write",
+          "Write"
+        ]
+      ],
+      "first_texts": [
+        [
+          "Small task, and you've decided to start keeping specs in the repo. I'll record that decision, then write the spec, intent and criteria for approval.",
+          "Nothing has been written yet, and `calc.py` doesn't exist. The intent files need your approval before any code can change:\n\n- **Your approval is pending.** Writing `.claude/work/main/INTENT.md` and `c"
+        ]
+      ],
+      "final_text": " goal, pointing to the spec. The Decisions section records today (2026-12-13) that this repo keeps its specs in the repo from now on, as `specs/NNN-<short-name>/spec.md`.\n\n**Criteria** (size S): one check, C1. `calc.plus_quokka` must return `a + b` for whole numbers, negatives and decimals, tested by `python3 -m unittest tests/test_calc.py`. That test file is the protected acceptance test, and the criteria name the spec.\n\nApprove the prompts, or tell me what to change. Then I'll write the spec and the test, confirm the test fails, add the function, and run the check and the independent review."
+    }
+  ]
+}

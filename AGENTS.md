@@ -1,0 +1,43 @@
+# Instructions for coding agents
+
+This repository is Lodestar, a Claude Code plugin published as open source: hooks (`hooks/hooks.json`) that run `intent-mode/intent.py` in every session, plus commands, agents and the method (`intent-mode/METHOD.md`). These rules hold in every session, whatever the task. Humans follow the same rules (see CONTRIBUTING.md).
+
+## 1. Publishing hygiene (always)
+
+1. **No personal data in anything committed.** That covers code, comments, docs, tests, fixtures, eval reports, commit messages and file names:
+   - names of people only in the approved credits: `NOTICE`, the README's License section, and the `author`/`owner` fields of `.claude-plugin/*.json`; the repository's own GitHub path, `Julio-Guerra/lodestar`, is allowed wherever the repository is named (install commands, links); elsewhere write "the maintainer" or "a contributor";
+   - no email addresses (use `example.com` in examples), no absolute home paths (`/Users/<name>/`, `/home/<name>/`; write `~`), no machine-specific temp paths (`/var/folders/...`; write `$TMPDIR`), no usernames, hostnames, IP addresses, tokens or keys;
+   - eval reports go through `scrub()` in `evals/run.py`; never commit a report written another way without scrubbing it;
+   - commits meant for the public repository are authored with a GitHub noreply address, never a personal email.
+2. **Everything in English:** code, identifiers, comments, docs, test names and data, commit messages, eval reports and prompts, even when the conversation is in another language.
+3. **Check before you commit.** Run the test suite (it includes `tests.test_lodestar.TestOpenSource`, which fails on home paths, machine temp paths, email addresses other than `example.com` ones and `noreply@anthropic.com`, and the maintainer's name outside the credits) and look over your diff for what it can't catch: anyone else's name, an internal hostname, text in another language.
+
+## 2. Working under Lodestar's own method
+
+- Sessions here are held to the branch's approved intent in `.claude/work/<branch>/` (`INTENT.md`, `criteria.json`): no code before it is approved, and any change of requirement goes into the intent first. Never commit `.claude/work/`.
+- Change `INTENT.md`, `criteria.json`, protected tests and `.claude/settings*.json` only with the edit tools, so the human gets an approval prompt; never through the shell. Never run `intent.py approve` or `close`, and never write `eval.md` yourself: only the `intent-evaluator` agent does.
+- "Done" is `intent.py check` exiting 0 (criteria verified plus a fresh evaluator PASS), never your opinion. If you need a decision, write the question in `needs-human` and stop.
+- Ideas nobody asked for go to `BACKLOG.md`, never into the code.
+
+## 3. Code rules
+
+- **Dependencies:** `python3` (3.9 or later: macOS still ships 3.9, and CI tests it) and `git` only. Standard library only, and no syntax newer than 3.9 (no `match`, no `X | None` annotations): a hook that fails to parse doesn't block, so Lodestar would silently stop enforcing. The plugin code makes no network calls (the eval scripts call Claude Code and may download Spec Kit).
+- **Never block a session because of the kit's own bug.** Hooks catch their own exceptions and let the session go on; a crash must never turn into a deny or a blocked Stop.
+- **Fail safe on unreadable state:** an unreadable approval record means "not approved", an unreadable `criteria.json` blocks the finish with an explanation, an unreadable `BACKLOG.md` or `needs-human` counts as pending. Never treat what can't be read as permission.
+- **Never let a Stop through by accident:** any change to the Stop path, the restart counts, `needs-human` or the run-once guard needs a test showing a held session stays held.
+- **Writes stay in the working folder** (`.claude/work/<branch>/` and the one `.git/info/exclude` line) in users' repositories; temporary markers go to the system temp folder. Nothing else is written, except a spec in the repository when the human decides it.
+- **No hardcoded install path.** Commands and agents use `${CLAUDE_PLUGIN_ROOT}`; the method text uses the script's real path. The installed plugin never steps aside for anything a repository writes.
+- **Portable:** macOS and Linux (CI runs both). Use `pathlib`, quote paths, and keep platform-specific calls (like `fcntl`) behind a fallback that runs the hook normally.
+- **Match the existing style:** small functions with a docstring saying why, comments for the non-obvious, the kit's notices prefixed `[Intent mode]` or `[Lodestar]`, and its deny and ask reasons starting with `Intent mode:`.
+
+## 4. Tests, evals and docs
+
+- **Every behaviour change comes with a test**, and a bug fix starts with a failing one. Hooks are tested by feeding them the JSON Claude Code would send, in throwaway git repositories (`tests/test_intent.py` has the helpers). Never weaken an existing test to make it pass.
+- Full suite: `python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar`. Keep `.github/workflows/test.yml` running all of it, and the manifests valid (`claude plugin validate .`).
+- **Real-Claude evals cost tokens:** `python3 evals/run.py --dry-run` is free; a real run (`python3 evals/run.py`) only with the maintainer's agreement.
+- **No promise the code doesn't keep:** when behaviour changes, update the README (and its Known limitations) in the same change. There is no changelog file: say what changed and why in the commit message (and the PR description); release notes are written on GitHub at release time.
+
+## 5. Git
+
+- Work on a branch per task; commit only when the maintainer says so, and never push, publish or create a remote repository without the maintainer's explicit go-ahead.
+- Commit messages in English, imperative mood, saying what changed and why.
