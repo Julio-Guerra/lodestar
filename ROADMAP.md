@@ -43,6 +43,10 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - `.asked-before` is one file per working folder: two sessions writing `needs-human` at the same moment can lose a snapshot, and that question then hands back every session. Make it per session;
   - a first copy that was killed and never reaped looks alive, so its duplicate waits until the hook times out.
 
+- **Stop-hook reuse, from its review** (the code is right; these harden it):
+  - tests for what mutation testing showed uncovered: a spec in a git-ignored folder, a change to the approval record alone, the post-run fingerprint recheck, how the check ran in the hand-back log line, the atomic cache write, and `.check-cache` among the files the shell may not write;
+  - the fingerprint hashes a missing, unreadable or directory protected file the same way, so a protected test approved while missing, in an ignored folder, that later becomes a directory would reuse a green result. Contrived; give each case its own marker.
+
 ## Not now
 
 - **Quick / Bugfix / Feature intent variants** (from Kiro): the S/M/L task size already right-sizes the intent.
