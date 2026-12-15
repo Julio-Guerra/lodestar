@@ -36,6 +36,10 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - done: merging a task's branch into a branch whose task is still open keeps the merged protected tests "changed without approval", and the message now says a merge brought them in, how to re-approve, and to close the target branch's task before merging (also in Known limitations);
   - done: the ask reason for a protected file changed outside an approved edit starts with `Intent mode:`;
   - `SECURITY.md` says Lodestar "reads and writes only inside the git repository", but a copy that isn't the installed plugin also writes run-once markers to the system temp folder, and `migrate.sh` writes a backup under the Claude config folder: correct the wording.
+- **Found while hardening the hooks** (safe: nothing is let through):
+  - the merge hint can name the wrong cause: a protected test changed through the shell and committed, then an unrelated `git pull`, is reported as "brought in by a merge". Sharper: also require the file to differ between the merge's parents;
+  - `managed-settings.d/*.json` also matches dot-files, and whether Claude Code reads those isn't documented: skip names starting with `.` once known;
+  - the merge check runs `git log -g` on each check that finds a changed protected file (pre-tool, Stop, status): cache it per call if it ever shows up in hook timings.
 
 ## Later, worth it
 
