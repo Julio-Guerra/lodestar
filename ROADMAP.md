@@ -33,13 +33,17 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - what to say when the worktree has uncommitted work, which the app may keep or discard on archive (check its behaviour first).
 - **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one).
 - **Hardening from the 0.1.0 review:**
-  - run-once markers dated in the future fool a copy that isn't the installed plugin (the age check accepts a negative age, and cleanup never removes them): also require mtime <= now + a few seconds, and skip markers owned by another user;
-  - `plugin_copy` ignores managed settings and `--settings`: with Lodestar enabled only through managed settings, the repository's own copy and the plugin both run (each Stop is counted twice; nothing is let through);
-  - `claude --plugin-dir .` with the installed plugin still enabled: both copies in the repository step aside, and if Claude Code then loads the local copy instead of the installed one, no hook runs. Detect it, or say so in the README.
+  - done: run-once markers count only when dated at most 5 s ahead and owned by the current user (later ones are cleaned up; another user's markers folder turns deduplication off);
+  - done: `plugin_copy` reads managed settings (`managed-settings.json`, then `managed-settings.d/*.json`). `--settings`, MDM profiles and server-managed settings can't be read: documented in Known limitations (decided 2026-12-15);
+  - done: `claude --plugin-dir .` with the installed plugin still enabled: the copy Claude Code runs as the plugin (`CLAUDE_PLUGIN_ROOT`) never steps aside, so a hook runs twice at worst, never zero times.
 - **Found after the 0.1.0 review:**
-  - merging a task's branch into a branch whose working folder is still open (for example `main` fast-forwarded to a task branch) makes that branch's lock flag the merged protected tests as "changed without approval", although they were approved under the other task. Detect it, or tell the human to close the target branch's task before merging;
-  - one ask reason in `hook_pre_tool` (a protected file changed outside an approved edit) starts with "WARNING:" before `Intent mode:`, unlike the rule in `AGENTS.md`: move the prefix to the front, or reword the rule;
+  - done: merging a task's branch into a branch whose task is still open keeps the merged protected tests "changed without approval", and the message now says a merge brought them in, how to re-approve, and to close the target branch's task before merging (also in Known limitations);
+  - done: the ask reason for a protected file changed outside an approved edit starts with `Intent mode:`;
   - `SECURITY.md` says Lodestar "reads and writes only inside the git repository", but a copy that isn't the installed plugin also writes run-once markers to the system temp folder, and `migrate.sh` writes a backup under the Claude config folder: correct the wording.
+- **Found while hardening the hooks** (safe: nothing is let through):
+  - the merge hint can name the wrong cause: a protected test changed through the shell and committed, then an unrelated `git pull`, is reported as "brought in by a merge". Sharper: also require the file to differ between the merge's parents;
+  - `managed-settings.d/*.json` also matches dot-files, and whether Claude Code reads those isn't documented: skip names starting with `.` once known;
+  - the merge check runs `git log -g` on each check that finds a changed protected file (pre-tool, Stop, status): cache it per call if it ever shows up in hook timings.
 
 ## Later, worth it
 
