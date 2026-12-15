@@ -420,6 +420,172 @@ class TestStopReuse(unittest.TestCase):
             self.assertEqual(r.decision(res), "deny", cmd)
 
 
+def load_kit():
+    """The kit as a module, to call one of its functions directly."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lodestar_kit", SCRIPT)
+    kit = importlib.util.module_from_spec(spec); spec.loader.exec_module(kit)
+    return kit
+
+
+class TestStopReuseHardening(unittest.TestCase):
+    """What mutation testing of the Stop hook's reuse showed uncovered: each test fails if the guarded line goes."""
+    setUp, counting, runs, held, log = (TestStopReuse.setUp, TestStopReuse.counting, TestStopReuse.runs,
+                                        TestStopReuse.held, TestStopReuse.log)
+
+    def test_a_spec_in_an_ignored_folder_changed_without_approval_still_blocks(self):
+        """The code fingerprint leaves out what git ignores: the key must read the spec itself."""
+        r = Repo()
+        (r.path / ".gitignore").write_text("docs/\n")
+        (r.path / "docs").mkdir()
+        (r.path / "docs" / "spec.md").write_text("# Spec\nAdd two numbers.\n")
+        r.write_intent(verify=self.counting())
+        crit = json.loads((r.work / "criteria.json").read_text())
+        crit["spec"] = "docs/spec.md"
+        (r.work / "criteria.json").write_text(json.dumps(crit))
+        r.approve()
+        r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), **A))
+        r.eval_pass()
+        self.assertEqual(r.hook("stop", A).returncode, 0)
+        (r.path / "docs" / "spec.md").write_text("# Spec\nChanged in the shell.\n")
+        res = r.hook("stop", A)
+        self.assertEqual(res.returncode, 2, "an unapproved change to an ignored spec was reused as green")
+        self.assertIn("without approval", res.stderr)
+
+    def test_a_change_to_the_approval_record_alone_runs_the_check_again(self):
+        r = self.held()
+        self.assertEqual(r.hook("stop", A).returncode, 0)
+        lock = json.loads((r.work / ".lock.json").read_text())
+        lock["hashes"][".claude/work/main/criteria.json"] = "0" * 64
+        (r.work / ".lock.json").write_text(json.dumps(lock))
+        res = r.hook("stop", A)
+        self.assertEqual(res.returncode, 2, "a changed approval record reused the last green result")
+        self.assertIn("without approval", res.stderr)
+        self.assertRegex(self.log(r).splitlines()[-1], r"check ran in \d+(\.\d+)? s")
+
+    def test_an_input_changed_during_the_run_is_not_reused(self):
+        """The verify command itself changes the code on its first run; the test then puts it back. The result
+        belongs to no single state, so it must not be cached under the key read before the run."""
+        r = Repo()
+        code = r.path / "calc.py"
+        code.write_text("x = 1\n")
+        verify = (f'"{sys.executable}" -c "import os; c=r\'{self.count}\'; n=os.path.exists(c); '
+                  f'open(c, \'a\').write(\'x\'); n or open(r\'{code}\', \'w\').write(\'x = 2\\n\')"')
+        r.write_intent(verify=verify); r.approve()
+        r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), **A))
+        r.eval_pass()
+        r.hook("stop", A)
+        self.assertEqual(self.runs(), 1)
+        self.assertFalse((r.work / ".check-cache").exists(), "a result whose inputs moved during the run was cached")
+        code.write_text("x = 1\n")                         # back to the state read before the first run
+        r.hook("stop", A)
+        self.assertEqual(self.runs(), 2, "a result computed while the inputs changed was reused")
+
+    def test_the_hand_back_log_line_says_how_the_check_ran(self):
+        one = {"INTENT_MAX_BLOCKS": "1"}
+        r = self.held(ok=False)
+        self.assertEqual(r.hook("stop", A, one).returncode, 2)
+        self.assertEqual(r.hook("stop", A, one).returncode, 0)   # handed back to the human
+        self.assertIn("stop handed back to the human (check reused)", self.log(r))
+        q = self.held(ok=False)
+        self.assertEqual(q.hook("stop", A, one).returncode, 2)
+        (q.work / ".check-cache").write_text("not json")
+        self.assertEqual(q.hook("stop", A, one).returncode, 0)
+        self.assertRegex(self.log(q), r"stop handed back to the human \(check ran in \d+(\.\d+)? s\)")
+
+    def test_the_cache_is_written_atomically(self):
+        """Two sessions stopping at once must never read half a cache: it only appears by an atomic replace of a
+        file in the same folder, and when that replace fails there is no cache at all."""
+        r = self.held()
+        kit = load_kit()
+        ctx = kit.Ctx(str(r.path))
+        cache = r.work / ".check-cache"
+        calls, real = [], kit.os.replace
+        def recording(src, dst):
+            calls.append((Path(src), Path(dst)))
+            return real(src, dst)
+        def failing(src, dst):
+            raise OSError("replace failed")
+        try:
+            kit.os.replace = recording
+            ok, _, how = kit.stop_check(ctx, ctx.load_criteria())
+            self.assertTrue(ok)
+            self.assertEqual(len(calls), 1, calls)
+            src, dst = calls[0]
+            self.assertEqual(dst.resolve(), cache.resolve())
+            self.assertNotEqual(src.name, cache.name)
+            self.assertEqual(src.parent.resolve(), cache.parent.resolve(), "a replace across folders isn't atomic")
+            self.assertTrue(cache.exists())
+            cache.unlink()
+            kit.os.replace = failing
+            ok, _, how = kit.stop_check(ctx, ctx.load_criteria())
+            self.assertTrue(ok, "a failed cache write must not change the result")
+            self.assertTrue(how.startswith("ran in"), how)
+            self.assertFalse(cache.exists(), "the cache was written without the atomic replace")
+            self.assertEqual([p.name for p in r.work.glob(".check-cache*")], [], "a temporary file was left behind")
+        finally:
+            kit.os.replace = real
+
+    def test_the_shell_may_not_write_the_cache(self):
+        r = self.held()
+        for cmd in ("echo x > $W/.check-cache", "printf x >> $W/.check-cache", "echo x >.check-cache"):
+            res = r.hook("pre-tool", dict({"tool_name": "Bash", "tool_input": {"command": cmd}}, **A))
+            self.assertEqual(r.decision(res), "deny", cmd)
+
+    def test_each_file_state_has_its_own_marker(self):
+        """A protected file missing, a directory, unreadable, or holding any content (a marker's own text
+        included) gives a different key: no two states can share a cached result."""
+        r = Repo()
+        (r.path / ".gitignore").write_text("gen/\n")
+        (r.path / "gen" / "sub").mkdir(parents=True)
+        r.write_intent(protected=["gen/sub/test_acc.py"]); r.approve()
+        kit = load_kit()
+        ctx = kit.Ctx(str(r.path))
+        f = r.path / "gen" / "sub" / "test_acc.py"
+        key = lambda: kit.check_key(ctx, ctx.load_criteria())
+        keys = {"missing": key()}
+        f.mkdir()
+        keys["directory"] = key()
+        f.rmdir()
+        f.symlink_to(r.path / "gen" / "nowhere")         # something is there but can't be read: not "missing"
+        self.assertNotEqual(key(), keys["missing"], "a dangling symlink counted as missing")
+        f.unlink()
+        for text in ("", "-", "(unreadable)", "(missing)", "(directory)", "assert True\n"):
+            f.write_text(text)
+            keys[f"content {text!r}"] = key()
+        if os.geteuid() != 0:                                # root reads a file whatever its mode
+            f.chmod(0)
+            try:
+                keys["unreadable"] = key()
+            finally:
+                f.chmod(0o644)
+            f.parent.chmod(0)                                # the file is there, its folder denies access
+            try:
+                unreadable_folder = key()
+            finally:
+                f.parent.chmod(0o755)
+            self.assertNotEqual(unreadable_folder, keys["missing"], "a file in a locked folder counted as missing")
+        seen = {}
+        for state, k in keys.items():
+            self.assertNotIn(k, seen, f"{state} and {seen.get(k)} share a fingerprint")
+            seen[k] = state
+
+    def test_a_missing_protected_test_that_becomes_a_directory_reruns(self):
+        """The ROADMAP case: approved while missing, in an ignored folder, then a directory."""
+        r = Repo()
+        (r.path / ".gitignore").write_text("gen/\n")
+        (r.path / "gen").mkdir()
+        r.write_intent(verify=self.counting(), protected=["gen/test_acc.py"]); r.approve()
+        r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), **A))
+        r.eval_pass()
+        r.hook("stop", A)
+        self.assertRegex(self.log(r).splitlines()[-1], r"ran in \d+(\.\d+)? s")
+        (r.path / "gen" / "test_acc.py").mkdir()
+        r.hook("stop", A)
+        self.assertRegex(self.log(r).splitlines()[-1], r"ran in \d+(\.\d+)? s",
+                         "a missing protected test that became a directory reused the last result")
+
+
 class TestProgress(unittest.TestCase):
     """close and check run every verify command (minutes on a real suite): they must show they're working."""
     # Sleeps, then leaves a marker: a start line read before the marker exists came before the command finished.
@@ -756,6 +922,169 @@ class TestDedupe(unittest.TestCase):
         self.assertIn("stop-block 2/", (r.work / ".hooks.log").read_text())
 
 
+def load_intent():
+    """The kit's script as a module, to call its functions in-process (patching module constants)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("intent_under_test", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def git_commit(path, msg):
+    run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", msg], path)
+
+
+class TestHookHardening(unittest.TestCase):
+    """Hardening from the 0.1.0 review: run-once markers, managed settings, --plugin-dir, merges into an open
+    task, and ask reasons. None of it may let a Stop through."""
+
+    def test_a_future_marker_is_ignored_and_cleaned(self):
+        import time
+        r = started()
+        payload = json.dumps(dict({"cwd": str(r.path), "nonce": "future-" + str(id(self))}, **A))
+        marker = TestDedupe.marker(self, payload)
+        marker.write_text(json.dumps({"code": 0, "out": "", "err": ""}))   # "let it through", dated in an hour
+        later = time.time() + 3600
+        os.utime(marker, (later, later))
+        other = marker.parent / ("f" * 32)                                  # another event's future marker
+        other.write_text("{}")
+        os.utime(other, (later, later))
+        res = run([sys.executable, str(SCRIPT), "stop"], r.path, payload, {"INTENT_DEDUPE": "on"})
+        self.assertEqual(res.returncode, 2)                                 # held: the marker was not deferred to
+        self.assertFalse(other.exists())                                    # the cleanup removed it
+        marker.unlink(missing_ok=True)
+
+    def test_markers_of_another_user_are_ignored(self):
+        from unittest import mock
+        mod = load_intent()
+        payload = json.dumps({"nonce": "foreign-" + str(id(self))})
+        marker = TestDedupe.marker(self, payload)
+        marker.write_text(json.dumps({"pid": os.getpid()}))                 # fresh, claimed by a live process
+        try:
+            with mock.patch.dict(os.environ, {"INTENT_DEDUPE": "on"}):
+                self.assertEqual(mod.dedupe_marker("stop", payload), (False, marker))   # ours: deferred to
+                marker.write_text(json.dumps({"pid": os.getpid()}))
+                with mock.patch.object(mod, "owner_ok", lambda p: not (isinstance(p, Path) and p == marker)):
+                    self.assertEqual(mod.dedupe_marker("stop", payload), (True, marker))   # foreign marker: claimed
+                marker.write_text(json.dumps({"pid": os.getpid()}))
+                with mock.patch.object(os, "getuid", return_value=os.getuid() + 1):
+                    self.assertEqual(mod.dedupe_marker("stop", payload), (True, None))    # foreign folder: no dedupe
+            marker.write_text(json.dumps({"code": 0, "out": "", "err": ""}))
+            with mock.patch.object(mod, "owner_ok", lambda p: False), \
+                    mock.patch.object(os, "_exit", side_effect=AssertionError("replayed a foreign marker")):
+                self.assertFalse(mod.replay(marker))                        # the hook answers itself
+        finally:
+            marker.unlink(missing_ok=True)
+
+    def test_managed_settings_decide_last(self):
+        from unittest import mock
+        mod = load_intent()
+        r = Repo()
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, managed = Path(tmp) / ".claude", Path(tmp) / "managed"
+            plugin = cfg / "plugins" / "cache" / "lodestar" / "lodestar" / "0.1.0"
+            (plugin / "intent-mode").mkdir(parents=True)
+            shutil.copy(SCRIPT, plugin / "intent-mode" / "intent.py")
+            (cfg / "plugins" / "installed_plugins.json").write_text(json.dumps(
+                {"version": 2, "plugins": {"lodestar@lodestar": [{"scope": "user", "installPath": str(plugin)}]}}))
+            (managed / "managed-settings.d").mkdir(parents=True)
+
+            def write(path, value):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(value if isinstance(value, str) else
+                                json.dumps({"enabledPlugins": {"lodestar@lodestar": value}}))
+
+            def enabled():
+                with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)}), \
+                        mock.patch.object(mod, "MANAGED_DIR", managed):
+                    return mod.plugin_copy(mod.Ctx(str(r.path))) is not None
+
+            self.assertFalse(enabled())                                     # enabled nowhere
+            write(managed / "managed-settings.json", True)
+            self.assertTrue(enabled())                                      # managed alone enables it
+            write(cfg / "settings.json", True)
+            write(r.path / ".claude" / "settings.json", True)
+            write(r.path / ".claude" / "settings.local.json", True)
+            write(managed / "managed-settings.json", False)
+            self.assertFalse(enabled())                                     # managed false wins over all
+            write(managed / "managed-settings.json", True)
+            write(managed / "managed-settings.d" / "20-b.json", False)
+            self.assertFalse(enabled())                                     # a later drop-in wins
+            write(managed / "managed-settings.d" / "10-a.json", True)
+            self.assertFalse(enabled())                                     # alphabetical: 20-b still last
+            write(managed / "managed-settings.d" / "30-c.json", True)
+            self.assertTrue(enabled())
+            write(managed / "managed-settings.json", "{not json")
+            for f in (managed / "managed-settings.d").iterdir():
+                f.unlink()
+            self.assertTrue(enabled())                                      # malformed: ignored, user settings apply
+            write(cfg / "settings.json", False)
+            write(r.path / ".claude" / "settings.json", False)
+            write(r.path / ".claude" / "settings.local.json", False)
+            self.assertFalse(enabled())
+
+    def test_a_plugin_dir_copy_runs_in_place_of_the_installed_plugin(self):
+        self.enable = lambda value, where=None: TestRunsOnce.enable(self, value, where)
+        TestRunsOnce.setUp(self)                                  # installed plugin enabled, repository's own copy
+        self.addCleanup(self.tmp.cleanup)
+        own = self.repo.path / "intent-mode" / "intent.py"
+
+        def decision(plugin_root):
+            data = dict(self.repo.edit("app.py"), cwd=str(self.repo.path))
+            res = run([sys.executable, str(own), "pre-tool"], self.repo.path, json.dumps(data),
+                      {"CLAUDE_CONFIG_DIR": str(self.cfg), "CLAUDE_PLUGIN_ROOT": plugin_root})
+            return json.loads(res.stdout)["hookSpecificOutput"]["permissionDecision"] if res.stdout.strip() else None
+
+        self.assertEqual(decision(str(self.repo.path)), "deny")   # loaded with --plugin-dir: it is the plugin now
+        self.assertIsNone(decision(""))                           # run by the repository's settings: steps aside
+        self.assertIsNone(decision(str(self.plugin)))             # the installed plugin's root: steps aside
+
+    def test_a_merge_into_an_open_task_is_explained_and_still_blocked(self):
+        def setup():
+            r = Repo()
+            (r.path / "tests").mkdir()
+            (r.path / "tests" / "t.py").write_text("v1\n")
+            run(["git", "add", "tests/t.py"], r.path); git_commit(r.path, "test")
+            r.write_intent(verify="true", protected=["tests/t.py"]); r.approve()
+            return r
+
+        r = setup()
+        run(["git", "checkout", "-q", "-b", "other"], r.path)
+        (r.path / "tests" / "t.py").write_text("v2, approved under the other task\n")
+        run(["git", "add", "tests/t.py"], r.path); git_commit(r.path, "other task")
+        run(["git", "checkout", "-q", "main"], r.path)
+        run(["git", "merge", "-q", "other"], r.path)
+        reason = json.loads(r.hook("pre-tool", r.edit("app.py")).stdout)["hookSpecificOutput"]
+        self.assertEqual(reason["permissionDecision"], "deny")                   # still blocked
+        text = reason["permissionDecisionReason"]
+        self.assertIn("changed without approval: tests/t.py", text)
+        self.assertIn("merge", text)
+        self.assertIn("intent.py approve", text)
+        self.assertIn("before merging", text)
+        self.assertEqual(r.hook("stop").returncode, 2)                           # held
+        self.assertEqual(r.cli("check").returncode, 1)
+
+        r = setup()                                                              # changed and committed by hand
+        (r.path / "tests" / "t.py").write_text("v2 by hand\n")
+        run(["git", "add", "tests/t.py"], r.path); git_commit(r.path, "by hand")
+        text = json.loads(r.hook("pre-tool", r.edit("app.py")).stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("changed without approval: tests/t.py", text)
+        self.assertNotIn("merge", text)
+
+    def test_every_ask_reason_starts_with_intent_mode(self):
+        r = Repo()
+        r.write_intent(); r.approve()
+        clean = json.loads(r.hook("pre-tool", r.edit(".claude/work/main/INTENT.md")).stdout)
+        self.assertTrue(clean["hookSpecificOutput"]["permissionDecisionReason"].startswith("Intent mode:"))
+        (r.work / "INTENT.md").write_text("# Goal\nHidden change.\n")
+        warned = json.loads(r.hook("pre-tool", r.edit(".claude/work/main/INTENT.md")).stdout)
+        reason = warned["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertEqual(warned["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.assertTrue(reason.startswith("Intent mode:"), reason)
+        self.assertIn("ALREADY contains changes", reason)
+
+
 APACHE_SHA256 ="cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"   # canonical LICENSE-2.0.txt
 AUTHOR = "Jul" "io Gue" "rra"   # split so this file doesn't count as a mention below
 REPO_PATH = "Jul" "io-Gue" "rra/lodestar"   # the GitHub repository: the one allowed mention outside the credits
@@ -763,7 +1092,16 @@ REPO_PATH = "Jul" "io-Gue" "rra/lodestar"   # the GitHub repository: the one all
 
 def without_repo_path(text):
     """Removes the repository path where it stands on its own, not inside another handle or repository name."""
-    return re.sub(r"(?<![A-Za-z0-9_.-])" + re.escape(REPO_PATH) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", "", text)
+    return re.sub(r"(?<![A-Za-z0-9_.-])" + re.escape(REPO_PATH) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", "", text,
+                  flags=re.I)   # GitHub paths ignore case
+
+
+def name_found(text):
+    """The maintainer's first name or surname found in text, in any case (a handle is often lowercase), or None."""
+    for name in AUTHOR.split():
+        if name.lower() in text.lower():
+            return name
+    return None
 CREDIT_FILES = {"NOTICE", "README.md", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"}
 
 
@@ -823,7 +1161,6 @@ class TestOpenSource(unittest.TestCase):
         machine_tmp = re.compile(r"/var/folders/[A-Za-z0-9_+-]{2}/[A-Za-z0-9_+-]{20,}/")   # macOS per-user temp
         email = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
         allowed_email = re.compile(r"[A-Za-z0-9._%+-]+@example\.com$|^noreply@anthropic\.com$")
-        names = AUTHOR.split()                                  # first name and surname, each on its own
         for f in published_files():
             text = (ROOT / f).read_text(errors="replace")
             self.assertIsNone(home_path.search(text), f"absolute home path in {f}")
@@ -841,9 +1178,34 @@ class TestOpenSource(unittest.TestCase):
             elif f == "NOTICE":
                 outside = ""
             outside = without_repo_path(outside)                   # the repository's own path is allowed
-            for name in names:
-                self.assertNotIn(name, outside, f"maintainer's name in {f}: use neutral wording")
+            self.assertIsNone(name_found(outside), f"maintainer's name in {f}: use neutral wording")
             self.assertNotIn("<" "owner>", text, f"install placeholder left in {f}")   # split: not a mention itself
+
+    def test_the_name_check_ignores_case(self):
+        first, surname = AUTHOR.split()
+        handle = REPO_PATH.split("/")[0]
+        for text in (AUTHOR, first.lower(), surname.upper(), first.swapcase(), surname.capitalize() + "s",
+                     handle.lower() + "/other", f"@{first.lower()}{surname.lower()}", f"by {first[0]}{surname.lower()}"):
+            self.assertIsNotNone(name_found(without_repo_path(text)), text)
+        for text in (REPO_PATH, REPO_PATH.lower(), REPO_PATH.upper(), f"https://github.com/{REPO_PATH.lower()}.",
+                     f"/plugin marketplace add {REPO_PATH.swapcase()}\n", "the maintainer"):
+            self.assertIsNone(name_found(without_repo_path(text)), text)
+        for text in (REPO_PATH.lower() + "-fork", "x" + REPO_PATH.upper()):   # inside another name: still caught
+            self.assertIsNotNone(name_found(without_repo_path(text)), text)
+
+    def test_contributing_states_the_version_bump_rule(self):
+        contributing = (ROOT / "CONTRIBUTING.md").read_text()
+        rule = contributing.split("\n## Releases\n")[1].split("\n## ")[0] if "\n## Releases\n" in contributing else ""
+        for needed in (".claude-plugin/plugin.json", "`version`", "0.1.1", "`main`", "already at the latest version"):
+            self.assertIn(needed, rule, f"CONTRIBUTING.md's Releases section: {needed}")
+        version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+
+    def test_security_names_every_place_lodestar_writes(self):
+        security = " ".join((ROOT / "SECURITY.md").read_text().split())
+        self.assertNotIn("writes only inside the git repository", security)
+        for needed in ("run-once markers", "system temp folder", "`migrate.sh`", "backup", "Claude config folder"):
+            self.assertIn(needed, security, f"SECURITY.md: {needed}")
 
     def test_only_the_repository_path_itself_is_allowed(self):
         first, surname = AUTHOR.split()

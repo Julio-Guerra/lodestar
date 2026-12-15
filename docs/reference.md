@@ -37,7 +37,7 @@ In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<ver
 | `python3 <script> status` | shows the branch, the working folder and whether the intent is approved |
 | `python3 <script> lint` | quality of the intent; exit 1 on a placeholder |
 | `python3 <script> approve` | approves an intent you edited yourself (type `YES`; refused to Claude) |
-| `python3 <script> close` | reruns the whole check, then deletes the working folder (type `YES`, or `--yes` after `!`; refused to Claude) |
+| `python3 <script> close` | refuses uncommitted work, reruns the whole check, deletes the working folder, then says how to remove the task branch (type `YES`, or `--yes` after `!`; refused to Claude) |
 
 ## Disable
 

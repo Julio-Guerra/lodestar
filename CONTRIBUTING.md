@@ -7,16 +7,16 @@ Thanks for helping. Lodestar is small on purpose: python3 (3.9 or later) and git
 ```bash
 git clone <repo-url> && cd lodestar
 python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases \
-  tests.test_quality tests.test_specs tests.test_lodestar
+  tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing
 claude --plugin-dir .      # try your changes in a real session without installing anything
 ```
 
-The repository works on itself: its `.claude/settings.json` runs the repository's own copy of the hooks, so a session started here is held to its own intent. When the Lodestar plugin is also installed and enabled, the repository's copy steps aside and the plugin runs the hooks. With `claude --plugin-dir .` (installed plugin disabled), both registrations run the same file and the second replays the first's answer, so each hook runs once (see "Hooks run once" in [docs/limitations.md](docs/limitations.md)).
+The repository works on itself: its `.claude/settings.json` runs the repository's own copy of the hooks, so a session started here is held to its own intent. When the Lodestar plugin is also installed and enabled, the repository's copy steps aside and the plugin runs the hooks. With `claude --plugin-dir .`, the local copy replaces the installed plugin for that session and runs the hooks; when the installed plugin is disabled, the repository's settings run the same file too, and the second replays the first's answer, so each hook runs once (see "Hooks run once" in [docs/limitations.md](docs/limitations.md)).
 
 ## Validating Lodestar
 
 ```bash
-python3 -m unittest tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar   # no model involved
+python3 -m unittest tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing   # no model involved
 claude plugin validate .            # plugin and marketplace manifests
 python3 evals/run.py --list         # real-Claude scenarios
 python3 evals/run.py --dry-run      # checks the plugin and builds the repos, calls no model
@@ -50,3 +50,7 @@ Lodestar is public: anything committed is published, history included. Coding ag
 ## Pull requests
 
 Describe the behaviour change and how it is tested, and update the README and the docs in `docs/` when user-visible behaviour changes. There is no changelog file to update (it conflicted on every merge): the commit message and the PR description say what changed and why, and the maintainer writes each release's notes on GitHub.
+
+## Releases
+
+Bump `version` in `.claude-plugin/plugin.json` with each release pushed to `main` (for example from `0.1.0` to `0.1.1`). Claude Code files an installed plugin under that version, so a push that keeps it isn't picked up by `/plugin marketplace update` plus a plugin update, which answers "already at the latest version": only a reinstall would get the new code.

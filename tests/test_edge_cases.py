@@ -47,15 +47,21 @@ class TestRepositoryShapes(unittest.TestCase):
             run(["git", "worktree", "add", "-q", str(wt), "-b", "wtb"], r.path)
             res = run([sys.executable, str(SCRIPT), "session-start"], wt, json.dumps({"cwd": str(wt)}))
             self.assertEqual(res.returncode, 0)
-            self.assertTrue((wt / ".claude" / "work" / "wtb").is_dir())
+            self.assertIn(".claude/work/wtb", res.stdout)
+            self.assertFalse((wt / ".claude").exists())   # no folder until a task file is written...
+            (wt / ".claude" / "work" / "wtb").mkdir(parents=True)
+            (wt / ".claude" / "work" / "wtb" / "INTENT.md").write_text("# Goal\n")   # ...which git then ignores
             self.assertEqual(run(["git", "status", "--porcelain"], wt).stdout.strip(), "")
 
     def test_submodule_is_its_own_repository(self):
         sub, sup = Repo(), Repo()
         run(GIT + ["-c", "protocol.file.allow=always", "submodule", "-q", "add", str(sub.path), "sm"], sup.path)
         sm = sup.path / "sm"
-        run([sys.executable, str(SCRIPT), "session-start"], sm, json.dumps({"cwd": str(sm)}))
-        self.assertTrue((sm / ".claude" / "work" / "main").is_dir())
+        res = run([sys.executable, str(SCRIPT), "session-start"], sm, json.dumps({"cwd": str(sm)}))
+        self.assertIn(".claude/work/main", res.stdout)
+        self.assertFalse((sm / ".claude").exists())   # no folder until a task file is written...
+        (sm / ".claude" / "work" / "main").mkdir(parents=True)
+        (sm / ".claude" / "work" / "main" / "INTENT.md").write_text("# Goal\n")   # ...which git then ignores
         self.assertEqual(run(["git", "status", "--porcelain"], sm).stdout.strip(), "")
 
 
