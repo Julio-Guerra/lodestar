@@ -19,9 +19,9 @@ def write_add(repo, body="def add(a, b):\n    return a + b\n"):
 class TestSmallTaskScenarios(unittest.TestCase):
     def test_small_task_from_empty_intent_to_close(self):
         r = Repo()
-        # Session starts: working folder created and ignored by git.
+        # Session starts: no working folder until a task file is written; git will ignore it.
         r.hook("session-start", {"source": "startup"})
-        self.assertTrue(r.work.is_dir())
+        self.assertFalse(r.work.exists())
         self.assertEqual(run(["git", "status", "--porcelain"], r.path).stdout.strip(), "")
         # No intent yet: code is refused, writing the intent asks the human.
         self.assertEqual(r.decision(r.hook("pre-tool", r.edit("add.py", "Write"))), "deny")
@@ -38,6 +38,9 @@ class TestSmallTaskScenarios(unittest.TestCase):
         r.eval_pass()
         self.assertEqual(r.hook("stop").returncode, 0)
         self.assertEqual(r.cli("check").returncode, 0)
+        self.assertNotEqual(r.cli("close", "--yes").returncode, 0)   # add.py isn't committed yet
+        for args in (["add", "-A"], ["commit", "-q", "-m", "add"]):
+            run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", *args], r.path)
         self.assertEqual(r.cli("close", "--yes").returncode, 0)
         self.assertFalse(r.work.exists())
 

@@ -13,7 +13,7 @@ Working files (ignored by git via .git/info/exclude):
   <repo>/.claude/work/<branch>/eval.md        independent evaluator's verdict
   <repo>/.claude/work/<branch>/.lock.json     fingerprints of the approved version
 """
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
+import copy, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -59,6 +59,12 @@ def current_branch(root):
     return "detached-" + (git("rev-parse", "--short", "HEAD", cwd=root) or "x")
 
 
+def folder_name(branch):
+    """The working folder's name for a branch: "feat/x" and "feat-x" must not share a folder."""
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch)
+    return name + "-" + hashlib.sha1(branch.encode()).hexdigest()[:6] if name != branch else name
+
+
 class Ctx:
     def __init__(self, cwd):
         self.root = None
@@ -72,10 +78,7 @@ class Ctx:
             return
         self.root = root
         self.branch = current_branch(root)
-        name = re.sub(r"[^A-Za-z0-9._-]+", "-", self.branch)
-        if name != self.branch:   # "feat/x" and "feat-x" must not share a folder
-            name += "-" + hashlib.sha1(self.branch.encode()).hexdigest()[:6]
-        self.work = root / ".claude" / "work" / name
+        self.work = root / ".claude" / "work" / folder_name(self.branch)
         self.intent = self.work / "INTENT.md"
         self.criteria = self.work / "criteria.json"
         self.lock = self.work / ".lock.json"
@@ -577,8 +580,8 @@ def specs_note(ctx):
 
 
 def hook_session_start(ctx, data):
-    ctx.work.mkdir(parents=True, exist_ok=True)
-    ctx.ensure_excluded()
+    ctx.ensure_excluded()   # no mkdir: a hook never creates a working folder without a task
+    cleaned = clean_stale_folders(ctx)
     ctx.log(f"session-start source={data.get('source', '?')} session={(session_key(data) or 'unknown')[:8]}")
     out = [(HERE / "METHOD.md").read_text().replace("{WORK}", ctx.rel(ctx.work)).replace("{SCRIPT}", script_cmd()),
            f"\n## State for branch \"{ctx.branch}\"",
@@ -593,7 +596,75 @@ def hook_session_start(ctx, data):
         out += [f"\n### {ctx.rel(spec)} (spec in force)", spec.read_text()]
     if ctx.progress.exists():
         out += ["\n### PROGRESS.md (tail)", "\n".join(ctx.progress.read_text().splitlines()[-30:])]
+    if cleaned:
+        out += ["\n### Other working folders"] + cleaned
     print("\n".join(out))
+
+
+def folder_ctx(ctx, folder):
+    """A copy of ctx pointed at another working folder: every path in the current one is moved there."""
+    other = copy.copy(ctx)
+    for key, value in vars(ctx).items():
+        if isinstance(value, Path) and (value == ctx.work or ctx.work in value.parents):
+            setattr(other, key, folder / value.relative_to(ctx.work))
+    return other
+
+
+def keep_reason(other):
+    """Why a deleted branch's working folder must stay, or None when removing it loses nothing. A renamed branch's
+    task in progress, an undecided idea or a pending question all stay; what can't be read stays too."""
+    if unsettled_backlog(other):
+        return "a backlog item has no decision yet"
+    if question_pending(other):
+        return f"a question is pending in {other.needs_human.name}"
+    if other.intent.exists() or other.criteria.exists():
+        c = other.load_criteria()
+        if c is None:
+            return "its criteria.json is missing or unreadable"
+        if c.get("status") != "done" or not other.approved():
+            return "its task isn't marked done (approved, \"status\": \"done\")"
+    return None
+
+
+def clean_stale_folders(ctx):
+    """Session start: removes the working folders nothing needs any more, and returns one line per folder it
+    removed or kept. A folder of a deleted branch goes unless keep_reason() keeps it; a folder of any branch that
+    holds only the kit's own state (dot-entries, no task) goes too. A folder of an existing branch with a task is
+    never touched, so parallel sessions on other branches keep theirs. If the branches can't be listed: nothing."""
+    base = ctx.work.parent
+    refs = git("for-each-ref", "--format=%(refname)", "refs/heads/", cwd=ctx.root)
+    if refs is None or not base.is_dir():
+        return []
+    branches = {folder_name(r[len("refs/heads/"):]) for r in refs.splitlines() if r.startswith("refs/heads/")}
+    try:
+        folders = sorted(base.iterdir())
+    except OSError as e:   # never lose the session-start text over the cleanup
+        ctx.log(f"stale folders not checked: {e}")
+        return []
+    notes = []
+    for folder in folders:
+        try:
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            kit_only = all(e.name.startswith(".") for e in folder.iterdir())
+            if not kit_only and (folder == ctx.work or folder.name in branches):
+                continue
+            why = None if kit_only else keep_reason(folder_ctx(ctx, folder))
+            if why:
+                notes.append(f"- {ctx.rel(folder)}/ kept although its branch is gone: {why}.")
+                continue
+            shutil.rmtree(folder)
+            ctx.log(f"removed stale working folder {folder.name}")
+            notes.append(f"- {ctx.rel(folder)}/ removed: " + ("it held only the kit's own state, no task." if kit_only
+                                                             else "its branch is gone and nothing in it was open."))
+        except Exception as e:   # never block a session start; what can't be judged stays
+            ctx.log(f"stale folder {folder.name} left: {e}")
+    for d in (base, base.parent):   # .claude/work, then .claude, if left empty
+        try:
+            d.rmdir()
+        except OSError:
+            break
+    return notes
 
 
 # Prompts Claude Code injects by itself (background task done, other sessions, CI):
@@ -755,8 +826,8 @@ def note_change(ctx, data, why):
     """This session changed code or the source of truth: from now on Stop holds it, and a pending
     needs-human question counts as answered (the session acted on it)."""
     own = session_file(ctx, data)
-    if own and not own.exists():
-        ctx.sessions.mkdir(parents=True, exist_ok=True)
+    if own and not own.exists() and ctx.work.is_dir():   # no task folder, no task: never create one here
+        ctx.sessions.mkdir(exist_ok=True)
         own.write_text("{}")
         ctx.log(f"session {own.name[:8]} works on the task ({why})")
     sync_askers(ctx)
@@ -1076,7 +1147,96 @@ def unsettled_backlog(ctx):
     return pending
 
 
+def uncommitted(ctx):
+    """What git status shows (untracked files included; the working folder is git-ignored), or None when git
+    can't tell, which close counts as uncommitted."""
+    ctx.ensure_excluded()
+    r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ctx.root,
+                       capture_output=True, text=True)
+    return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else None
+
+
+def refuse_uncommitted(ctx):
+    """Close comes after the commit: refuse while the branch has work git doesn't hold (--force closes anyway).
+    Runs before the checks, which can take minutes."""
+    if "--force" in sys.argv:
+        return
+    dirty = uncommitted(ctx)
+    if dirty is None:
+        sys.exit("Close refused: git can't tell whether everything is committed (git status failed). "
+                 "Check by hand, then add --force to close anyway.")
+    if dirty:
+        more = f"\n  ... and {len(dirty) - 10} more" if len(dirty) > 10 else ""
+        sys.exit("Close refused: the branch has work that isn't committed:\n"
+                 + "\n".join("  " + l for l in dirty[:10]) + more
+                 + "\nCommit it (or stash it), then close again; add --force to close anyway.")
+
+
+def ref_exists(ctx, ref):
+    return git("rev-parse", "-q", "--verify", ref + "^{commit}", cwd=ctx.root) is not None
+
+
+def base_branch(ctx):
+    """The branch a task is merged into: origin's default branch, else main, else master (None: none found)."""
+    head = git("symbolic-ref", "-q", "refs/remotes/origin/HEAD", cwd=ctx.root) or ""
+    names = ([head[len("refs/remotes/origin/"):]] if head.startswith("refs/remotes/origin/") else []) + ["main", "master"]
+    for name in names:
+        if ref_exists(ctx, f"refs/heads/{name}") or ref_exists(ctx, f"refs/remotes/origin/{name}"):
+            return name
+    return None
+
+
+def merge_state(ctx, base):
+    """"merged" when HEAD is in the base (local or origin's), "squash" when merging it would change nothing
+    (a squash merge; needs git 2.38 for merge-tree --write-tree), None otherwise. Local refs only: no fetch."""
+    refs = [r for r in (f"refs/heads/{base}", f"refs/remotes/origin/{base}") if ref_exists(ctx, r)]
+    for ref in refs:
+        if subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", ref], cwd=ctx.root,
+                          capture_output=True).returncode == 0:
+            return "merged"
+    for ref in refs:
+        merged = git("merge-tree", "--write-tree", ref, "HEAD", cwd=ctx.root)
+        if merged and merged.split()[0] == git("rev-parse", ref + "^{tree}", cwd=ctx.root):
+            return "squash"
+    return None
+
+
+def linked_worktree(ctx):
+    """True in a worktree added with `git worktree add` (its git folder isn't the shared one)."""
+    own, common = (git("rev-parse", flag, cwd=ctx.root) for flag in ("--git-dir", "--git-common-dir"))
+    if not own or not common:
+        return False
+    return (ctx.root / own).resolve() != (ctx.root / common).resolve()
+
+
+def branch_advice(ctx):
+    """After close: how to remove the task branch, or a warning that it isn't merged yet. Says how, changes
+    nothing: switching branch or deleting one stays the human's act."""
+    if git("symbolic-ref", "-q", "HEAD", cwd=ctx.root) is None:
+        return []   # detached HEAD: no branch to remove
+    base = base_branch(ctx)
+    if base is None:
+        return ["No main or master branch found: remove the task branch yourself once it is merged."]
+    if ctx.branch == base:
+        return []
+    state = merge_state(ctx, base)
+    flag = "-D" if state == "squash" else "-d"
+    if linked_worktree(ctx):
+        steps = [f"git worktree remove {shlex.quote(str(ctx.root))}   # from the main checkout",
+                 f"git branch {flag} {shlex.quote(ctx.branch)}"]
+    else:
+        steps = [f"git switch {shlex.quote(base)}", f"git branch {flag} {shlex.quote(ctx.branch)}"]
+    if state:
+        head = f"Branch \"{ctx.branch}\" is merged into {base}" + (" (squash merge)" if state == "squash" else "") \
+               + ": remove it with"
+    else:
+        head = (f"Warning: branch \"{ctx.branch}\" is not merged into {base} yet. Once it is, remove it with "
+                f"(-D instead of -d after a squash merge)")
+    return ["", head + ":"] + ["  " + s for s in steps]
+
+
 def cmd_close(ctx, yes):
+    refuse_uncommitted(ctx)
     progress_to_stderr("Running the checks before closing (every verify command; this can take a few minutes)...")
     ok, report = check(ctx, progress_to_stderr)
     print(report)
@@ -1088,7 +1248,9 @@ def cmd_close(ctx, yes):
         if pending:
             why.append(f"{len(pending)} item(s) in {ctx.rel(ctx.work)}/BACKLOG.md have no decision yet:\n"
                        + "\n".join(f"  - {p[:100]}" for p in pending)
-                       + "\nRun /finish: Claude asks where each goes, then tags it [kept: <where>], [dropped] or [done].")
+                       + "\nRun /finish: Claude asks where each goes, then puts its tag, [kept: <where>], [dropped] "
+                         "or [done], at the end of the item's top-level line, for example "
+                         "`- Cache the results [kept: ROADMAP.md]` (a tag anywhere else doesn't count).")
         if question_pending(ctx):
             why.append(f"A question is still pending in {ctx.rel(ctx.needs_human)}: once it is answered, "
                        "Claude empties that file (or delete it yourself).")
@@ -1110,6 +1272,9 @@ def cmd_close(ctx, yes):
         except OSError:
             break
     print("Working folder deleted.")
+    advice = branch_advice(ctx)
+    if advice:
+        print("\n".join(advice))
 
 
 HOOK_EVENTS = {"session-start": "SessionStart", "prompt": "UserPromptSubmit", "pre-tool": "PreToolUse",

@@ -49,4 +49,4 @@ For a large task, or when the human wants to walk away, suggest that they set a 
 - `/goal clear` stops it. `/clear` removes it too, but the intent in force stays: it is re-injected.
 
 ## Closing (/finish)
-When `check` is green: propose what is worth keeping (tests already in the repo; important decisions → PR description, or an ADR if the project keeps them; every BACKLOG item, one by one: ask where it goes (committed `ROADMAP.md`, an issue, the next task's brief, or dropped) and tag its top-level line `[kept: <where>]`, `[dropped]` or `[done]`; `close` refuses while one has no tag), get it validated, then the human runs `{SCRIPT} close`.
+When `check` is green: propose what is worth keeping (tests already in the repo; important decisions → PR description, or an ADR if the project keeps them; every BACKLOG item, one by one: ask where it goes (committed `ROADMAP.md`, an issue, the next task's brief, or dropped) and end its top-level line with a tag, `[kept: <where>]`, `[dropped]` or `[done]`; `close` refuses while one has no tag), get it validated, then the human runs `{SCRIPT} close`.
