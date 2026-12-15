@@ -27,6 +27,10 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - a working folder whose branch is gone is never removed: clean it up (for example at session start, or in `close`), keeping anything with an unplaced backlog item;
   - the merged task branch stays after `close`: when it is merged, `close` switches to `main` (or the branch it was cut from) and deletes it, or at least says how;
   - `close` doesn't check that the branch is committed and merged, so the order commit, push, close, cleanup is left to the human: `close` refuses, or warns, while the branch has uncommitted or unmerged work.
+- **Archive instead of `close` in an app worktree:** in the Claude Code desktop app, a session works in its own git worktree (under `.claude/worktrees/`), and the working folder lives inside it, so archiving the session removes the worktree and the working folder with it, as `close` would. When `/finish` runs in such a worktree, its last step should propose archiving the session instead of running `close`. Steps 1–3 stay required first (check green, every backlog item tagged, no question pending, status done): archiving runs none of `close`'s checks, so an unplaced backlog item would be lost silently. It still says how to delete the merged branch from the main checkout, since archiving keeps it (`branch_advice` and `linked_worktree` in `intent.py` already detect the worktree). To decide in its intent:
+  - only app-managed worktrees (under `.claude/worktrees/`) or any linked worktree; one made by hand isn't removed by archiving;
+  - whether `close` also prints the archive hint, or only `/finish`;
+  - what to say when the worktree has uncommitted work, which the app may keep or discard on archive (check its behaviour first).
 - **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one).
 - **Hardening from the 0.1.0 review:**
   - run-once markers dated in the future fool a copy that isn't the installed plugin (the age check accepts a negative age, and cleanup never removes them): also require mtime <= now + a few seconds, and skip markers owned by another user;
