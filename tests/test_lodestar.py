@@ -1,4 +1,4 @@
-"""Lodestar task: side sessions, needs-human, /finish, plugin, migration, single run, open source.
+"""Lodestar task: side sessions, needs-human, /lodestar:close, plugin, migration, single run, open source.
 Run: python3 -m unittest -v tests.test_lodestar"""
 import json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path   # shutil/tempfile/Path: TestMigration and TestRunsOnce
@@ -150,7 +150,7 @@ class TestNeedsHuman(unittest.TestCase):
             if gone == "delete":
                 (r.work / "needs-human").unlink()                        # the human deletes it
             else:
-                (r.work / "needs-human").write_text("")                   # /finish empties it
+                (r.work / "needs-human").write_text("")                   # /lodestar:close empties it
             env = {"INTENT_MAX_BLOCKS": "1"}
             self.assertEqual([r.hook("stop", B, env).returncode for _ in range(2)], [2, 0])   # B hands back
             self.assertEqual(r.hook("stop", A, env).returncode, 2, gone)  # A's old question is gone
@@ -216,8 +216,8 @@ class TestFinish(unittest.TestCase):
         (r.work / "needs-human").write_text("")
         self.assertEqual(r.cli("close", "--yes").returncode, 0)
 
-    def test_finish_writes_first_then_reruns_the_evaluator(self):
-        finish = (ROOT / "commands" / "finish.md").read_text()
+    def test_close_writes_first_then_reruns_the_evaluator(self):
+        finish = (ROOT / "commands" / "close.md").read_text()
         for needed in ["writing every file first", "PASS is now stale", "run the `intent-evaluator` agent again",
                        "empty that file"]:
             self.assertIn(needed, finish)
@@ -644,7 +644,7 @@ class TestProgress(unittest.TestCase):
         self.assertNotIn("running", res.stderr)
 
 
-PLUGIN_FILES = [ROOT / "commands" / "intent.md", ROOT / "commands" / "finish.md",
+PLUGIN_FILES = [ROOT / "commands" / "intent.md", ROOT / "commands" / "close.md",
                 ROOT / "agents" / "intent-evaluator.md", ROOT / "agents" / "intent-implementer.md",
                 ROOT / "intent-mode" / "METHOD.md"]
 

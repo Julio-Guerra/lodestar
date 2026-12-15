@@ -1,6 +1,7 @@
 """Clean closing: where a backlog tag goes, no working folder without a task, stale folders removed at session
-start, close refusing uncommitted work and saying how to remove the branch. Run: python3 -m unittest -v tests.test_closing"""
-import hashlib, json, re, shutil, sys, unittest
+start, close refusing uncommitted work and saying how to remove the branch; /lodestar:close in two runs
+(close --if-finished) and archiving in a desktop-app worktree. Run: python3 -m unittest -v tests.test_closing"""
+import hashlib, json, re, shutil, sys, tempfile, unittest
 from pathlib import Path
 from tests.test_intent import ROOT, SCRIPT, Repo, run
 
@@ -55,8 +56,8 @@ def close(path, *args):
 class TestTagLocation(unittest.TestCase):
     EXAMPLE = re.compile(r"`- [^`\n]*\[(kept: [^\]]+|dropped|done)\]`")
 
-    def test_finish_command_says_the_tag_goes_at_the_end_of_the_line(self):
-        text = (ROOT / "commands" / "finish.md").read_text()
+    def test_close_command_says_the_tag_goes_at_the_end_of_the_line(self):
+        text = (ROOT / "commands" / "close.md").read_text()
         self.assertIn("at the end of", text)
         self.assertRegex(text, self.EXAMPLE)
 
@@ -301,6 +302,316 @@ class TestBranchAdvice(unittest.TestCase):
         self.assertEqual(res.returncode, 0, out)
         self.assertNotIn("git branch -", out)
         self.assertNotIn("not merged", out)
+
+
+# ---------------------------------------------------------------- /lodestar:close in two runs
+CLOSE_MD = ROOT / "commands" / "close.md"
+INLINE = '!`python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close --yes --if-finished`'
+ALLOWED = 'allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close:*)'
+
+
+def if_finished(path, *args):
+    """What the inline line of /lodestar:close runs."""
+    return run([sys.executable, str(SCRIPT), "close", "--yes", "--if-finished", *args], path)
+
+
+def counting(test):
+    """A verify command that leaves one line in a file outside the repository each time it runs."""
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    counter = Path(tmp.name) / "runs"
+    return f'echo x >> "{counter}"', (lambda: len(counter.read_text().splitlines()) if counter.exists() else 0)
+
+
+def frontmatter_and_body(text):
+    parts = text.split("---\n", 2)
+    assert parts[0] == "" and len(parts) == 3, "close.md must start with a frontmatter block"
+    return parts[1], parts[2]
+
+
+class TestCloseCommandFile(unittest.TestCase):
+    def test_close_replaces_finish(self):
+        self.assertTrue(CLOSE_MD.is_file())
+        self.assertFalse((ROOT / "commands" / "finish.md").exists())
+
+    def test_frontmatter_allows_only_the_close_call(self):
+        front, _ = frontmatter_and_body(CLOSE_MD.read_text())
+        self.assertIn(ALLOWED, front.splitlines())
+        self.assertIn("description:", front)
+
+    def test_body_starts_with_the_inline_close_line(self):
+        _, body = frontmatter_and_body(CLOSE_MD.read_text())
+        first = next(l for l in body.splitlines() if l.strip())
+        self.assertIn(INLINE, first)
+        before = first[:first.index(INLINE)]
+        self.assertTrue(before == "" or before[-1].isspace(), "the ! must start the line or follow a space")
+        self.assertEqual(body.count("!`"), 1, "only one inline shell line")
+
+    def test_the_allowed_rule_covers_the_inline_command(self):
+        rule = ALLOWED[len("allowed-tools: Bash("):-len(":*)")]
+        self.assertTrue(INLINE[2:-1].startswith(rule + " "))
+
+    def test_it_keeps_the_finish_steps(self):
+        text = CLOSE_MD.read_text()
+        for needed in ["every item in `BACKLOG.md`, one by one", "never skip one", "ROADMAP.md", "[kept: <where>]",
+                       "[dropped]", "[done]", "needs-human", "writing every file first", "PASS is now stale",
+                       "run the `intent-evaluator` agent again", "empty that file", '"status": "done"']:
+            self.assertIn(needed, text)
+
+
+class TestIfFinishedNotDone(unittest.TestCase):
+    def test_an_active_task_is_not_closed_and_no_check_runs(self):
+        r = Repo()
+        verify, runs = counting(self)
+        task(r.path, "main", status="active", verify=verify, evaluate=True)
+        res = if_finished(r.path)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("Not closed", res.stdout)
+        self.assertEqual(runs(), 0)
+        self.assertTrue(r.work.is_dir())
+
+    def test_an_unreadable_criteria_file_counts_as_not_done(self):
+        r = Repo()
+        task(r.path, "main", status="done", evaluate=True)
+        (r.work / "criteria.json").write_text('{"status": "done", ')
+        res = if_finished(r.path)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("Not closed", res.stdout)
+        self.assertTrue(r.work.is_dir())
+
+    def test_no_criteria_file_counts_as_not_done(self):
+        r = Repo()
+        task(r.path, "main", status="done", evaluate=True)
+        (r.work / "criteria.json").unlink()
+        res = if_finished(r.path)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("Not closed", res.stdout)
+        self.assertTrue(r.work.is_dir())
+
+
+class TestIfFinishedRefusals(unittest.TestCase):
+    def assert_not_closed(self, r, needle, *args):
+        res = if_finished(r.path, *args)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("Not closed", res.stdout)
+        self.assertIn(needle, res.stdout)
+        self.assertTrue(r.work.is_dir())
+
+    def test_uncommitted_work(self):
+        r = Repo()
+        task(r.path, "main", status="done", evaluate=True)
+        (r.path / "new_file.py").write_text("b = 1\n")
+        for args in ((), ("--force",)):
+            self.assert_not_closed(r, "new_file.py", *args)
+
+    def test_failing_check(self):
+        r = Repo()
+        task(r.path, "main", status="done", verify="false", evaluate=True)
+        for args in ((), ("--force",)):
+            self.assert_not_closed(r, "NOT DONE", *args)
+
+    def test_untagged_backlog_item(self):
+        r = Repo()
+        task(r.path, "main", status="done", evaluate=True)
+        (r.work / "BACKLOG.md").write_text("- Cache the results\n")
+        for args in ((), ("--force",)):
+            self.assert_not_closed(r, "Cache the results", *args)
+
+    def test_pending_question(self):
+        r = Repo()
+        task(r.path, "main", status="done", evaluate=True)
+        (r.work / "needs-human").write_text("Which license?\n")
+        for args in ((), ("--force",)):
+            self.assert_not_closed(r, "needs-human", *args)
+
+    def test_a_malformed_criteria_file_marked_done_is_a_refusal_not_a_crash(self):
+        for criteria in ([{"text": "no id", "verify": "true"}], "oops"):
+            r = Repo()
+            task(r.path, "main", status="done", evaluate=True)
+            (r.work / "criteria.json").write_text(json.dumps({"size": "S", "status": "done", "criteria": criteria}))
+            hook(r.path, "post-tool", {"tool_name": "Edit",   # approved, so the check itself meets it
+                                       "tool_input": {"file_path": str(r.work / "criteria.json")}})
+            self.assert_not_closed(r, "error")
+
+
+class TestIfFinishedCloses(unittest.TestCase):
+    def test_a_settled_task_is_closed_with_the_branch_advice(self):
+        r = Repo()
+        git(r, "checkout", "-q", "-b", "task")
+        (r.path / "f.py").write_text("x = 1\n")
+        commit_all(r, "task work")
+        work = task(r.path, "task", status="done", evaluate=True)
+        (work / "BACKLOG.md").write_text("- Cache the results [kept: ROADMAP.md]\n")
+        res = if_finished(r.path)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("Working folder deleted", res.stdout)
+        self.assertIn("git branch -d task", res.stdout)
+        self.assertNotIn("Not closed", res.stdout)
+        self.assertFalse(work.exists())
+
+
+class TestCloseReusesCheck(unittest.TestCase):
+    def settled(self):
+        r = Repo()
+        verify, runs = counting(self)
+        task(r.path, "main", status="done", verify=verify, evaluate=True)
+        res = r.cli("check")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(runs(), 1)
+        self.assertTrue((r.work / ".check-cache").is_file(), "the CLI check writes the cache")
+        return r, runs
+
+    def test_an_unchanged_check_is_reused(self):
+        r, runs = self.settled()
+        res = if_finished(r.path)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(runs(), 1, "no verify command ran again")
+        self.assertFalse(r.work.exists())
+
+    def test_a_changed_input_runs_the_checks(self):
+        r, runs = self.settled()
+        (r.work / "trace.md").write_text("C1: nothing to trace\n")   # read by check, so part of its key
+        res = if_finished(r.path)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(runs(), 2)
+        self.assertFalse(r.work.exists())
+
+    def test_a_cached_failure_is_never_a_pass(self):
+        r = Repo()
+        task(r.path, "main", status="done", verify="false", evaluate=True)
+        self.assertNotEqual(r.cli("check").returncode, 0)
+        res = if_finished(r.path)
+        self.assertIn("Not closed", res.stdout)
+        self.assertTrue(r.work.is_dir())
+
+    def test_plain_close_always_runs_the_checks(self):
+        r, runs = self.settled()
+        res, out = close(r.path)
+        self.assertEqual(res.returncode, 0, out)
+        self.assertEqual(runs(), 2)
+
+
+class TestShellCloseStillDenied(unittest.TestCase):
+    def test_claude_cannot_run_the_inline_call_through_its_shell(self):
+        r = Repo()
+        task(r.path, "main", status="done", evaluate=True)
+        for cmd in ('python3 "/x/plugins/cache/lodestar/lodestar/0.1.0/intent-mode/intent.py" close --yes --if-finished',
+                    "python3 intent-mode/intent.py close --yes --if-finished",
+                    "python3 ~/lodestar/intent-mode/intent.py close --if-finished"):
+            res = r.hook("pre-tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+            self.assertEqual(r.decision(res), "deny", cmd)
+            reason = json.loads(res.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+            self.assertIn("/lodestar:close", reason)
+        self.assertTrue(r.work.is_dir())
+
+
+def app_worktree(test, r, inside=True):
+    """A linked worktree on branch `task`, directly in <main>/.claude/worktrees/ (the desktop app's layout) or
+    beside the main checkout."""
+    wt = (r.path / ".claude" / "worktrees" / "task-1a2b") if inside else (r.path.parent / (r.path.name + "-wt"))
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    git(r, "worktree", "add", "-q", "-b", "task", str(wt))
+    test.addCleanup(shutil.rmtree, str(wt), True)
+    (wt / "f.py").write_text("x = 1\n")
+    commit_all(r, "task work", cwd=wt)
+    return wt
+
+
+class TestAppWorktreeHint(unittest.TestCase):
+    def test_not_done_in_an_app_worktree_proposes_archiving(self):
+        r = Repo()
+        wt = app_worktree(self, r)
+        task(wt, "task", status="active", evaluate=True)
+        res = if_finished(wt)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("Not closed", res.stdout)
+        self.assertIn("archiv", res.stdout.lower())
+        self.assertIn("main checkout", res.stdout)
+        self.assertIn("git branch -d task", res.stdout)
+        self.assertNotIn("git worktree remove", res.stdout)
+
+    def test_a_refusal_in_an_app_worktree_also_proposes_archiving(self):
+        r = Repo()
+        wt = app_worktree(self, r)
+        task(wt, "task", status="done", evaluate=True)
+        (wt / "new_file.py").write_text("b = 1\n")
+        res = if_finished(wt)
+        self.assertIn("new_file.py", res.stdout)
+        self.assertIn("archiv", res.stdout.lower())
+
+    def test_no_hint_in_another_linked_worktree(self):
+        r = Repo()
+        wt = app_worktree(self, r, inside=False)
+        task(wt, "task", status="active", evaluate=True)
+        res = if_finished(wt)
+        self.assertIn("Not closed", res.stdout)
+        self.assertNotIn("archiv", res.stdout.lower())
+
+    def test_no_hint_in_a_normal_checkout(self):
+        r = Repo()
+        task(r.path, "main", status="active", evaluate=True)
+        res = if_finished(r.path)
+        self.assertIn("Not closed", res.stdout)
+        self.assertNotIn("archiv", res.stdout.lower())
+
+
+class TestAppWorktreeAdvice(unittest.TestCase):
+    def merged(self, inside):
+        r = self.repo = Repo()   # kept: its temporary folder goes when the object does
+        wt = app_worktree(self, r, inside)
+        git(r, "merge", "-q", "--no-ff", "-m", "merge task", "task")
+        task(wt, "task", evaluate=True)
+        return wt
+
+    def test_close_in_an_app_worktree_says_archive(self):
+        res, out = close(self.merged(True))
+        self.assertEqual(res.returncode, 0, out)
+        self.assertIn("archiv", out.lower())
+        self.assertNotIn("git worktree remove", out)
+        self.assertIn("git branch -d task", out)
+
+    def test_close_in_another_linked_worktree_keeps_worktree_remove(self):
+        res, out = close(self.merged(False))
+        self.assertEqual(res.returncode, 0, out)
+        self.assertIn("git worktree remove", out)
+        self.assertNotIn("archiv", out.lower())
+
+
+class TestCloseDocs(unittest.TestCase):
+    README = (ROOT / "README.md").read_text()
+    METHOD = (ROOT / "intent-mode" / "METHOD.md").read_text()
+
+    def test_no_finish_command_left(self):
+        for name, text in (("README.md", self.README), ("METHOD.md", self.METHOD),
+                           ("intent.py", SCRIPT.read_text()), ("close.md", CLOSE_MD.read_text()),
+                           ("intent.md", (ROOT / "commands" / "intent.md").read_text())):
+            self.assertNotIn("/finish", text, name)
+            self.assertNotIn("lodestar:finish", text, name)
+        self.assertIn("/lodestar:close", self.README)
+        self.assertIn("/lodestar:close", SCRIPT.read_text())
+
+    def test_method_closing_names_close_and_archiving(self):
+        closing = self.METHOD[self.METHOD.index("## Closing"):]
+        self.assertIn("/lodestar:close", closing)
+        self.assertIn("archiv", closing.lower())
+
+    def test_close_command_describes_the_archive_ending(self):
+        text = CLOSE_MD.read_text()
+        self.assertIn("archiv", text.lower())
+        self.assertIn("git status --porcelain", text)
+        self.assertIn("/lodestar:close", text)
+
+    def test_readme_names_and_limitations(self):
+        self.assertRegex(self.README, r"(plain|bare) `/intent`")
+        limits = self.README[self.README.index("## Known limitations"):]
+        for needed in ("/lodestar:close", "2 minutes", "current folder", "Skill tool"):
+            self.assertIn(needed, limits)
+
+    def test_roadmap_marks_the_three_items_done(self):
+        roadmap = (ROOT / "ROADMAP.md").read_text()
+        for item in ("Done: Commands `intent` / `close`", "Done: Archive instead of `close` in an app worktree",
+                     "Done: Check `/intent` naming"):
+            self.assertIn("- **" + item, roadmap)
 
 
 if __name__ == "__main__":

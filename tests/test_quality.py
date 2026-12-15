@@ -268,8 +268,8 @@ class TestNothingLost(unittest.TestCase):
         self.assertIn("needs-human", res.stderr)
         self.assertTrue(r.work.is_dir())
 
-    def test_finish_and_method_ask_about_every_item(self):
-        finish = (ROOT / "commands" / "finish.md").read_text()
+    def test_close_and_method_ask_about_every_item(self):
+        finish = (ROOT / "commands" / "close.md").read_text()
         for needed in ["every item in `BACKLOG.md`, one by one", "never skip one", "ROADMAP.md",
                        "[kept: <where>]", "[dropped]", "[done]", "needs-human"]:
             self.assertIn(needed, finish)
