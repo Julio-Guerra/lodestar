@@ -42,7 +42,10 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - Lodestar's own repository links `.claude/commands` to the plugin's commands, but a project command gets no `${CLAUDE_PLUGIN_ROOT}`, so a plain `/close` there aborts. Drop the link, or give the repository its own command file;
   - confirm in an interactive session and in the desktop app what the `claude -p` probe showed: the inline line runs without a prompt, and a bare `/intent` doesn't reach the plugin command;
   - a `PreSkillShellCommand` hook could log the inline call in `.hooks.log`, so a close shows in the task's log.
-- **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one).
+- **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one): use the logo (`docs/assets/logo-on-light.svg`, `logo-on-dark.svg`) if the plugin manifest supports an icon, and as the favicon of any future site.
+- **GitHub social preview image** (the card shown when the repository link is shared), built from the logo; set by hand in the repository settings, alongside making the repository public.
+- **Wordmark lockup:** the logo next to "lodestar" set in an open-licence font (or drawn as paths), in light and dark versions, for placements wider than the README.
+- **Link straight to each limitation:** give each item of `docs/limitations.md` its own heading, so `docs/guide.md` links to "Slow `verify` commands" and "Side sessions" directly instead of the top of the page.
 - **Hardening from the 0.1.0 review:**
   - done: run-once markers count only when dated at most 5 s ahead and owned by the current user (later ones are cleaned up; another user's markers folder turns deduplication off);
   - done: `plugin_copy` reads managed settings (`managed-settings.json`, then `managed-settings.d/*.json`). `--settings`, MDM profiles and server-managed settings can't be read: documented in Known limitations (decided 2026-12-15);

@@ -580,15 +580,16 @@ class TestAppWorktreeAdvice(unittest.TestCase):
 class TestCloseDocs(unittest.TestCase):
     README = (ROOT / "README.md").read_text()
     METHOD = (ROOT / "intent-mode" / "METHOD.md").read_text()
+    DOCS = {name: (ROOT / "docs" / name).read_text() for name in ("guide.md", "reference.md", "limitations.md")}
 
     def test_no_finish_command_left(self):
-        for name, text in (("README.md", self.README), ("METHOD.md", self.METHOD),
+        for name, text in [("README.md", self.README), ("METHOD.md", self.METHOD),
                            ("intent.py", SCRIPT.read_text()), ("close.md", CLOSE_MD.read_text()),
-                           ("intent.md", (ROOT / "commands" / "intent.md").read_text())):
+                           ("intent.md", (ROOT / "commands" / "intent.md").read_text())] + list(self.DOCS.items()):
             self.assertNotIn("/finish", text, name)
             self.assertNotIn("lodestar:finish", text, name)
-        self.assertIn("/lodestar:close", self.README)
-        self.assertIn("/lodestar:close", SCRIPT.read_text())
+        for name, text in [("README.md", self.README), ("intent.py", SCRIPT.read_text())] + list(self.DOCS.items()):
+            self.assertIn("/lodestar:close", text, name)
 
     def test_method_closing_names_close_and_archiving(self):
         closing = self.METHOD[self.METHOD.index("## Closing"):]
@@ -601,9 +602,9 @@ class TestCloseDocs(unittest.TestCase):
         self.assertIn("git status --porcelain", text)
         self.assertIn("/lodestar:close", text)
 
-    def test_readme_names_and_limitations(self):
-        self.assertRegex(self.README, r"(plain|bare) `/intent`")
-        limits = self.README[self.README.index("## Known limitations"):]
+    def test_docs_names_and_limitations(self):
+        self.assertRegex(self.DOCS["guide.md"], r"(plain|bare) `/intent`")
+        limits = self.DOCS["limitations.md"]
         for needed in ("/lodestar:close", "2 minutes", "current folder", "Skill tool"):
             self.assertIn(needed, limits)
 

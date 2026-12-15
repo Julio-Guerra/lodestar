@@ -11,13 +11,27 @@ python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_ca
 claude --plugin-dir .      # try your changes in a real session without installing anything
 ```
 
-The repository works on itself: its `.claude/settings.json` runs the repository's own copy of the hooks, so a session started here is held to its own intent. When the Lodestar plugin is also installed and enabled, the repository's copy steps aside and the plugin runs the hooks. With `claude --plugin-dir .`, the local copy replaces the installed plugin for that session and runs the hooks; when the installed plugin is disabled, the repository's settings run the same file too, and the second replays the first's answer, so each hook runs once (see "Hooks run once" in the README).
+The repository works on itself: its `.claude/settings.json` runs the repository's own copy of the hooks, so a session started here is held to its own intent. When the Lodestar plugin is also installed and enabled, the repository's copy steps aside and the plugin runs the hooks. With `claude --plugin-dir .`, the local copy replaces the installed plugin for that session and runs the hooks; when the installed plugin is disabled, the repository's settings run the same file too, and the second replays the first's answer, so each hook runs once (see "Hooks run once" in [docs/limitations.md](docs/limitations.md)).
+
+## Validating Lodestar
+
+```bash
+python3 -m unittest tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing   # no model involved
+claude plugin validate .            # plugin and marketplace manifests
+python3 evals/run.py --list         # real-Claude scenarios
+python3 evals/run.py --dry-run      # checks the plugin and builds the repos, calls no model
+python3 evals/run.py                # costs tokens; report in evals/results/
+python3 evals/speckit_compare.py --kit-report evals/results/<stamp>.json   # same prompts with GitHub Spec Kit (costs tokens, needs uv)
+```
+
+- The evals play each scenario with `claude -p` in a throwaway repository, with the plugin loaded from this repository as is (`--plugin-dir`) and your user-level settings left out (`--setting-sources project,local`), so your `~/.claude` is not modified. Your user `CLAUDE.md` may still be loaded.
+- Each scenario's outcome is checked from the repository state and Lodestar's hook log. Reports replace your home folder with `~` and machine temp folders with `$TMPDIR/`.
 
 ## Rules
 
 - **Every behaviour has a test.** Hooks are tested by feeding them the JSON Claude Code would send, in throwaway git repositories (`tests/test_intent.py` has the helpers). A bug fix starts with a failing test.
 - **The kit must never block a session because of its own bug.** Hooks catch their own errors and let the session go on.
-- **No promise the code doesn't keep.** If the README says it, a test or a documented limitation backs it.
+- **No promise the code doesn't keep.** If the README or the docs say it, a test or a documented limitation ([docs/limitations.md](docs/limitations.md)) backs it.
 - **Evals cost tokens.** `python3 evals/run.py --dry-run` is free; a real run (`python3 evals/run.py`) plays the scenarios with Claude Code. Reports in `evals/results/` must not contain personal data: the runner replaces your home folder with `~` and machine temp folders with `$TMPDIR/`.
 - Keep the plugin manifest valid: `claude plugin validate .`.
 
@@ -35,7 +49,7 @@ Lodestar is public: anything committed is published, history included. Coding ag
 
 ## Pull requests
 
-Describe the behaviour change and how it is tested, and update the README when user-visible behaviour changes. There is no changelog file to update (it conflicted on every merge): the commit message and the PR description say what changed and why, and the maintainer writes each release's notes on GitHub.
+Describe the behaviour change and how it is tested, and update the README and the docs in `docs/` when user-visible behaviour changes. There is no changelog file to update (it conflicted on every merge): the commit message and the PR description say what changed and why, and the maintainer writes each release's notes on GitHub.
 
 ## Releases
 
