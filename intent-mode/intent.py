@@ -23,7 +23,7 @@ TIMEOUT = int(os.environ.get("INTENT_TEST_TIMEOUT", "900"))
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 EVALUATOR = "intent-evaluator"
 # Kit-owned state: never written by Claude, through the edit tools or the shell.
-KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log")
+KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-cache")
 SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md")
 FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*([^\s;&|<>]+)")
@@ -88,6 +88,7 @@ class Ctx:
         self.tree_last = self.work / ".tree-last"         # tree after the last tool call, any session
         self.needs_human = self.work / "needs-human"
         self.askers = self.work / ".asked"                # sessions whose question is in needs-human
+        self.check_cache = self.work / ".check-cache"     # the Stop hook's last check, with the inputs it saw
 
     @property
     def active(self):
@@ -714,7 +715,7 @@ def pre_bash(ctx, data):
     if re.search(r"\bpython[\d.]*\s+(\"[^\"]*|'[^']*|\S*)intent\.py[\"']?\s+close\b", cmd):
         deny("close", "closing the task is the human's job: ask them to run it "
              f"(`! {script_cmd()} close --yes` in Claude Code, or without --yes in a terminal).")
-    if re.search(r"\bpython", cmd) and re.search(r"relock|write_seal|upgrade_lock", cmd):
+    if re.search(r"\bpython", cmd) and re.search(r"relock|write_seal|upgrade_lock|check_cache|check_key", cmd):
         deny("kit-state", "the kit's state is never changed through the shell.")
     sensitive = SOURCE_FILES + KIT_FILES
     work_paths = re.findall(r"\.claude/work[^\s;&|'\"]*", cmd)
@@ -917,12 +918,61 @@ def read_blocks(path):
         return 0, None, 0
 
 
+def check_key(ctx, c):
+    """Fingerprint of everything check() reads: the code, the source of truth and every protected file (read
+    directly, since the code fingerprint leaves out what git ignores), the approval record, the verdict, the trace
+    and the kit itself. Byte-identical inputs give the same result, so the Stop hook may reuse it."""
+    h = hashlib.sha256()
+    try:
+        protected = ctx.protected_files()   # INTENT.md, criteria.json, protected tests, the spec
+    except Exception:
+        protected = [ctx.intent, ctx.criteria]
+    files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", Path(__file__)]
+    h.update(str(ctx.tree()).encode())
+    for f in files:
+        try:
+            data = f.read_bytes() if f is not None else b"-"
+        except OSError:
+            data = b"(unreadable)"
+        h.update(len(data).to_bytes(8, "big") + data)
+    return h.hexdigest()
+
+
+def stop_check(ctx, c):
+    """check() for the Stop hook: reuses the last result when its inputs are unchanged (a question-and-answer turn
+    must not rerun minutes of tests). Returns (ok, report, how). Anything wrong with the cache means a full run."""
+    key = check_key(ctx, c)
+    try:
+        cached = json.loads(ctx.check_cache.read_text())
+        if (isinstance(cached, dict) and cached.get("key") == key and isinstance(cached.get("ok"), bool)
+                and isinstance(cached.get("report"), str)):
+            return cached["ok"], cached["report"], "reused"
+    except Exception:
+        pass
+    started = time.monotonic()
+    ok, report = check(ctx)
+    how = f"ran in {time.monotonic() - started:.1f} s"
+    if check_key(ctx, c) != key:
+        return ok, report, how   # an input changed while the check ran: this result belongs to no single state
+    try:
+        tmp = ctx.check_cache.with_name(f".check-cache.{os.getpid()}")
+        tmp.write_text(json.dumps({"key": key, "ok": ok, "report": report}))
+        os.replace(str(tmp), str(ctx.check_cache))   # whole or not at all, even with two sessions stopping
+    except OSError:
+        pass
+    return ok, report, how
+
+
 def hook_stop(ctx, data):
     sync_askers(ctx)
-    if not ctx.lock.exists() or asked_by(ctx, data):
+    if not ctx.lock.exists():
+        return   # no approved intent yet: the pre-tool gate holds the code instead
+    if asked_by(ctx, data):
+        ctx.log("stop allowed: question pending for the human")
         return
     c = ctx.load_criteria()
     if c is not None and c.get("status") == "done" and ctx.approved():
+        ctx.log("stop allowed: task done")
         return
     if not holds(ctx, data):   # e.g. a /btw side chat or a second terminal that only reads
         ctx.log(f"stop allowed: session {session_key(data)[:8]} changed nothing for the task")
@@ -935,9 +985,10 @@ def hook_stop(ctx, data):
     own = session_file(ctx, data)
     counter = own if own is not None and ctx.sessions.is_dir() else ctx.blocks   # per session when it can be told apart
     if c is None:
-        ok, report = False, f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed)."
+        ok, report, how = (False, f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed).",
+                           "not run")
     else:
-        ok, report = check(ctx)
+        ok, report, how = stop_check(ctx, c)
     def reset():
         if counter is ctx.blocks:
             ctx.blocks.unlink(missing_ok=True)
@@ -945,6 +996,7 @@ def hook_stop(ctx, data):
             counter.write_text("{}")   # the file stays: the session keeps being held
     if ok:
         reset()
+        ctx.log(f"stop allowed: check green ({how})")
         return
     n, last_tree, total = read_blocks(counter)
     tree = ctx.tree()
@@ -959,13 +1011,13 @@ def hook_stop(ctx, data):
         ctx.needs_human.write_text(previous + f"Stopped after {why}.\n\n{report}\n")
         add_asker(ctx, data, before)
         reset()
-        ctx.log("stop handed back to the human")
+        ctx.log(f"stop handed back to the human (check {how})")
         return
     counter.write_text(json.dumps({"n": n, "tree": tree, "total": total}))
     bg = data.get("background_tasks")
     kinds = ",".join(str(t.get("type") or t.get("kind") or "?") if isinstance(t, dict) else type(t).__name__
                      for t in bg) if isinstance(bg, list) else type(bg).__name__
-    ctx.log(f"stop-block {n}/{MAX_BLOCKS} background={kinds or 'none'}")
+    ctx.log(f"stop-block {n}/{MAX_BLOCKS} background={kinds or 'none'} check {how}")
     sys.stderr.write(f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
                      "Keep going until everything matches. If you need a decision from the human "
                      "(ambiguity, a criterion that looks wrong), write the question in "

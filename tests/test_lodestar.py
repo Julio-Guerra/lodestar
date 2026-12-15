@@ -223,6 +223,203 @@ class TestFinish(unittest.TestCase):
             self.assertIn(needed, finish)
 
 
+class TestStopReuse(unittest.TestCase):
+    """The Stop hook reuses the last check when nothing it depends on changed (a question-and-answer turn must not
+    rerun minutes of tests), and never lets a session through because of the reuse."""
+
+    def setUp(self):
+        self.out = tempfile.TemporaryDirectory()          # outside the repository: counting runs changes no input
+        self.count = Path(self.out.name) / "runs"
+        self.addCleanup(self.out.cleanup)
+
+    def counting(self, ok=True):
+        return (f'"{sys.executable}" -c "import sys; open(r\'{self.count}\', \'a\').write(\'x\'); '
+                f'sys.exit({0 if ok else 1})"')
+
+    def runs(self):
+        return len(self.count.read_text()) if self.count.exists() else 0
+
+    def held(self, ok=True, evaluated=True):
+        """A task this session works on, its verify command counting its own runs."""
+        r = Repo()
+        r.write_intent(verify=self.counting(ok)); r.approve()
+        r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), **A))
+        if evaluated:
+            r.eval_pass()
+        return r
+
+    def log(self, r):
+        return (r.work / ".hooks.log").read_text()
+
+    def test_unchanged_inputs_run_no_verify_command(self):
+        r = self.held()
+        self.assertEqual(r.hook("stop", A).returncode, 0)
+        self.assertEqual(self.runs(), 1)
+        for _ in range(3):                                  # question-and-answer turns: nothing changed
+            self.assertEqual(r.hook("stop", A).returncode, 0)
+        self.assertEqual(self.runs(), 1)
+
+    def test_any_input_change_runs_the_check_again(self):
+        r = self.held()
+        r.hook("stop", A)
+        changes = [
+            lambda: (r.path / "calc.py").write_text("x = 1\n"),
+            lambda: (r.work / "trace.md").write_text("- C1: calc.py\n"),
+            lambda: (r.work / "eval.md").write_text("VERDICT: PASS\n\nmore\n"),
+        ]
+        for n, change in enumerate(changes, start=2):
+            change()
+            r.hook("stop", A)
+            self.assertEqual(self.runs(), n, f"change {n - 1} did not rerun the check")
+        # INTENT.md / criteria.json: an approved edit of either is a change too
+        crit = json.loads((r.work / "criteria.json").read_text())
+        crit["criteria"][0]["text"] = "add(2,3) == 5, reworded"
+        (r.work / "criteria.json").write_text(json.dumps(crit))
+        r.hook("post-tool", dict(r.edit(".claude/work/main/criteria.json"), **A))
+        r.hook("stop", A)
+        self.assertEqual(self.runs(), 5)
+        (r.work / "INTENT.md").write_text("# Goal\nAdd two numbers, reworded.\n")
+        r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md"), **A))
+        r.hook("stop", A)
+        self.assertEqual(self.runs(), 6)
+
+    def test_unapproved_changes_to_the_source_of_truth_still_block(self):
+        """A shell edit (no approval) of INTENT.md, criteria.json or the spec, or a touched seal, after a green
+        Stop: the next Stop blocks instead of reusing the green."""
+        def edit_intent(r): (r.work / "INTENT.md").write_text("# Goal\nSomething else.\n")
+        def edit_criteria(r):
+            crit = json.loads((r.work / "criteria.json").read_text())
+            crit["criteria"][0]["text"] = "changed in the shell"
+            (r.work / "criteria.json").write_text(json.dumps(crit))
+        def edit_spec(r): (r.path / "spec.md").write_text("# Spec\nChanged in the shell.\n")
+        def edit_seal(r): (r.work / ".eval-seal").write_text("{}\n")
+        for change in (edit_intent, edit_criteria, edit_spec, edit_seal):
+            r = Repo()
+            (r.path / "spec.md").write_text("# Spec\nAdd two numbers.\n")
+            r.write_intent(verify=self.counting())
+            crit = json.loads((r.work / "criteria.json").read_text())
+            crit["spec"] = "spec.md"
+            (r.work / "criteria.json").write_text(json.dumps(crit))
+            r.approve()
+            r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), **A))
+            r.eval_pass()
+            self.assertEqual(r.hook("stop", A).returncode, 0, change.__name__)
+            change(r)
+            self.assertEqual(r.hook("stop", A).returncode, 2, f"{change.__name__}: a stale green let it through")
+
+    def test_an_ignored_protected_test_changed_without_approval_still_blocks(self):
+        """The code fingerprint leaves out what git ignores; check() still reads protected tests, so must the key."""
+        r = Repo()
+        (r.path / ".gitignore").write_text("gen/\n")
+        (r.path / "gen").mkdir()
+        (r.path / "gen" / "test_acc.py").write_text("assert True\n")
+        r.write_intent(verify=self.counting(), protected=["gen/test_acc.py"]); r.approve()
+        r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), **A))
+        r.eval_pass()
+        self.assertEqual(r.hook("stop", A).returncode, 0)
+        (r.path / "gen" / "test_acc.py").write_text("assert True  # weakened in the shell\n")
+        res = r.hook("stop", A)
+        self.assertEqual(res.returncode, 2, "an unapproved change to an ignored protected test was reused as green")
+        self.assertIn("changed without approval", res.stderr)
+
+    def test_a_cache_with_the_right_key_but_a_wrong_shape_means_a_full_run(self):
+        import importlib.util
+        r = self.held(ok=False)
+        r.hook("stop", A)
+        spec = importlib.util.spec_from_file_location("lodestar_kit", SCRIPT)
+        kit = importlib.util.module_from_spec(spec); spec.loader.exec_module(kit)
+        ctx = kit.Ctx(str(r.path))
+        key = kit.check_key(ctx, ctx.load_criteria())
+        for cached in ({"key": key, "ok": "yes", "report": "x"}, {"key": key, "ok": 1, "report": "x"},
+                       {"key": key, "ok": True, "report": None}):
+            (r.work / ".check-cache").write_text(json.dumps(cached))
+            before = self.runs()
+            res = r.hook("stop", A)
+            self.assertEqual(self.runs(), before + 1, cached)
+            self.assertNotEqual(res.returncode, 0, f"a malformed cache let the session through: {cached}")
+
+    def test_a_change_to_the_kit_itself_runs_the_check_again(self):
+        r = self.held()
+        kit = Path(self.out.name) / "kit"
+        shutil.copytree(SCRIPT.parent, kit)
+        copy = kit / SCRIPT.name
+        stop = lambda: run([sys.executable, str(copy), "stop"], r.path, json.dumps(dict({"cwd": str(r.path)}, **A)))
+        stop(); stop()
+        self.assertEqual(self.runs(), 1)
+        copy.write_text(copy.read_text() + "\n# a newer version of the kit\n")
+        stop()
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_reused_red_still_holds_and_hands_back_after_five(self):
+        r = self.held(ok=False)
+        first = r.hook("stop", A)
+        self.assertEqual(first.returncode, 2)
+        for n in range(2, 6):
+            res = r.hook("stop", A)
+            self.assertEqual(res.returncode, 2, "a reused red result let the session through")
+            self.assertIn(f"restart {n}/5", res.stderr)
+            self.assertIn("✗ C1", res.stderr)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(r.hook("stop", A).returncode, 0)   # the 6th: handed back to the human, as before
+        self.assertIn("Stopped after 5 restarts", (r.work / "needs-human").read_text())
+
+    def test_check_and_close_always_rerun(self):
+        r = self.held()
+        r.hook("stop", A); r.hook("stop", A)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(r.cli("check").returncode, 0)
+        self.assertEqual(self.runs(), 2)
+        self.assertEqual(r.cli("close", "--yes").returncode, 0)
+        self.assertEqual(self.runs(), 3)
+
+    def test_a_broken_cache_means_a_full_run(self):
+        r = self.held(ok=False)
+        r.hook("stop", A)
+        cache = r.work / ".check-cache"
+        self.assertTrue(cache.exists())
+        for broken in ("not json", "{}", '{"ok": true}', '{"key": 1, "ok": true, "report": "x"}', "[]"):
+            cache.write_text(broken)
+            before = self.runs()
+            res = r.hook("stop", A)
+            self.assertEqual(self.runs(), before + 1, broken)
+            self.assertNotEqual(res.returncode, 0, f"a broken cache let the session through: {broken}")
+            (r.work / ".stop-blocks").unlink(missing_ok=True)
+            shutil.rmtree(r.work / ".sessions", ignore_errors=True)
+            r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), **A))
+
+    def test_every_stop_is_logged(self):
+        r = self.held()
+        r.hook("stop", A); r.hook("stop", A)
+        log = self.log(r)
+        self.assertRegex(log, r"stop allowed: check green \(ran in \d+(\.\d+)? s\)")
+        self.assertIn("stop allowed: check green (reused)", log)
+        (r.path / "calc.py").write_text("x = 1\n")         # makes the PASS stale: red
+        r.hook("stop", A); r.hook("stop", A)
+        log = self.log(r)
+        self.assertRegex(log, r"stop-block 1/5 .*ran in \d+(\.\d+)? s")
+        self.assertRegex(log, r"stop-block 2/5 .*reused")
+        r.hook("stop", B)                                   # a session that changed nothing: logged as before
+        self.assertIn("changed nothing for the task", self.log(r))
+        crit = json.loads((r.work / "criteria.json").read_text())
+        crit["status"] = "done"
+        (r.work / "criteria.json").write_text(json.dumps(crit))
+        r.hook("post-tool", dict(r.edit(".claude/work/main/criteria.json"), **A))
+        r.hook("stop", A)
+        self.assertIn("stop allowed: task done", self.log(r))
+        q = self.held(ok=False)
+        (q.work / "needs-human").write_text("Which license?\n")
+        q.hook("post-tool", dict(q.edit(".claude/work/main/needs-human", "Write"), **A))
+        self.assertEqual(q.hook("stop", A).returncode, 0)
+        self.assertIn("stop allowed: question pending for the human", self.log(q))
+
+    def test_the_shell_guard_refuses_writing_the_cache_through_the_kit(self):
+        r = self.held()
+        for cmd in ('python3 -c "import intent; c=intent.Ctx(\'.\'); c.check_cache.write_text(\'x\')"',
+                    'python3 -c "import intent; print(intent.check_key)"'):
+            res = r.hook("pre-tool", dict({"tool_name": "Bash", "tool_input": {"command": cmd}}, **A))
+            self.assertEqual(r.decision(res), "deny", cmd)
+
+
 class TestProgress(unittest.TestCase):
     """close and check run every verify command (minutes on a real suite): they must show they're working."""
     # Sleeps, then leaves a marker: a start line read before the marker exists came before the command finished.
