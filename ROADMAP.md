@@ -20,6 +20,7 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - check first how Claude Code handles inline shell lines in plugin commands (permissions, `${CLAUDE_PLUGIN_ROOT}`);
   - update the README, METHOD.md (the session-start text), `cmd_close`'s "Run /finish" message and the tests that read `commands/finish.md` for the new name (`migrate.sh`'s mention of the old install's `finish.md` stays).
 - **Case-insensitive name check:** `TestOpenSource` looks for the maintainer's name with exact capitals, so a lowercase form (the name, or a handle written in lowercase) would not be caught. Make the check ignore case, keeping the credits and the repository path allowed, with a test.
+- **Say where a backlog tag goes:** `close` only accepts `[kept: <where>]`, `[dropped]` or `[done]` at the end of an item's line, but `/finish` only says to tag the item's line and the refusal message lists the items without saying where the tag goes. A tag put at the start was refused. Say "at the end of the line" in `commands/finish.md` and in the refusal, with an example.
 - **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one).
 - **Hardening from the 0.1.0 review:**
   - run-once markers dated in the future fool a copy that isn't the installed plugin (the age check accepts a negative age, and cleanup never removes them): also require mtime <= now + a few seconds, and skip markers owned by another user;
