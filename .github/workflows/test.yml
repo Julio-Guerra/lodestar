@@ -5,9 +5,21 @@ on:
 jobs:
   unittest:
     strategy:
+      # One failing job must not cancel the others and hide their result.
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python: ["3.9", "3.13"]
+        include:
+          # setup-python has no Python 3.9 for Ubuntu 26.04 (ubuntu-latest): pin 24.04.
+          - os: ubuntu-24.04
+            python: "3.9"
+          - os: ubuntu-latest
+            python: "3.13"
+          # On the ARM runner "3.9" resolves to 3.9.13, the last native arm64 build. The later
+          # x64-only builds crash under Rosetta (they need Intel Homebrew's libintl).
+          - os: macos-latest
+            python: "3.9"
+          - os: macos-latest
+            python: "3.13"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

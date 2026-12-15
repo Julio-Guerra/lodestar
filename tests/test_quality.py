@@ -277,5 +277,49 @@ class TestNothingLost(unittest.TestCase):
         self.assertIn("every BACKLOG item, one by one", method)
 
 
+class TestDocReview(unittest.TestCase):
+    """The optional review of a draft intent in a doc with comments (Claude Docs)."""
+
+    def method(self):
+        return (ROOT / "intent-mode" / "METHOD.md").read_text()
+
+    def rule(self):
+        return next(l for l in self.method().splitlines() if "Review the draft in a doc" in l)
+
+    def test_method_rule_drafts_in_a_doc_for_medium_and_large(self):
+        rule = self.rule()
+        self.assertTrue(rule.startswith("15. "), rule[:20])
+        for needed in ["medium and large", "Claude Docs", "comments", "criteria as a table",
+                       "in its thread", "edit tools", "fresh read of the doc", "Never share the doc"]:
+            self.assertIn(needed, rule, needed)
+
+    def test_approval_of_record_and_fallback(self):
+        command = (ROOT / "commands" / "intent.md").read_text()
+        for text in (self.rule(), command):
+            self.assertIn("approval of record", text)
+            self.assertIn("never a doc comment", text)
+            for fallback in ["no such connector", "refused", "skip"]:
+                self.assertIn(fallback, text, fallback)
+
+    def test_rules_keep_their_numbers_and_rule_15_comes_last(self):
+        method = self.method()
+        rules = method.split("## Rules\n", 1)[1].split("\n\n## ", 1)[0].splitlines()
+        numbers = [l.split(".", 1)[0] for l in rules]
+        self.assertEqual(numbers, [str(n) for n in range(1, 16)])
+        self.assertIn("Clarify before writing the intent", rules[10])
+        self.assertIn("Check the intent before asking for approval", rules[11])
+
+    def test_session_start_carries_the_rule(self):
+        out = Repo().hook("session-start", {"source": "startup"}).stdout
+        self.assertIn("Review the draft in a doc", out)
+
+    def test_readme_documents_the_step_and_its_limit(self):
+        readme = (ROOT / "README.md").read_text()
+        daily = readme.split("## Daily use", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Reviewing the intent in a doc", daily)
+        limits = readme.split("## Known limitations", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("**Reviewing the intent in a doc", limits)
+
+
 if __name__ == "__main__":
     unittest.main()
