@@ -40,7 +40,8 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
 - **Found while hardening the hooks** (safe: nothing is let through):
   - the merge hint can name the wrong cause: a protected test changed through the shell and committed, then an unrelated `git pull`, is reported as "brought in by a merge". Sharper: also require the file to differ between the merge's parents;
   - `managed-settings.d/*.json` also matches dot-files, and whether Claude Code reads those isn't documented: skip names starting with `.` once known;
-  - the merge check runs `git log -g` on each check that finds a changed protected file (pre-tool, Stop, status): cache it per call if it ever shows up in hook timings.
+  - the merge check runs `git log -g` on each check that finds a changed protected file (pre-tool, Stop, status): cache it per call if it ever shows up in hook timings;
+  - a reused Stop check can show a stale merge hint: the Stop hook's fingerprint covers file contents and the working tree but not HEAD's reflog, which the "brought in by a merge" hint reads. It never turns a failure into a pass (the hint only adds to problems found from protected-file contents, which the fingerprint covers).
 
 ## Later, worth it
 
