@@ -14,10 +14,10 @@ jobs:
             python: "3.9"
           - os: ubuntu-latest
             python: "3.13"
-          # Native arm64 builds of Python 3.9 stop at 3.9.13; later 3.9 patches are x64 only and run under Rosetta on the ARM runner.
+          # On the ARM runner "3.9" resolves to 3.9.13, the last native arm64 build. The later
+          # x64-only builds crash under Rosetta (they need Intel Homebrew's libintl).
           - os: macos-latest
             python: "3.9"
-            architecture: x64
           - os: macos-latest
             python: "3.13"
     runs-on: ${{ matrix.os }}
@@ -26,7 +26,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-          architecture: ${{ matrix.architecture }}
       - name: git identity for the throwaway test repositories
         run: git config --global user.email ci@example.com && git config --global user.name ci
       - name: tests
