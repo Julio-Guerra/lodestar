@@ -1,6 +1,6 @@
 # Security
 
-Lodestar runs hooks on your machine with your user's permissions, inside Claude Code sessions. It reads and writes only inside the git repository you work in (its working folder `.claude/work/<branch>/`, plus a spec file when you ask for specs in the repository) and reads Claude Code's settings to avoid running its hooks twice. It makes no network call.
+Lodestar runs hooks on your machine with your user's permissions, inside Claude Code sessions. In the git repository you work in, it writes only its working folder `.claude/work/<branch>/`, one line in `.git/info/exclude`, and a spec file when you ask for specs in the repository. It reads Claude Code's settings to avoid running its hooks twice. Outside the repository, it writes in two places: a copy of Lodestar that isn't the installed plugin (such as a repository's own copy) writes run-once markers to the system temp folder (`lodestar-hooks/`), so the same hook doesn't run twice; and `migrate.sh`, when you run it, writes backups under the Claude config folder (`~/.claude`, or `$CLAUDE_CONFIG_DIR`): a copy of `settings.json` and a folder holding the old install's files. It makes no network call.
 
 ## What Lodestar is not
 

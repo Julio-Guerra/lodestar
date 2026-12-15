@@ -930,12 +930,33 @@ def check_key(ctx, c):
     files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", Path(__file__)]
     h.update(str(ctx.tree()).encode())
     for f in files:
-        try:
-            data = f.read_bytes() if f is not None else b"-"
-        except OSError:
-            data = b"(unreadable)"
-        h.update(len(data).to_bytes(8, "big") + data)
+        h.update(file_state(f))
     return h.hexdigest()
+
+
+def file_state(f):
+    """One file for check_key: a kind byte, then the content's length and bytes for a readable file. Missing,
+    directory, unreadable and absent each get their own kind, so no two states (or any content) hash alike."""
+    from stat import S_ISDIR
+    if f is None:
+        return b"N"
+    try:
+        data = f.read_bytes()
+        return b"F" + len(data).to_bytes(8, "big") + data
+    except OSError:
+        pass
+    try:   # why the read failed, asked without ever raising: only a clean "does not exist" is missing
+        return b"D" if S_ISDIR(os.stat(str(f)).st_mode) else b"U"
+    except (FileNotFoundError, NotADirectoryError):
+        try:
+            os.lstat(str(f))
+            return b"U"   # a dangling symlink: something is there, it just can't be read
+        except (FileNotFoundError, NotADirectoryError):
+            return b"M"
+        except OSError:
+            return b"U"
+    except OSError:
+        return b"U"   # e.g. a parent folder that denies access: unreadable, never "missing"
 
 
 def stop_check(ctx, c):
@@ -959,7 +980,10 @@ def stop_check(ctx, c):
         tmp.write_text(json.dumps({"key": key, "ok": ok, "report": report}))
         os.replace(str(tmp), str(ctx.check_cache))   # whole or not at all, even with two sessions stopping
     except OSError:
-        pass
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
     return ok, report, how
 
 

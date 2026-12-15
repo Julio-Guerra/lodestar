@@ -36,3 +36,7 @@ Lodestar is public: anything committed is published, history included. Coding ag
 ## Pull requests
 
 Describe the behaviour change and how it is tested, and update the README when user-visible behaviour changes. There is no changelog file to update (it conflicted on every merge): the commit message and the PR description say what changed and why, and the maintainer writes each release's notes on GitHub.
+
+## Releases
+
+Bump `version` in `.claude-plugin/plugin.json` with each release pushed to `main` (for example from `0.1.0` to `0.1.1`). Claude Code files an installed plugin under that version, so a push that keeps it isn't picked up by `/plugin marketplace update` plus a plugin update, which answers "already at the latest version": only a reinstall would get the new code.

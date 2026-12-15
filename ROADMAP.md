@@ -19,9 +19,7 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - the hook keeps refusing `close` when Claude runs it through its shell tool, with a test showing Claude still can't trigger it;
   - check first how Claude Code handles inline shell lines in plugin commands (permissions, `${CLAUDE_PLUGIN_ROOT}`);
   - update the README, METHOD.md (the session-start text), `cmd_close`'s "Run /finish" message and the tests that read `commands/finish.md` for the new name (`migrate.sh`'s mention of the old install's `finish.md` stays).
-- **Case-insensitive name check:** `TestOpenSource` looks for the maintainer's name with exact capitals, so a lowercase form (the name, or a handle written in lowercase) would not be caught. Make the check ignore case, keeping the credits and the repository path allowed, with a test.
 - **Say where a backlog tag goes:** `close` only accepts `[kept: <where>]`, `[dropped]` or `[done]` at the end of an item's line, but `/finish` only says to tag the item's line and the refusal message lists the items without saying where the tag goes. A tag put at the start was refused. Say "at the end of the line" in `commands/finish.md` and in the refusal, with an example.
-- **Bump the plugin version on each release:** Claude Code files an installed plugin under the version in `.claude-plugin/plugin.json`, so a push that keeps the same version isn't picked up by `/plugin marketplace update` plus a plugin update ("already at the latest version"); only a reinstall gets it. Bump the version (for example to `0.1.1`) with each release pushed to `main`, and say so in CONTRIBUTING.md.
 - **Clean closing:** closing a task still leaves cleanup to do by hand.
   - after `close`, the per-message hook recreates a working folder (only `.hooks.log` and `.tree-last`) for a branch with no task: hooks must never create a working folder without a task;
   - a working folder whose branch is gone is never removed: clean it up (for example at session start, or in `close`), keeping anything with an unplaced backlog item;
@@ -34,8 +32,7 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - `claude --plugin-dir .` with the installed plugin still enabled: both copies in the repository step aside, and if Claude Code then loads the local copy instead of the installed one, no hook runs. Detect it, or say so in the README.
 - **Found after the 0.1.0 review:**
   - merging a task's branch into a branch whose working folder is still open (for example `main` fast-forwarded to a task branch) makes that branch's lock flag the merged protected tests as "changed without approval", although they were approved under the other task. Detect it, or tell the human to close the target branch's task before merging;
-  - one ask reason in `hook_pre_tool` (a protected file changed outside an approved edit) starts with "WARNING:" before `Intent mode:`, unlike the rule in `AGENTS.md`: move the prefix to the front, or reword the rule;
-  - `SECURITY.md` says Lodestar "reads and writes only inside the git repository", but a copy that isn't the installed plugin also writes run-once markers to the system temp folder, and `migrate.sh` writes a backup under the Claude config folder: correct the wording.
+  - one ask reason in `hook_pre_tool` (a protected file changed outside an approved edit) starts with "WARNING:" before `Intent mode:`, unlike the rule in `AGENTS.md`: move the prefix to the front, or reword the rule.
 
 ## Later, worth it
 
@@ -49,10 +46,6 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
 - **Rare races from the 0.1.0 review** (safe: nothing is let through):
   - `.asked-before` is one file per working folder: two sessions writing `needs-human` at the same moment can lose a snapshot, and that question then hands back every session. Make it per session;
   - a first copy that was killed and never reaped looks alive, so its duplicate waits until the hook times out.
-
-- **Stop-hook reuse, from its review** (the code is right; these harden it):
-  - tests for what mutation testing showed uncovered: a spec in a git-ignored folder, a change to the approval record alone, the post-run fingerprint recheck, how the check ran in the hand-back log line, the atomic cache write, and `.check-cache` among the files the shell may not write;
-  - the fingerprint hashes a missing, unreadable or directory protected file the same way, so a protected test approved while missing, in an ignored folder, that later becomes a directory would reuse a green result. Contrived; give each case its own marker.
 
 ## Not now
 
