@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Lodestar">
+  <title>Lodestar</title>
+  <defs>
+    <linearGradient id="grad" gradientUnits="userSpaceOnUse" x1="0" y1="52" x2="0" y2="202">
+      <stop offset="0" stop-color="#FFB233"/>
+      <stop offset="1" stop-color="#FF6A2B"/>
+    </linearGradient>
+    <linearGradient id="rim-sheen" gradientUnits="userSpaceOnUse" x1="0" y1="24" x2="0" y2="232">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="panel" gradientUnits="userSpaceOnUse" x1="0" y1="33" x2="0" y2="223">
+      <stop offset="0" stop-color="#1F2739"/>
+      <stop offset="1" stop-color="#141A27"/>
+    </linearGradient>
+    <pattern id="texture" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)">
+      <rect width="1.2" height="7" fill="#ffffff" fill-opacity="0.035"/>
+    </pattern>
+  </defs>
+  <rect id="tile" x="25.5" y="25.5" width="205" height="205" rx="54.5" fill="#2E3850" stroke="#6B7894" stroke-width="3"/>
+  <rect x="27" y="27" width="202" height="202" rx="53" fill="url(#rim-sheen)"/>
+  <rect x="34" y="34" width="188" height="188" rx="47" fill="url(#panel)"/>
+  <rect x="34" y="34" width="188" height="188" rx="47" fill="url(#texture)"/>
+  <path id="ray" d="M84 52 L98 170 L196 176 L64 202 Z" fill="url(#grad)"/>
+</svg>
