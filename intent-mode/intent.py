@@ -232,7 +232,37 @@ class Ctx:
         # Locks written before "requirements" existed fingerprinted criteria without "status":
         # compare them the same way, so upgrading the kit doesn't lock out tasks in progress.
         current = self.hashes(requirements_only="requirements" not in lock)
-        return [f"changed without approval: {k}" for k, v in current.items() if expected.get(k) != v]
+        changed = [k for k, v in current.items() if expected.get(k) != v]
+        probs = [f"changed without approval: {k}" for k in changed]
+        merged = self.merged_in(changed) if changed else []
+        if merged:   # explains the problem, never clears it: only the human re-approves
+            probs.append(f"{', '.join(merged)}: brought in by a merge since the approval (another task's approved "
+                         f"version?); if so, the human re-approves it with {script_cmd()} approve in a terminal, "
+                         "and next time closes this branch's task before merging into it")
+        return probs
+
+    def merged_in(self, rels):
+        """The changed protected files (outside the working folder) that a merge or pull brought in since the
+        approval: their content is HEAD's, and HEAD's reflog has a merge or pull entry no older than the
+        approval record. Merging another task's branch into a branch whose task is open makes its lock flag
+        that task's approved tests; this says why. Any doubt means no explanation, never fewer problems."""
+        try:
+            rels = [k for k in rels if not self.in_work(self.root / k)]
+            if not rels:
+                return []
+            since = int(self.lock.stat().st_mtime)
+            log = git("log", "-g", "--date=unix", "--format=%gd%x09%gs", "-n", "100", "HEAD", cwd=self.root) or ""
+            if not any((m := re.search(r"@\{(\d+)\}\t(merge|pull)\b", line)) and int(m.group(1)) >= since
+                       for line in log.splitlines()):
+                return []
+            out = []
+            for k in rels:
+                committed = git("rev-parse", f"HEAD:{k}", cwd=self.root) if (self.root / k).is_file() else None
+                if committed and committed == git("hash-object", "--", str(self.root / k), cwd=self.root):
+                    out.append(k)
+            return out
+        except Exception:
+            return []
 
     def approved(self):
         return not self.lock_problems()
@@ -673,7 +703,7 @@ def hook_pre_tool(ctx, data):
         warn = ("WARNING: this file ALREADY contains changes made outside an approved edit (e.g. through "
                 "the shell); approving now approves them too: read the whole file first. "
                 if ctx.lock.exists() and ctx.unapproved(path) else "")
-        decide("ask", warn + "Intent mode: this changes the source of truth (intent, criteria or an "
+        decide("ask", "Intent mode: " + warn + "this changes the source of truth (intent, criteria or an "
                       "acceptance test). Approve only if it really reflects your intent."
                + quality_note(ctx, path, data))
     if ctx.rel(Path(path).resolve()) in SETTINGS_FILES:
@@ -1160,8 +1190,8 @@ def read_json(path):
 
 def plugin_copy(ctx):
     """The installed Lodestar plugin's copy of this script, if the plugin is installed and enabled for this
-    repository: enabled in the user's settings and not disabled by the repository's own settings (which
-    take precedence). None otherwise."""
+    repository: the last settings file that names it enables it, reading the user's settings, the repository's
+    own, then managed settings (highest precedence). None otherwise."""
     key = None
     for k, entries in ((read_json(config_dir() / "plugins" / "installed_plugins.json") or {}).get("plugins")
                        or {}).items():
@@ -1174,11 +1204,42 @@ def plugin_copy(ctx):
         return None
     enabled = None
     for settings in (config_dir() / "settings.json", Path(ctx.root) / ".claude" / "settings.json",
-                     Path(ctx.root) / ".claude" / "settings.local.json"):   # lowest to highest precedence
-        value = ((read_json(settings) or {}).get("enabledPlugins") or {}).get(key)
+                     Path(ctx.root) / ".claude" / "settings.local.json",
+                     *managed_settings()):   # lowest to highest precedence (`--settings` can't be seen from here)
+        data = read_json(settings)
+        plugins = data.get("enabledPlugins") if isinstance(data, dict) else None
+        value = plugins.get(key) if isinstance(plugins, dict) else None
         if isinstance(value, bool):
             enabled = value
     return path.resolve() if enabled else None
+
+
+# Managed settings (set by an organization) take precedence over every other settings file.
+MANAGED_DIR = Path("/Library/Application Support/ClaudeCode") if sys.platform == "darwin" \
+    else Path("/etc/claude-code")
+
+
+def managed_settings():
+    """Managed settings files, lowest to highest precedence: managed-settings.json, then the drop-in folder's
+    *.json in alphabetical order, the order Claude Code merges them in. Without them, an organization that
+    enables or blocks Lodestar there would leave a repository's own copy guessing wrong (both copies running,
+    or none)."""
+    try:
+        return [MANAGED_DIR / "managed-settings.json"] + sorted((MANAGED_DIR / "managed-settings.d").glob("*.json"))
+    except OSError:
+        return [MANAGED_DIR / "managed-settings.json"]
+
+
+def runs_as_plugin(here):
+    """True when Claude Code runs this copy as a plugin (`claude --plugin-dir`): CLAUDE_PLUGIN_ROOT, which it
+    exports to plugin hooks, is the folder that holds this copy. A --plugin-dir plugin replaces the installed
+    one of the same name, so stepping aside for the installed plugin would leave no hook running. If the
+    variable reaches another registration of this copy, both run and pair up through the run-once marker."""
+    root = os.environ.get("CLAUDE_PLUGIN_ROOT")
+    try:
+        return bool(root) and (Path(root) / "intent-mode" / "intent.py").resolve() == here
+    except Exception:
+        return False
 
 
 def shadowed(ctx, cmd):
@@ -1200,6 +1261,8 @@ def shadowed(ctx, cmd):
                 return ("old-install: the old copy-based install in your user settings runs this hook, so Lodestar "
                         "waits: run migrate.sh from a clone of the Lodestar repository, then restart Claude Code")
             return None
+        if runs_as_plugin(here):
+            return None   # `claude --plugin-dir`: Claude Code replaced the installed plugin with this copy
         if here == legacy and plugin and plugin != here:
             return "the old user-level install steps aside: the Lodestar plugin runs the hooks (run migrate.sh)"
         if here != (root / "intent-mode" / "intent.py").resolve() or not here.is_relative_to(root):
@@ -1215,6 +1278,31 @@ def shadowed(ctx, cmd):
 
 
 DEDUPE_WINDOW = 1.5   # seconds: two registrations of the kit get the same event within milliseconds
+DEDUPE_FUTURE = 5.0   # seconds: a marker dated later than this was planted (or the clock jumped): never deferred to
+
+
+def owner_ok(path):
+    """True when the current user owns `path` (a path or an open file descriptor). A marker or markers folder
+    written by another user must never make this copy defer. Without user ids (not macOS or Linux), no check."""
+    if not hasattr(os, "getuid"):
+        return True
+    try:
+        return os.stat(path).st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+def read_marker(marker):
+    """A marker's content: {} when unreadable, None when another user owns it (checked on the opened file,
+    so it can't be swapped between the check and the read)."""
+    try:
+        with open(marker) as f:
+            if not owner_ok(f.fileno()):
+                return None
+            res = json.loads(f.read())
+        return res if isinstance(res, dict) else {}
+    except (ValueError, OSError):
+        return {}
 
 
 def dedupe_marker(cmd, raw):
@@ -1227,11 +1315,13 @@ def dedupe_marker(cmd, raw):
     try:
         folder = Path(tempfile.gettempdir()) / "lodestar-hooks"
         folder.mkdir(exist_ok=True)
+        if not owner_ok(folder):
+            return True, None   # another user's folder: nothing in it can be trusted, run normally
         now = time.time()
         for old in folder.iterdir():
             try:
                 age = now - old.stat().st_mtime
-                if age > 86400 or (age > 3600 and old.suffix != ".lock"):
+                if age > 86400 or age < -DEDUPE_FUTURE or (age > 3600 and old.suffix != ".lock"):
                     old.unlink()
             except OSError:
                 pass
@@ -1240,7 +1330,8 @@ def dedupe_marker(cmd, raw):
         with open(marker.with_suffix(".lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)   # check-and-claim is atomic between copies
             try:
-                if time.time() - os.stat(marker).st_mtime <= DEDUPE_WINDOW:
+                age = time.time() - os.stat(marker).st_mtime
+                if -DEDUPE_FUTURE <= age <= DEDUPE_WINDOW and owner_ok(marker):
                     return False, marker
             except FileNotFoundError:
                 pass
@@ -1257,10 +1348,9 @@ def replay(marker):
     is never let through by the duplicate. Returns False (the caller then runs the hook itself) if the
     first copy dies or never leaves a result."""
     while True:
-        try:
-            res = json.loads(marker.read_text())
-        except (ValueError, OSError):
-            res = {}
+        res = read_marker(marker)
+        if res is None:
+            return False   # another user's file took the marker's place: answer ourselves
         if "code" in res:
             sys.stdout.write(res.get("out", ""))
             sys.stderr.write(res.get("err", ""))
@@ -1272,11 +1362,8 @@ def replay(marker):
         except OSError:
             alive = False
         if not alive:
-            try:   # the first copy may have just finished: one last look
-                if "code" in json.loads(marker.read_text()):
-                    continue
-            except (ValueError, OSError):
-                pass
+            if "code" in (read_marker(marker) or {}):   # the first copy may have just finished: one last look
+                continue
             return False
         time.sleep(0.05)
 

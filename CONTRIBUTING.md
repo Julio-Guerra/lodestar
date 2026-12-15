@@ -11,7 +11,7 @@ python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_ca
 claude --plugin-dir .      # try your changes in a real session without installing anything
 ```
 
-The repository works on itself: its `.claude/settings.json` runs the repository's own copy of the hooks, so a session started here is held to its own intent. When the Lodestar plugin is also installed and enabled, the repository's copy steps aside and the plugin runs the hooks. With `claude --plugin-dir .` (installed plugin disabled), both registrations run the same file and the second replays the first's answer, so each hook runs once (see "Hooks run once" in the README).
+The repository works on itself: its `.claude/settings.json` runs the repository's own copy of the hooks, so a session started here is held to its own intent. When the Lodestar plugin is also installed and enabled, the repository's copy steps aside and the plugin runs the hooks. With `claude --plugin-dir .`, the local copy replaces the installed plugin for that session and runs the hooks; when the installed plugin is disabled, the repository's settings run the same file too, and the second replays the first's answer, so each hook runs once (see "Hooks run once" in the README).
 
 ## Rules
 
