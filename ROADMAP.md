@@ -27,7 +27,10 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - a working folder whose branch is gone is never removed: clean it up (for example at session start, or in `close`), keeping anything with an unplaced backlog item;
   - the merged task branch stays after `close`: when it is merged, `close` switches to `main` (or the branch it was cut from) and deletes it, or at least says how;
   - `close` doesn't check that the branch is committed and merged, so the order commit, push, close, cleanup is left to the human: `close` refuses, or warns, while the branch has uncommitted or unmerged work.
-- **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one).
+- **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one): use the logo (`docs/assets/logo-on-light.svg`, `logo-on-dark.svg`) if the plugin manifest supports an icon, and as the favicon of any future site.
+- **GitHub social preview image** (the card shown when the repository link is shared), built from the logo; set by hand in the repository settings, alongside making the repository public.
+- **Wordmark lockup:** the logo next to "lodestar" set in an open-licence font (or drawn as paths), in light and dark versions, for placements wider than the README.
+- **Link straight to each limitation:** give each item of `docs/limitations.md` its own heading, so `docs/guide.md` links to "Slow `verify` commands" and "Side sessions" directly instead of the top of the page.
 - **Hardening from the 0.1.0 review:**
   - run-once markers dated in the future fool a copy that isn't the installed plugin (the age check accepts a negative age, and cleanup never removes them): also require mtime <= now + a few seconds, and skip markers owned by another user;
   - `plugin_copy` ignores managed settings and `--settings`: with Lodestar enabled only through managed settings, the repository's own copy and the plugin both run (each Stop is counted twice; nothing is let through);
