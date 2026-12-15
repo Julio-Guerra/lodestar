@@ -61,4 +61,5 @@ These are deliberate trade-offs or platform limits. Lodestar guards against drif
   - Clarifying questions and the content of `trace.md` are instructions to Claude: Lodestar only checks that `trace.md` exists and names every criterion. The evaluator judges the rest.
   - `size` is written by Claude and approved by you: an `S` skips the questions and `trace.md`, so check the size when you approve.
 - **Upgrading** keeps tasks in progress approved. The approval record is upgraded at the next approved edit.
+- **Reviewing the intent in a doc is an instruction to Claude.** Lodestar's code doesn't know a doc exists (it makes no network calls), so it can't check that the review happened or that the files match the doc. What it enforces is unchanged: nothing counts until you approve `INTENT.md` and `criteria.json` in the approval prompt, which shows what will land. After that the files win; the doc is a draft and isn't kept in sync. A comment in the doc reaches the session only when you send it to Claude (mention @Claude); otherwise tell Claude in the session that your comments are in.
 - **Cloud sessions** (claude.ai/code) are not supported.

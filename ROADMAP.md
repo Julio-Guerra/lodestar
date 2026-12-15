@@ -59,6 +59,12 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - `.asked-before` is one file per working folder: two sessions writing `needs-human` at the same moment can lose a snapshot, and that question then hands back every session. Make it per session;
   - a first copy that was killed and never reaped looks alive, so its duplicate waits until the hook times out.
 
+- **Run the real Claude Code CLI in CI** (descoped while fixing the CI matrix):
+  - free, on every push: install the CLI and run `claude plugin validate .` (it checks the manifests, not behaviour);
+  - real sessions, started by hand only (`workflow_dispatch`): one or two cheap `evals/run.py` scenarios (say `no_code_before_intent`, `early_stop`) with a pinned `--model` and `--budget`;
+  - keep the API key safe: fork PRs get no secrets under `pull_request`, so never use `pull_request_target` or `workflow_run` with PR code; put the key in a GitHub Environment that needs the maintainer's approval and is limited to `main`; read-only `permissions`; a dedicated key with a spend limit;
+  - Anthropic's `claude plugin eval` fits poorly for now: no grader for a hook firing or blocking, and it doesn't load the project's `.claude/`.
+
 ## Not now
 
 - **Quick / Bugfix / Feature intent variants** (from Kiro): the S/M/L task size already right-sizes the intent.
