@@ -22,6 +22,7 @@ To try it from a clone without installing: `claude --plugin-dir /path/to/lodesta
 ## Daily use
 1. **Ask for a task as usual.**
    - For a medium or large task, Claude first asks you up to 5 clarifying questions, one at a time: multiple choice or a few words, each with why it matters and a recommended option. Your answers go under `## Clarifications` in the intent. Small tasks skip this.
+   - **Reviewing the intent in a doc.** When the session has a docs connector with comments, such as Claude Docs (connected to your claude.ai account; Claude Code loads it in the CLI and the desktop app when you are logged in with that account), Claude drafts a medium or large task's intent as a doc in your account first: the intent's sections, then the criteria as a table. You comment on it line by line, Claude answers each comment in its thread and revises the doc, and once you say it is agreed, it writes the files below from the doc. Approving those files is still what counts; a comment in the doc approves nothing. Without such a connector, or if you ask to skip it, Claude writes the files directly.
    - Claude then writes `.claude/work/<branch>/INTENT.md` (prose) and `criteria.json` (each criterion has a `verify` command, or is `manual`; `size` is `S`, `M` or `L`).
    - An approval prompt opens for each file. It ends with a quality check of the version you're approving: placeholders left, vague words with no number, duplicate criteria, criteria with no `verify`, and missing sections for a medium or large task. Approve only if it says what you want.
    - Until then, code edits are refused.
@@ -169,6 +170,7 @@ These are deliberate trade-offs or platform limits. Lodestar guards against drif
   - Clarifying questions and the content of `trace.md` are instructions to Claude: Lodestar only checks that `trace.md` exists and names every criterion. The evaluator judges the rest.
   - `size` is written by Claude and approved by you: an `S` skips the questions and `trace.md`, so check the size when you approve.
 - **Upgrading** keeps tasks in progress approved. The approval record is upgraded at the next approved edit.
+- **Reviewing the intent in a doc is an instruction to Claude.** Lodestar's code doesn't know a doc exists (it makes no network calls), so it can't check that the review happened or that the files match the doc. What it enforces is unchanged: nothing counts until you approve `INTENT.md` and `criteria.json` in the approval prompt, which shows what will land. After that the files win; the doc is a draft and isn't kept in sync. A comment in the doc reaches the session only when you send it to Claude (mention @Claude); otherwise tell Claude in the session that your comments are in.
 - **Cloud sessions** (claude.ai/code) are not supported.
 
 ## License
