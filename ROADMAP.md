@@ -22,6 +22,11 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
 - **Case-insensitive name check:** `TestOpenSource` looks for the maintainer's name with exact capitals, so a lowercase form (the name, or a handle written in lowercase) would not be caught. Make the check ignore case, keeping the credits and the repository path allowed, with a test.
 - **Say where a backlog tag goes:** `close` only accepts `[kept: <where>]`, `[dropped]` or `[done]` at the end of an item's line, but `/finish` only says to tag the item's line and the refusal message lists the items without saying where the tag goes. A tag put at the start was refused. Say "at the end of the line" in `commands/finish.md` and in the refusal, with an example.
 - **Bump the plugin version on each release:** Claude Code files an installed plugin under the version in `.claude-plugin/plugin.json`, so a push that keeps the same version isn't picked up by `/plugin marketplace update` plus a plugin update ("already at the latest version"); only a reinstall gets it. Bump the version (for example to `0.1.1`) with each release pushed to `main`, and say so in CONTRIBUTING.md.
+- **Clean closing:** closing a task still leaves cleanup to do by hand.
+  - after `close`, the per-message hook recreates a working folder (only `.hooks.log` and `.tree-last`) for a branch with no task: hooks must never create a working folder without a task;
+  - a working folder whose branch is gone is never removed: clean it up (for example at session start, or in `close`), keeping anything with an unplaced backlog item;
+  - the merged task branch stays after `close`: when it is merged, `close` switches to `main` (or the branch it was cut from) and deletes it, or at least says how;
+  - `close` doesn't check that the branch is committed and merged, so the order commit, push, close, cleanup is left to the human: `close` refuses, or warns, while the branch has uncommitted or unmerged work.
 - **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one).
 - **Hardening from the 0.1.0 review:**
   - run-once markers dated in the future fool a copy that isn't the installed plugin (the age check accepts a negative age, and cleanup never removes them): also require mtime <= now + a few seconds, and skip markers owned by another user;
