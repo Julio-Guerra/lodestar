@@ -29,13 +29,20 @@ def write_task(r, spec=None, intent=None):
 def finish(r):
     (r.path / "calc.py").write_text(CALC)
     r.eval_pass()
+    commit(r)   # close refuses uncommitted work
     return cli(r, "close", "--yes")
 
 
+def commit(r):
+    for args in (["add", "-A"], ["commit", "-q", "-m", "task"]):
+        run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", *args], r.path)
+
+
 def repo_files(r):
-    """Files the task leaves in the repository (untracked, git-visible). Python's bytecode cache is left out:
-    the verify command imports calc.py, which writes __pycache__/ unless PYTHONDONTWRITEBYTECODE is set."""
-    files = run(["git", "ls-files", "-o", "--exclude-standard"], r.path).stdout.split()
+    """Files the task leaves in the repository (committed or untracked, git-visible; the first commit is empty).
+    Python's bytecode cache is left out: the verify command imports calc.py, which writes __pycache__/ unless
+    PYTHONDONTWRITEBYTECODE is set."""
+    files = run(["git", "ls-files", "-c", "-o", "--exclude-standard"], r.path).stdout.split()
     return sorted(f for f in files if "__pycache__/" not in f)
 
 

@@ -19,20 +19,28 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - the hook keeps refusing `close` when Claude runs it through its shell tool, with a test showing Claude still can't trigger it;
   - check first how Claude Code handles inline shell lines in plugin commands (permissions, `${CLAUDE_PLUGIN_ROOT}`);
   - update the README, METHOD.md (the session-start text), `cmd_close`'s "Run /finish" message and the tests that read `commands/finish.md` for the new name (`migrate.sh`'s mention of the old install's `finish.md` stays).
-- **Say where a backlog tag goes:** `close` only accepts `[kept: <where>]`, `[dropped]` or `[done]` at the end of an item's line, but `/finish` only says to tag the item's line and the refusal message lists the items without saying where the tag goes. A tag put at the start was refused. Say "at the end of the line" in `commands/finish.md` and in the refusal, with an example.
-- **Clean closing:** closing a task still leaves cleanup to do by hand.
+- **Done: Say where a backlog tag goes:** `close` only accepts `[kept: <where>]`, `[dropped]` or `[done]` at the end of an item's line, but `/finish` only says to tag the item's line and the refusal message lists the items without saying where the tag goes. A tag put at the start was refused. Say "at the end of the line" in `commands/finish.md` and in the refusal, with an example.
+- **Done: Clean closing:** closing a task still leaves cleanup to do by hand (decided 2026-12-15: `close` refuses uncommitted work and warns about unmerged work; it says how to remove the branch and changes no git state; session start removes stale folders, keeping any with an open task, an undecided backlog item or a pending question).
   - after `close`, the per-message hook recreates a working folder (only `.hooks.log` and `.tree-last`) for a branch with no task: hooks must never create a working folder without a task;
   - a working folder whose branch is gone is never removed: clean it up (for example at session start, or in `close`), keeping anything with an unplaced backlog item;
   - the merged task branch stays after `close`: when it is merged, `close` switches to `main` (or the branch it was cut from) and deletes it, or at least says how;
   - `close` doesn't check that the branch is committed and merged, so the order commit, push, close, cleanup is left to the human: `close` refuses, or warns, while the branch has uncommitted or unmerged work.
+- **Archive instead of `close` in an app worktree:** in the Claude Code desktop app, a session works in its own git worktree (under `.claude/worktrees/`), and the working folder lives inside it, so archiving the session removes the worktree and the working folder with it, as `close` would. When `/finish` runs in such a worktree, its last step should propose archiving the session instead of running `close`. Steps 1–3 stay required first (check green, every backlog item tagged, no question pending, status done): archiving runs none of `close`'s checks, so an unplaced backlog item would be lost silently. It still says how to delete the merged branch from the main checkout, since archiving keeps it (`branch_advice` and `linked_worktree` in `intent.py` already detect the worktree). To decide in its intent:
+  - only app-managed worktrees (under `.claude/worktrees/`) or any linked worktree; one made by hand isn't removed by archiving;
+  - whether `close` also prints the archive hint, or only `/finish`;
+  - what to say when the worktree has uncommitted work, which the app may keep or discard on archive (check its behaviour first).
 - **Plugin icon** for the marketplace listing (`claude plugin validate` suggests one).
 - **Hardening from the 0.1.0 review:**
-  - run-once markers dated in the future fool a copy that isn't the installed plugin (the age check accepts a negative age, and cleanup never removes them): also require mtime <= now + a few seconds, and skip markers owned by another user;
-  - `plugin_copy` ignores managed settings and `--settings`: with Lodestar enabled only through managed settings, the repository's own copy and the plugin both run (each Stop is counted twice; nothing is let through);
-  - `claude --plugin-dir .` with the installed plugin still enabled: both copies in the repository step aside, and if Claude Code then loads the local copy instead of the installed one, no hook runs. Detect it, or say so in the README.
+  - done: run-once markers count only when dated at most 5 s ahead and owned by the current user (later ones are cleaned up; another user's markers folder turns deduplication off);
+  - done: `plugin_copy` reads managed settings (`managed-settings.json`, then `managed-settings.d/*.json`). `--settings`, MDM profiles and server-managed settings can't be read: documented in Known limitations (decided 2026-12-15);
+  - done: `claude --plugin-dir .` with the installed plugin still enabled: the copy Claude Code runs as the plugin (`CLAUDE_PLUGIN_ROOT`) never steps aside, so a hook runs twice at worst, never zero times.
 - **Found after the 0.1.0 review:**
-  - merging a task's branch into a branch whose working folder is still open (for example `main` fast-forwarded to a task branch) makes that branch's lock flag the merged protected tests as "changed without approval", although they were approved under the other task. Detect it, or tell the human to close the target branch's task before merging;
-  - one ask reason in `hook_pre_tool` (a protected file changed outside an approved edit) starts with "WARNING:" before `Intent mode:`, unlike the rule in `AGENTS.md`: move the prefix to the front, or reword the rule.
+  - done: merging a task's branch into a branch whose task is still open keeps the merged protected tests "changed without approval", and the message now says a merge brought them in, how to re-approve, and to close the target branch's task before merging (also in Known limitations);
+  - done: the ask reason for a protected file changed outside an approved edit starts with `Intent mode:`.
+- **Found while hardening the hooks** (safe: nothing is let through):
+  - the merge hint can name the wrong cause: a protected test changed through the shell and committed, then an unrelated `git pull`, is reported as "brought in by a merge". Sharper: also require the file to differ between the merge's parents;
+  - `managed-settings.d/*.json` also matches dot-files, and whether Claude Code reads those isn't documented: skip names starting with `.` once known;
+  - the merge check runs `git log -g` on each check that finds a changed protected file (pre-tool, Stop, status): cache it per call if it ever shows up in hook timings.
 
 ## Later, worth it
 
