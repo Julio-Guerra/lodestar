@@ -29,6 +29,6 @@ jobs:
       - name: git identity for the throwaway test repositories
         run: git config --global user.email ci@example.com && git config --global user.name ci
       - name: tests
-        run: python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing
+        run: python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing tests.test_merge
       - name: eval runner dry run (no model call)
         run: python3 evals/run.py --dry-run

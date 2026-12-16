@@ -7,7 +7,7 @@ Thanks for helping. Lodestar is small on purpose: python3 (3.9 or later) and git
 ```bash
 git clone <repo-url> && cd lodestar
 python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases \
-  tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing
+  tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing tests.test_merge
 claude --plugin-dir .      # try your changes in a real session without installing anything
 ```
 

@@ -57,6 +57,17 @@ On large tasks, Claude delegates groups of criteria to the `intent-implementer` 
 
 To approve from a terminal, after editing the intent yourself: `python3 <script> approve` (type `YES`). It refuses to run when it isn't attached to a terminal, or when it is launched from a Claude Code tool, which sets `CLAUDECODE`. The shell guard also refuses it to Claude. Like every shell guard, this is best effort (see Known limitations).
 
+### Merges on a branch with no task
+Once a task is closed (or marked done), bringing `main` back into its branch and fixing what breaks needs no new intent:
+- **Conflicted files** (the ones `git status` lists as unmerged) can be edited with no prompt while git is stopped on a merge, rebase, cherry-pick or revert.
+- **Any other file** asks once: the first edit opens an approval prompt saying it covers every file until the next commit or the end of the operation. Once you approve it, the other fixes go through for that merge. The next merge asks again, including the same commit merged into another branch.
+- **The window stays open after the merge is committed**, until the next commit: a `git merge` that merged cleanly and committed on its own, and then broke the tests, can be fixed the same way. Any later commit, amend, reset or checkout closes it. A fast-forward opens none.
+- To fix things before anything is committed, merge with `git merge --no-commit --no-ff main`: the merge stays open while you fix.
+- In `bypassPermissions` and `dontAsk` there is no prompt, so only conflicted files can be edited.
+- Nothing under `.claude/` or `.git/` is ever covered, conflicted or not, however the folder name is spelled: Lodestar's working folders (every branch's, and `.claude/work/OFF`), project agents and commands, and git's own files keep needing an intent. Neither is a file with more than one hard link, which may be one of those files under another name.
+- A branch whose task is still open (a draft, an active task, or a new intent written over a task marked done) is unchanged: its intent comes first. Protected tests, settings files and the kit's own files keep their own rules.
+- The approval is remembered in the system temp folder; the hooks still create no working folder.
+
 ### Specs in the repository (case by case)
 By default Lodestar writes nothing to your repository: the intent lives in `.claude/work/<branch>/` and is deleted at close. Three cases:
 - **The repo already keeps specs** (Spec Kit layout, `specs/*/spec.md`): Claude is told so at session start. It names the task's spec in `criteria.json` (`"spec": "specs/001-name/spec.md"`, an existing spec or a new one with the next number). That `spec.md` holds the requirements and is protected like `INTENT.md` (approval prompt, fingerprint, re-injected at start). `INTENT.md` points to it and keeps Clarifications and Decisions. The spec stays in the repository at close.
@@ -98,7 +109,7 @@ Claude Code's native `/goal` keeps Claude working across turns until a small eva
 
 ## Validating Lodestar
 ```bash
-python3 -m unittest tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing   # no model involved
+python3 -m unittest tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing tests.test_merge   # no model involved
 claude plugin validate .            # plugin and marketplace manifests
 python3 evals/run.py --list         # real-Claude scenarios
 python3 evals/run.py --dry-run      # checks the plugin and builds the repos, calls no model
@@ -147,6 +158,13 @@ These are deliberate trade-offs or platform limits. Lodestar guards against drif
   - A squash merge is recognised only with git 2.38 or later (`git merge-tree --write-tree`); with an older git, `close` warns that the branch isn't merged, and `git branch -d` refuses it: use `-D`.
   - A working folder is matched to its branch by name: the folder of a renamed branch counts as a deleted branch's, and is kept while its task isn't done. Session start logs nothing for a branch with no task, since there is no folder to log into.
 - **Merging into a branch with an open task.** A task's approval covers the content of its protected tests. Merging another task's branch into a branch whose task is still open (for example `main` fast-forwarded to a task branch) changes those files there, so that task flags them "changed without approval" and blocks code edits and the finish. When the file's content is the merged commit's and a merge or pull happened since the approval, the message says so: re-approve with `intent.py approve` if that is the other task's approved version. Better: close the target branch's task before merging into it.
+- **Merges on a branch with no task** (see the section above).
+  - The hook can't judge what a fix contains: an edit to a conflicted file, or any edit once you approved the merge, can do more than reconcile the two sides. The evaluator doesn't run, since there is no task.
+  - A merge is told apart by its two commits: aborting it and redoing the very same merge (same two commits) reopens the same window, with your approval still in force.
+  - Claude could start a merge itself just to open a window. Only files that really conflict are free then; every other file still needs your one approval.
+  - A fix made after another commit followed the merge needs an intent, and so do conflicts that leave neither an operation in progress nor a merge, rebase, cherry-pick or revert as HEAD's last move (`git stash pop`, `git checkout -m`, `git apply --3way`).
+  - The approval is taken from the edit going through after the "ask", as for protected tests: see `auto` mode under Modes without prompts. A file planted in the temp folder by another user is never trusted; a marker forged through the shell could fake an approval, like any shell write.
+  - Everything comes from git's own state, which the shell can forge like anything else. Which files count as conflicted is git's index (`git update-index --index-info` can mark any file conflicted, and conflicted files are free even in `bypassPermissions`). Whether a window is open is git's markers and HEAD's history: an entry written by hand (`git update-ref -m "merge …"`) opens no merge window unless HEAD really is a merge commit, but it can reopen a closed window for the same merge commit, with its old approval; a forged cherry-pick, revert or rebase entry opens a window whose files other than conflicted ones still ask. None of this gives more than the shell already does, since shell writes to code aren't gated.
 - **Detached HEAD.** The working folder is named after the commit (`detached-<sha>`), so it changes at every commit while detached. During a rebase, the rebased branch's folder is used.
 - **Similar branch names** (`feat/x`, `feat-x`) get separate folders. When a branch name contains characters other than letters, digits, `.`, `_` and `-`, the folder name gets a short hash suffix.
 - **Submodules** are repositories of their own, with their own working folder.

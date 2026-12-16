@@ -747,6 +747,215 @@ def is_evaluator(data):
     return agent == EVALUATOR or agent.endswith(":" + EVALUATOR)
 
 
+# ---------------------------------------------------------------- merge window
+# On a branch with no open task, fixing what a merge brings in needs no throwaway intent: conflicted files are
+# free, and one human approval covers the other fixes until the next commit (README, "Merges on a branch with
+# no task").
+OPERATIONS = (("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"),
+              ("rebase-merge", "rebase"), ("rebase-apply", "rebase"))
+MERGE_MARKERS = "lodestar-merge"   # folder in the system temp folder: one file per approved window
+
+
+def no_open_task(ctx):
+    """True when the branch has no task, or its task is marked done and its INTENT.md and criteria.json are
+    still the approved versions. A draft, an active task, a new intent written over a done one, or an
+    unreadable criteria.json or approval record is an open task (fail safe): its intent comes first."""
+    if not ctx.intent.exists() and not ctx.criteria.exists():
+        return True
+    try:
+        c = json.loads(ctx.criteria.read_text())
+    except (OSError, ValueError):
+        return False
+    if not (isinstance(c, dict) and c.get("status") == "done"):
+        return False
+    if not ctx.lock.exists():
+        return True
+    lock = ctx.read_lock()
+    if lock is None:
+        return False
+    current = ctx.hashes(requirements_only="requirements" not in lock)
+    return all(lock["hashes"].get(ctx.rel(f)) == current.get(ctx.rel(f)) for f in (ctx.intent, ctx.criteria))
+
+
+def finished_operation(subject):
+    """The operation HEAD's latest reflog entry finished, or None. A fast-forward merged nothing to fix."""
+    if not subject or "Fast-forward" in subject:
+        return None
+    # "<command and its arguments>: <message>"; arguments may hold a colon (a refspec "a:b"), never ": "
+    head = subject.split(": ", 1)[0]
+    if head.startswith(("pull", "rebase")) and head.endswith("(finish)"):
+        return "rebase"
+    if head.startswith(("merge ", "commit (merge)")) or (head.startswith("pull") and "(" not in head):
+        return "merge"   # "pull --rebase … (pick)" is a step inside a rebase, not a merge
+    if subject.startswith(("cherry-pick:", "commit (cherry-pick):")):
+        return "cherry-pick"
+    if subject.startswith("revert:"):
+        return "revert"
+    return None
+
+
+def merge_window(ctx):
+    """(operation, window id, paused) while a merge window is open, else None. Paused: git stopped mid-operation
+    (its marker in this worktree's git folder). Otherwise HEAD's latest reflog entry finished one: any later
+    commit, amend, reset or checkout adds a newer entry, which closes the window. A merge's id names both
+    sides, the same while paused (HEAD, MERGE_HEAD) and once committed (HEAD^1, HEAD^2): one window, one
+    approval; the same commit merged into another branch is another window."""
+    head = git("rev-parse", "-q", "--verify", "HEAD", cwd=ctx.root) or ""
+    for name, op in OPERATIONS:
+        p = git("rev-parse", "--git-path", name, cwd=ctx.root)
+        if p is None:
+            return None
+        path = Path(p) if os.path.isabs(p) else ctx.root / p
+        if path.is_dir():   # a rebase: the same window across all its steps
+            parts = []
+            for f in ("onto", "orig-head"):
+                try:
+                    parts.append((path / f).read_text().strip())
+                except OSError:
+                    parts.append("")
+            return op, f"{op}:{':'.join(parts)}", True
+        if path.is_file():
+            try:
+                sha = path.read_text().split()[0]
+            except (OSError, IndexError):
+                sha = ""
+            return op, f"{op}:{head}:{sha}", True
+    op = finished_operation(git("reflog", "-1", "--format=%gs", cwd=ctx.root))
+    if not op or not head:
+        return None
+    if op == "merge":
+        first = git("rev-parse", "-q", "--verify", "HEAD^1", cwd=ctx.root)
+        second = git("rev-parse", "-q", "--verify", "HEAD^2", cwd=ctx.root)
+        # a merge entry while HEAD isn't a merge commit was not written by a merge (`git update-ref -m`): no window
+        return (op, f"merge:{first}:{second}", False) if first and second else None
+    return op, f"{op}-done:{head}", False
+
+
+def unmerged(ctx):
+    """Repository paths git lists as unmerged right now; None when git can't tell (then nothing is let through)."""
+    out = git("-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=U", cwd=ctx.root)
+    return None if out is None else set(out.splitlines())
+
+
+def window_marker(ctx, window_id):
+    gitdir = git("rev-parse", "--absolute-git-dir", cwd=ctx.root) or str(ctx.root)
+    folder = Path(tempfile.gettempdir()) / MERGE_MARKERS
+    return folder, folder / hashlib.sha256(f"{gitdir}\0{window_id}".encode()).hexdigest()[:32]
+
+
+def window_approved(ctx, window_id):
+    """Has the human approved an edit in this window? A missing, unreadable or foreign marker means no."""
+    folder, marker = window_marker(ctx, window_id)
+    if not owner_ok(folder):
+        return False
+    content = read_marker(marker)
+    return bool(content) and content.get("window") == window_id
+
+
+def approve_window(ctx, window_id):
+    """Remember the human's approval for this window, in the system temp folder (never in the repository)."""
+    try:
+        folder, marker = window_marker(ctx, window_id)
+        folder.mkdir(mode=0o700, exist_ok=True)
+        if not owner_ok(folder):
+            return
+        now = time.time()
+        for old in folder.iterdir():   # windows close at the next commit: a week covers any of them
+            try:
+                if now - old.stat().st_mtime > 7 * 86400:
+                    old.unlink()
+            except OSError:
+                pass
+        tmp = marker.with_suffix(f".{os.getpid()}")
+        tmp.write_text(json.dumps({"window": window_id}))
+        os.replace(tmp, marker)
+    except Exception:
+        pass
+
+
+RESERVED_FOLDERS = (".claude", ".git")
+
+
+def reserved_folder(ctx, rel):
+    """Is this repository path under .claude/ or .git/, however it is spelled? A case-insensitive filesystem
+    (macOS's default) opens `.CLAUDE/work/OFF` as `.claude/work/OFF`, and Path.resolve() keeps the case it was
+    given: compare the name without case, and the folder itself on disk. When that can't be told: yes."""
+    parts = Path(rel).parts
+    if not parts:
+        return False
+    if parts[0].lower() in RESERVED_FOLDERS:
+        return True
+    first = ctx.root / parts[0]
+    try:
+        return first.exists() and any((ctx.root / name).exists() and os.path.samefile(str(first), str(ctx.root / name))
+                                      for name in RESERVED_FOLDERS)
+    except OSError:
+        return True
+
+
+def merge_gate(ctx, data, path):
+    """The code gate's last step, for a branch whose intent isn't approved: "allow" inside a merge window on a
+    branch with no open task (conflicted files, or any file once the human approved the window); an "ask" for
+    the window's first other file; a deny where no prompt can reach the human. None: today's deny. Any error
+    means None, never an allow."""
+    try:
+        rel = ctx.rel(Path(path).resolve())
+        if reserved_folder(ctx, rel):
+            return None   # Lodestar's folders (every branch's, OFF), project agents, git's own files: never
+        try:
+            if os.stat(str(Path(path).resolve())).st_nlink > 1:
+                return None   # a hard link may be one of those files under another name
+        except FileNotFoundError:
+            pass              # a new file: no other name yet
+        except OSError:
+            return None
+        if not no_open_task(ctx):
+            return None
+        window = merge_window(ctx)
+        if not window:
+            return None
+        op, window_id, paused = window
+        conflicted = unmerged(ctx)
+        if conflicted is None:
+            return None
+        if rel in conflicted:
+            ctx.log(f"allow conflict {rel}")
+            return "allow"
+        if window_approved(ctx, window_id):
+            ctx.log(f"allow merge-fix {rel}")
+            return "allow"
+    except Exception:
+        return None
+    where = f"a {op} is in progress" if paused else f"the last thing done on HEAD was a {op}"
+    if no_prompts(data):
+        ctx.log(f"deny merge-fix-in-{data.get('permission_mode')} {rel}")
+        decide("deny", f"Intent mode: {where} on branch \"{ctx.branch}\", which has no open task, but {rel} "
+                       "isn't a conflicted file, and this permission mode skips approval prompts. Fix only the "
+                       "conflicted files, or ask the human to switch to a mode with prompts.")
+    ctx.log(f"ask merge-fix {rel}")
+    decide("ask", f"Intent mode: {where} on branch \"{ctx.branch}\", which has no open task, and {rel} isn't a "
+                  f"conflicted file. Approving this edit lets Claude edit any file in this repository, without "
+                  f"an intent, until the next commit or the end of the {op}. Approve only if the {op} needs "
+                  "these fixes.")
+
+
+def note_window_approval(ctx, data, path):
+    """PostToolUse of a non-conflicted file inside a merge window: the edit went through, so the human
+    approved the window's "ask"."""
+    try:
+        if no_prompts(data) or ctx.approved() or not no_open_task(ctx):
+            return
+        window = merge_window(ctx)
+        conflicted = unmerged(ctx) if window else None
+        if not window or conflicted is None or ctx.rel(Path(path).resolve()) in conflicted:
+            return
+        if not window_approved(ctx, window[1]):
+            approve_window(ctx, window[1])
+            ctx.log(f"merge-fix approved for this {window[0]}")
+    except Exception:
+        pass
+
+
 def hook_pre_tool(ctx, data):
     tool = data.get("tool_name")
     if tool == "Bash":
@@ -797,6 +1006,8 @@ def hook_pre_tool(ctx, data):
     if ctx.in_work(path):
         return   # log, backlog, needs-human: free to edit
     if not ctx.approved():
+        if merge_gate(ctx, data, path) == "allow":
+            return
         ctx.log(f"deny code-before-approval {ctx.rel(Path(path).resolve())}")
         decide("deny", "Intent mode: " + "; ".join(ctx.lock_problems()) + ". Before changing any code, "
                f"write {ctx.rel(ctx.work)}/INTENT.md and criteria.json (format in the intent mode "
@@ -969,6 +1180,8 @@ def hook_post_tool(ctx, data):
     if not free:
         note_change(ctx, data, f"edited {ctx.rel(resolved)}")
         remember_tree(ctx)
+        if not (ctx.in_work(path) or ctx.is_protected(path) or ctx.rel(resolved) in SETTINGS_FILES):
+            note_window_approval(ctx, data, path)
     elif resolved.name == "needs-human":
         try:
             snap = json.loads((ctx.work / ".asked-before").read_text())
