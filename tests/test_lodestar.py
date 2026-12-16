@@ -1060,7 +1060,7 @@ class TestHookHardening(unittest.TestCase):
         text = reason["permissionDecisionReason"]
         self.assertIn("changed without approval: tests/t.py", text)
         self.assertIn("merge", text)
-        self.assertIn("intent.py approve", text)
+        self.assertRegex(text, r'intent\.py"? approve')   # python3 ~/…/intent.py, or "/path/intent.py" outside ~
         self.assertIn("before merging", text)
         self.assertEqual(r.hook("stop").returncode, 2)                           # held
         self.assertEqual(r.cli("check").returncode, 1)
@@ -1127,10 +1127,14 @@ class TestOpenSource(unittest.TestCase):
         for name in ("AGENTS.md", "CONTRIBUTING.md", "README.md"):
             self.assertNotIn("CHANGELOG", (ROOT / name).read_text(), f"{name} still asks for a changelog")
         ci = (ROOT / ".github" / "workflows" / "test.yml").read_text()
-        self.assertIn("python3 -m unittest", ci)
+        self.assertIn("python3 tests/run.py", ci)   # the parallel runner, which finds the modules itself:
+        found = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'tests'); import run; "
+                                "print(' '.join(run.all_modules()))"], cwd=ROOT, capture_output=True,
+                               text=True).stdout.split()
         for module in ("test_intent", "test_scenarios", "test_edge_cases", "test_quality", "test_specs",
                        "test_lodestar"):
-            self.assertIn(f"tests.{module}", ci)
+            self.assertIn(f"tests.{module}", found)
+        self.assertEqual(found, sorted("tests." + p.stem for p in (ROOT / "tests").glob("test_*.py")))
 
     def test_named_lodestar(self):
         readme = (ROOT / "README.md").read_text()

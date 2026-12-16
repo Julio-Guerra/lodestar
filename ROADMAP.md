@@ -57,11 +57,12 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - the shell guard's `close` pattern misses interpreter flags and variables: `python3 -X utf8 intent-mode/intent.py close`, `python3 -I ".../intent.py" close` and `$PY intent-mode/intent.py close` aren't refused (the guard is documented as best effort). Allow options between the interpreter and the script, with a test;
   - the merge hint can name the wrong cause: a protected test changed through the shell and committed, then an unrelated `git pull`, is reported as "brought in by a merge". Sharper: also require the file to differ between the merge's parents;
   - `managed-settings.d/*.json` also matches dot-files, and whether Claude Code reads those isn't documented: skip names starting with `.` once known;
-  - the merge check runs `git log -g` on each check that finds a changed protected file (pre-tool, Stop, status): cache it per call if it ever shows up in hook timings;
+  - done: the merge check's `git log -g` now runs at most once per hook call, cached with the other `git` answers of that call (the tree listing, the common git dir) and dropped once verify commands have run;
   - a reused Stop check can show a stale merge hint: the Stop hook's fingerprint covers file contents and the working tree but not HEAD's reflog, which the "brought in by a merge" hint reads. It never turns a failure into a pass (the hint only adds to problems found from protected-file contents, which the fingerprint covers).
 
 ## Later, worth it
 
+- **A timeout per test class in `tests/run.py`:** a test that hangs, rather than crashes, hangs the whole parallel run. Count a class that runs past a limit as an error, with a test. `intent.py check` already caps each `verify` command at `INTENT_TEST_TIMEOUT`, so the done check can't hang forever. Small.
 - **Decision log + Surprises** (from OpenAI's ExecPlans): `INTENT.md` already has Decisions; add a "Surprises" list to `PROGRESS.md` as the audit trail of what turned out differently than planned. Small.
 - **Ideas from community plugins** (state of the art §5.3), each to be approved first:
   - an append-only approval ledger with a reason, and trust for `verify` commands kept outside the repository, so a cloned repository can't run its own commands unasked (charter-intent);

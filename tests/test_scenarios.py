@@ -110,7 +110,7 @@ class TestGoalScenario(unittest.TestCase):
         out = r.hook("session-start", {"source": "startup"}).stdout
         self.assertIn("/goal", out)
         self.assertIn("EVERYTHING MATCHES THE INTENT", out)
-        self.assertIn("intent.py check", out)
+        self.assertRegex(out, r'intent\.py"? check')   # python3 ~/…/intent.py, or "/path/intent.py" outside ~
 
     def test_check_prints_the_goal_marker_only_when_done(self):
         r = Repo()

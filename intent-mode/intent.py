@@ -70,10 +70,18 @@ class Ctx:
         self.root = None
         if os.environ.get("INTENT_MODE", "").lower() == "off":
             return
-        top = git("rev-parse", "--show-toplevel", cwd=cwd)
-        if not top:
+        # One call for both: each git process costs ~30 ms, and every hook call pays for this one.
+        both = git("rev-parse", "--show-toplevel", "--git-common-dir", cwd=cwd)
+        if not both:
+            return   # not a repository
+        out = both.split("\n")
+        if len(out) != 2:   # a newline in a path: one question at a time, as before
+            out = [git("rev-parse", "--show-toplevel", cwd=cwd), git("rev-parse", "--git-common-dir", cwd=cwd)]
+        if not out[0] or not out[1]:
             return
-        root = Path(top)
+        root = Path(out[0])
+        self.common_dir = Path(cwd) / out[1]   # relative to cwd when git prints it relative
+        self._memo = {}   # git answers kept for this hook call only (a Ctx never outlives one invocation)
         if (root / ".claude" / "work" / "OFF").exists():
             return
         self.root = root
@@ -100,16 +108,21 @@ class Ctx:
     def rel(self, p):
         return str(p.relative_to(self.root))
 
+    def forget(self):
+        """Drops the git answers memoised in this call: verify commands just ran and may have changed files,
+        commits, the reflog or even the exclude file."""
+        self._memo.clear()
+
     def ensure_excluded(self):
-        gitdir = git("rev-parse", "--git-common-dir", cwd=self.root)
-        if not gitdir:
+        if self._memo.get("excluded"):
             return
-        excl = (self.root / gitdir if not os.path.isabs(gitdir) else Path(gitdir)) / "info" / "exclude"
+        excl = self.common_dir / "info" / "exclude"
         excl.parent.mkdir(parents=True, exist_ok=True)
         content = excl.read_text() if excl.exists() else ""
         if ".claude/work/" not in content.split():
             with excl.open("a") as f:
                 f.write(("\n" if content and not content.endswith("\n") else "") + ".claude/work/\n")
+        self._memo["excluded"] = True
 
     def load_criteria(self):
         try:
@@ -254,7 +267,10 @@ class Ctx:
             if not rels:
                 return []
             since = int(self.lock.stat().st_mtime)
-            log = git("log", "-g", "--date=unix", "--format=%gd%x09%gs", "-n", "100", "HEAD", cwd=self.root) or ""
+            if "reflog" not in self._memo:   # once per hook call: pre-tool and Stop may ask several times
+                self._memo["reflog"] = git("log", "-g", "--date=unix", "--format=%gd%x09%gs", "-n", "100", "HEAD",
+                                           cwd=self.root) or ""
+            log = self._memo["reflog"]
             if not any((m := re.search(r"@\{(\d+)\}\t(merge|pull)\b", line)) and int(m.group(1)) >= since
                        for line in log.splitlines()):
                 return []
@@ -293,19 +309,29 @@ class Ctx:
     def tree(self):
         """Fingerprint of the working tree's content: git blob ids of tracked + untracked files
         (.gitignore respected, working folder and common caches excluded). A commit doesn't change
-        it; editing content does. Writes nothing in the repository (no git objects)."""
+        it; editing content does. Writes nothing in the repository (no git objects). Memoised for the rest of
+        this hook call (forget() drops it once verify commands have run): the Stop hook needs it several times."""
+        if "tree" not in self._memo:
+            self._memo["tree"] = self._tree()
+        return self._memo["tree"]
+
+    def _tree(self):
         self.ensure_excluded()
         def z(*args):
             out = git(*args, cwd=self.root)
             return [x for x in (out or "").split("\0") if x]
-        index = {}
-        for entry in z("ls-files", "-s", "-z"):
-            meta, _, path = entry.partition("\t")
+        index, untracked = {}, []
+        # One listing for the index and the untracked files: -t tags each entry, "? " for an untracked one.
+        for entry in z("ls-files", "-t", "-s", "-o", "--exclude-standard", "-z"):
+            tag, rest = entry[:2], entry[2:]
+            if tag == "? ":
+                untracked.append(rest)
+                continue
+            meta, _, path = rest.partition("\t")
             parts = meta.split()
             if len(parts) >= 2:
                 index[path] = parts[1]
         changed = set(z("--no-optional-locks", "diff", "--name-only", "-z"))
-        untracked = z("ls-files", "-o", "--exclude-standard", "-z")
         paths = sorted(p for p in set(index) | set(untracked)
                        if not any(part in NOISE or part.endswith(".pyc") for part in p.split("/")))
         to_hash = [p for p in paths if (p in changed or p not in index) and (self.root / p).is_file()]
@@ -564,6 +590,7 @@ def check(ctx, progress=None):
         lines.append(f"{'✓' if passed else '✗'} {crit['id']} {crit['text']}")
         if not passed:
             lines += ["    " + l for l in out.strip().splitlines()[-12:]]
+    ctx.forget()   # the verify commands may have changed files: what git said before them is stale
     for t in trace_problems(ctx, c):
         ok = False
         lines.append(f"✗ consistency pass: {t}")

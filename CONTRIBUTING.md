@@ -6,8 +6,7 @@ Thanks for helping. Lodestar is small on purpose: python3 (3.9 or later) and git
 
 ```bash
 git clone <repo-url> && cd lodestar
-python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases \
-  tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing
+python3 tests/run.py       # the full suite, test classes in parallel (-j N to set the workers)
 claude --plugin-dir .      # try your changes in a real session without installing anything
 ```
 
@@ -16,7 +15,7 @@ The repository works on itself: its `.claude/settings.json` runs the repository'
 ## Validating Lodestar
 
 ```bash
-python3 -m unittest tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing   # no model involved
+python3 tests/run.py                # every tests/test_*.py, in parallel; no model involved
 claude plugin validate .            # plugin and marketplace manifests
 python3 evals/run.py --list         # real-Claude scenarios
 python3 evals/run.py --dry-run      # checks the plugin and builds the repos, calls no model
