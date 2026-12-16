@@ -1,6 +1,6 @@
 {
   "name": "lodestar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Keeps every Claude Code session on its approved intent: no code before you approve it, no silent drift, and \"done\" only when a script and an independent evaluator say so.",
   "author": { "name": "Julio Guerra" },
   "license": "Apache-2.0",

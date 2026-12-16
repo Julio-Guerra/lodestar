@@ -73,6 +73,15 @@ Claude Code's native `/goal` keeps Claude working across turns until a small eva
 - The Stop hook still guards every finish, and the `intent-evaluator` agent is still required.
 - `/goal clear` stops the loop.
 
+## Update
+The marketplace follows the repository's `main` branch, which holds releases only: each one raises the plugin's version and is tagged `vX.Y.Z`, with release notes on GitHub. Claude Code updates an installed plugin only when that version changes, so you never get half-finished work. To get the latest release:
+```
+/plugin marketplace update lodestar
+```
+then `claude plugin update lodestar@lodestar` in a terminal (or update it from the `/plugin` menu), and restart Claude Code or run `/reload-plugins`.
+
+Auto-update is off by default for marketplaces other than Anthropic's. To turn it on, open `/plugin` → Marketplaces, pick `lodestar`, and enable auto-update: Claude Code then picks up new releases in the background.
+
 ## Disable
 - For one session: `INTENT_MODE=off claude`
 - For one repository: `mkdir -p .claude/work && touch .claude/work/OFF`
@@ -97,7 +106,7 @@ Claude Code's native `/goal` keeps Claude working across turns until a small eva
 
 ## Validating Lodestar
 ```bash
-python3 -m unittest tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing   # no model involved
+python3 -m unittest tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing tests.test_release   # no model involved
 claude plugin validate .            # plugin and marketplace manifests
 python3 evals/run.py --list         # real-Claude scenarios
 python3 evals/run.py --dry-run      # checks the plugin and builds the repos, calls no model

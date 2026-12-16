@@ -33,11 +33,13 @@ This repository is Lodestar, a Claude Code plugin published as open source: hook
 ## 4. Tests, evals and docs
 
 - **Every behaviour change comes with a test**, and a bug fix starts with a failing one. Hooks are tested by feeding them the JSON Claude Code would send, in throwaway git repositories (`tests/test_intent.py` has the helpers). Never weaken an existing test to make it pass.
-- Full suite: `python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing`. Keep `.github/workflows/test.yml` running all of it, and the manifests valid (`claude plugin validate .`).
+- Full suite: `python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing tests.test_release`. Keep `.github/workflows/test.yml` running all of it, and the manifests valid (`claude plugin validate .`).
 - **Real-Claude evals cost tokens:** `python3 evals/run.py --dry-run` is free; a real run (`python3 evals/run.py`) only with the maintainer's agreement.
 - **No promise the code doesn't keep:** when behaviour changes, update the README (and its Known limitations) in the same change. There is no changelog file: say what changed and why in the commit message (and the PR description); release notes are written on GitHub at release time.
 
 ## 5. Git
 
+- Day-to-day work goes to `dev`; `main` is the release branch users install from, moved only by the release workflow. Start each task's branch from `dev` and open its PR against `dev`.
+- PRs into `dev` are squash-merged, so the PR title becomes the commit: give it a Conventional Commits prefix (`fix:`, `feat:`, `docs:`, `test:`, `ci:`, `refactor:`, `chore:`…, `!` for a breaking change). release-please reads it to choose the release bump (`fix:` patch, `feat:` minor); see CONTRIBUTING.md.
 - Work on a branch per task; commit only when the maintainer says so, and never push, publish or create a remote repository without the maintainer's explicit go-ahead.
 - Commit messages in English, imperative mood, saying what changed and why.

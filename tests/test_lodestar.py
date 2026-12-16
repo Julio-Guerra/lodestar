@@ -1193,14 +1193,6 @@ class TestOpenSource(unittest.TestCase):
         for text in (REPO_PATH.lower() + "-fork", "x" + REPO_PATH.upper()):   # inside another name: still caught
             self.assertIsNotNone(name_found(without_repo_path(text)), text)
 
-    def test_contributing_states_the_version_bump_rule(self):
-        contributing = (ROOT / "CONTRIBUTING.md").read_text()
-        rule = contributing.split("\n## Releases\n")[1].split("\n## ")[0] if "\n## Releases\n" in contributing else ""
-        for needed in (".claude-plugin/plugin.json", "`version`", "0.1.1", "`main`", "already at the latest version"):
-            self.assertIn(needed, rule, f"CONTRIBUTING.md's Releases section: {needed}")
-        version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
-
     def test_security_names_every_place_lodestar_writes(self):
         security = " ".join((ROOT / "SECURITY.md").read_text().split())
         self.assertNotIn("writes only inside the git repository", security)
