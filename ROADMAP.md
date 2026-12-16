@@ -62,6 +62,7 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
 
 ## Later, worth it
 
+- **`/lodestar:close` reruns every check in Lodestar's own repository:** the check result is reused only by the same copy of the kit, since its source is part of the cache key. `commands/close.md` step 1 says to use `intent-mode/intent.py` when it exists at the repository root, so the final `check` runs the repository's copy, while `close` runs the installed plugin's copy, a different file. Users' repositories have only the plugin copy, so the time is lost only here. Run the final `check` with the same script `close` runs, `${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py`, with a test. Small.
 - **A timeout per test class in `tests/run.py`:** a test that hangs, rather than crashes, hangs the whole parallel run. Count a class that runs past a limit as an error, with a test. `intent.py check` already caps each `verify` command at `INTENT_TEST_TIMEOUT`, so the done check can't hang forever. Small.
 - **Decision log + Surprises** (from OpenAI's ExecPlans): `INTENT.md` already has Decisions; add a "Surprises" list to `PROGRESS.md` as the audit trail of what turned out differently than planned. Small.
 - **Ideas from community plugins** (state of the art §5.3), each to be approved first:
