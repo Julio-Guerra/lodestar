@@ -850,18 +850,15 @@ class TestAdversarial(unittest.TestCase):
 
 
 class TestDocs(unittest.TestCase):
-    """C7: the README says what is let through, and its limits."""
+    """C7: the user guide says what is let through, and Known limitations its limits."""
 
     @staticmethod
     def limits_text():
-        readme = (ROOT / "README.md").read_text()
-        start = readme.index("## Known limitations")
-        end = readme.find("\n## ", start + 1)
-        return readme[start:end if end != -1 else None]
+        return (ROOT / "docs" / "limitations.md").read_text()
 
     @classmethod
     def setUpClass(cls):
-        cls.readme = (ROOT / "README.md").read_text()
+        cls.readme = (ROOT / "docs" / "guide.md").read_text()
         cls.limits = cls.limits_text()
 
     def test_readme_explains_the_merge_window(self):

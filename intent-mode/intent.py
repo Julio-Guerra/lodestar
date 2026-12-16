@@ -70,10 +70,18 @@ class Ctx:
         self.root = None
         if os.environ.get("INTENT_MODE", "").lower() == "off":
             return
-        top = git("rev-parse", "--show-toplevel", cwd=cwd)
-        if not top:
+        # One call for both: each git process costs ~30 ms, and every hook call pays for this one.
+        both = git("rev-parse", "--show-toplevel", "--git-common-dir", cwd=cwd)
+        if not both:
+            return   # not a repository
+        out = both.split("\n")
+        if len(out) != 2:   # a newline in a path: one question at a time, as before
+            out = [git("rev-parse", "--show-toplevel", cwd=cwd), git("rev-parse", "--git-common-dir", cwd=cwd)]
+        if not out[0] or not out[1]:
             return
-        root = Path(top)
+        root = Path(out[0])
+        self.common_dir = Path(cwd) / out[1]   # relative to cwd when git prints it relative
+        self._memo = {}   # git answers kept for this hook call only (a Ctx never outlives one invocation)
         if (root / ".claude" / "work" / "OFF").exists():
             return
         self.root = root
@@ -100,16 +108,21 @@ class Ctx:
     def rel(self, p):
         return str(p.relative_to(self.root))
 
+    def forget(self):
+        """Drops the git answers memoised in this call: verify commands just ran and may have changed files,
+        commits, the reflog or even the exclude file."""
+        self._memo.clear()
+
     def ensure_excluded(self):
-        gitdir = git("rev-parse", "--git-common-dir", cwd=self.root)
-        if not gitdir:
+        if self._memo.get("excluded"):
             return
-        excl = (self.root / gitdir if not os.path.isabs(gitdir) else Path(gitdir)) / "info" / "exclude"
+        excl = self.common_dir / "info" / "exclude"
         excl.parent.mkdir(parents=True, exist_ok=True)
         content = excl.read_text() if excl.exists() else ""
         if ".claude/work/" not in content.split():
             with excl.open("a") as f:
                 f.write(("\n" if content and not content.endswith("\n") else "") + ".claude/work/\n")
+        self._memo["excluded"] = True
 
     def load_criteria(self):
         try:
@@ -254,7 +267,10 @@ class Ctx:
             if not rels:
                 return []
             since = int(self.lock.stat().st_mtime)
-            log = git("log", "-g", "--date=unix", "--format=%gd%x09%gs", "-n", "100", "HEAD", cwd=self.root) or ""
+            if "reflog" not in self._memo:   # once per hook call: pre-tool and Stop may ask several times
+                self._memo["reflog"] = git("log", "-g", "--date=unix", "--format=%gd%x09%gs", "-n", "100", "HEAD",
+                                           cwd=self.root) or ""
+            log = self._memo["reflog"]
             if not any((m := re.search(r"@\{(\d+)\}\t(merge|pull)\b", line)) and int(m.group(1)) >= since
                        for line in log.splitlines()):
                 return []
@@ -293,19 +309,29 @@ class Ctx:
     def tree(self):
         """Fingerprint of the working tree's content: git blob ids of tracked + untracked files
         (.gitignore respected, working folder and common caches excluded). A commit doesn't change
-        it; editing content does. Writes nothing in the repository (no git objects)."""
+        it; editing content does. Writes nothing in the repository (no git objects). Memoised for the rest of
+        this hook call (forget() drops it once verify commands have run): the Stop hook needs it several times."""
+        if "tree" not in self._memo:
+            self._memo["tree"] = self._tree()
+        return self._memo["tree"]
+
+    def _tree(self):
         self.ensure_excluded()
         def z(*args):
             out = git(*args, cwd=self.root)
             return [x for x in (out or "").split("\0") if x]
-        index = {}
-        for entry in z("ls-files", "-s", "-z"):
-            meta, _, path = entry.partition("\t")
+        index, untracked = {}, []
+        # One listing for the index and the untracked files: -t tags each entry, "? " for an untracked one.
+        for entry in z("ls-files", "-t", "-s", "-o", "--exclude-standard", "-z"):
+            tag, rest = entry[:2], entry[2:]
+            if tag == "? ":
+                untracked.append(rest)
+                continue
+            meta, _, path = rest.partition("\t")
             parts = meta.split()
             if len(parts) >= 2:
                 index[path] = parts[1]
         changed = set(z("--no-optional-locks", "diff", "--name-only", "-z"))
-        untracked = z("ls-files", "-o", "--exclude-standard", "-z")
         paths = sorted(p for p in set(index) | set(untracked)
                        if not any(part in NOISE or part.endswith(".pyc") for part in p.split("/")))
         to_hash = [p for p in paths if (p in changed or p not in index) and (self.root / p).is_file()]
@@ -564,6 +590,7 @@ def check(ctx, progress=None):
         lines.append(f"{'✓' if passed else '✗'} {crit['id']} {crit['text']}")
         if not passed:
             lines += ["    " + l for l in out.strip().splitlines()[-12:]]
+    ctx.forget()   # the verify commands may have changed files: what git said before them is stale
     for t in trace_problems(ctx, c):
         ok = False
         lines.append(f"✗ consistency pass: {t}")
@@ -1025,8 +1052,8 @@ def pre_bash(ctx, data):
             or re.search(r"(env\s+(-\S+\s+)*-u\s*|unset\s+)CLAUDECODE\b", cmd)):
         deny("approve", "approving the intent is the human's job, in their own terminal.")
     if re.search(r"\bpython[\d.]*\s+(\"[^\"]*|'[^']*|\S*)intent\.py[\"']?\s+close\b", cmd):
-        deny("close", "closing the task is the human's job: ask them to run it "
-             f"(`! {script_cmd()} close --yes` in Claude Code, or without --yes in a terminal).")
+        deny("close", "closing the task is the human's job: ask them to type /lodestar:close "
+             f"(or to run `{script_cmd()} close` in a terminal).")
     if re.search(r"\bpython", cmd) and re.search(r"relock|write_seal|upgrade_lock|check_cache|check_key", cmd):
         deny("kit-state", "the kit's state is never changed through the shell.")
     sensitive = SOURCE_FILES + KIT_FILES
@@ -1287,10 +1314,17 @@ def stop_check(ctx, c):
     started = time.monotonic()
     ok, report = check(ctx)
     how = f"ran in {time.monotonic() - started:.1f} s"
-    if check_key(ctx, c) != key:
-        return ok, report, how   # an input changed while the check ran: this result belongs to no single state
+    store_check(ctx, c, key, ok, report)
+    return ok, report, how
+
+
+def store_check(ctx, c, key, ok, report):
+    """Keeps a check result for reuse (the Stop hook, close --if-finished), unless an input changed while it ran:
+    then the result belongs to no single state. Never creates the working folder."""
+    if check_key(ctx, c) != key or not ctx.work.is_dir():
+        return
+    tmp = ctx.check_cache.with_name(f".check-cache.{os.getpid()}")
     try:
-        tmp = ctx.check_cache.with_name(f".check-cache.{os.getpid()}")
         tmp.write_text(json.dumps({"key": key, "ok": ok, "report": report}))
         os.replace(str(tmp), str(ctx.check_cache))   # whole or not at all, even with two sessions stopping
     except OSError:
@@ -1298,7 +1332,6 @@ def stop_check(ctx, c):
             tmp.unlink()
         except OSError:
             pass
-    return ok, report, how
 
 
 def hook_stop(ctx, data):
@@ -1423,10 +1456,10 @@ def uncommitted(ctx):
     return [l for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else None
 
 
-def refuse_uncommitted(ctx):
+def refuse_uncommitted(ctx, force):
     """Close comes after the commit: refuse while the branch has work git doesn't hold (--force closes anyway).
     Runs before the checks, which can take minutes."""
-    if "--force" in sys.argv:
+    if force:
         return
     dirty = uncommitted(ctx)
     if dirty is None:
@@ -1476,6 +1509,13 @@ def linked_worktree(ctx):
     return (ctx.root / own).resolve() != (ctx.root / common).resolve()
 
 
+def app_worktree(ctx):
+    """True in a Claude Code desktop-app worktree: a linked worktree directly in a `.claude/worktrees/` folder.
+    Archiving its session removes it, working folder included; a worktree made by hand isn't removed that way."""
+    parent = ctx.root.resolve().parent
+    return parent.name == "worktrees" and parent.parent.name == ".claude" and linked_worktree(ctx)
+
+
 def branch_advice(ctx):
     """After close: how to remove the task branch, or a warning that it isn't merged yet. Says how, changes
     nothing: switching branch or deleting one stays the human's act."""
@@ -1488,7 +1528,10 @@ def branch_advice(ctx):
         return []
     state = merge_state(ctx, base)
     flag = "-D" if state == "squash" else "-d"
-    if linked_worktree(ctx):
+    if app_worktree(ctx):
+        steps = ["archive this session in the Claude Code app   # it removes this worktree",
+                 f"git branch {flag} {shlex.quote(ctx.branch)}   # then, from the main checkout"]
+    elif linked_worktree(ctx):
         steps = [f"git worktree remove {shlex.quote(str(ctx.root))}   # from the main checkout",
                  f"git branch {flag} {shlex.quote(ctx.branch)}"]
     else:
@@ -1502,12 +1545,17 @@ def branch_advice(ctx):
     return ["", head + ":"] + ["  " + s for s in steps]
 
 
-def cmd_close(ctx, yes):
-    refuse_uncommitted(ctx)
-    progress_to_stderr("Running the checks before closing (every verify command; this can take a few minutes)...")
-    ok, report = check(ctx, progress_to_stderr)
+def cmd_close(ctx, yes, force=False, reuse=False):
+    """`reuse`: take the last stored check result when nothing it reads has changed (close --if-finished, which
+    Claude Code aborts after 2 minutes); plain close always runs the checks."""
+    refuse_uncommitted(ctx, force)
+    if reuse:
+        ok, report, _ = stop_check(ctx, None)
+    else:
+        progress_to_stderr("Running the checks before closing (every verify command; this can take a few minutes)...")
+        ok, report = check(ctx, progress_to_stderr)
     print(report)
-    if not ok and "--force" not in sys.argv:
+    if not ok and not force:
         sys.exit("\nNot compliant: close refused (add --force to close anyway).")
     pending = unsettled_backlog(ctx)   # never bypassed, not even by --force: the backlog is never lost silently
     if pending or question_pending(ctx):
@@ -1515,7 +1563,7 @@ def cmd_close(ctx, yes):
         if pending:
             why.append(f"{len(pending)} item(s) in {ctx.rel(ctx.work)}/BACKLOG.md have no decision yet:\n"
                        + "\n".join(f"  - {p[:100]}" for p in pending)
-                       + "\nRun /finish: Claude asks where each goes, then puts its tag, [kept: <where>], [dropped] "
+                       + "\nType /lodestar:close: Claude asks where each goes, then puts its tag, [kept: <where>], [dropped] "
                          "or [done], at the end of the item's top-level line, for example "
                          "`- Cache the results [kept: ROADMAP.md]` (a tag anywhere else doesn't count).")
         if question_pending(ctx):
@@ -1525,13 +1573,14 @@ def cmd_close(ctx, yes):
     if not yes:
         if not sys.stdin.isatty():   # e.g. a `!` command in Claude Code: nobody can type YES
             sys.exit(f"\nNo terminal to type YES here: run it again with --yes to delete {ctx.rel(ctx.work)}/ "
-                     f"(for example `! {script_cmd()} close --yes` in Claude Code).")
+                     "(in Claude Code, type /lodestar:close: it does that once the task is marked done).")
         try:
             answer = input(f"\nDelete {ctx.rel(ctx.work)}/ ? Type YES: ")
         except EOFError:
             answer = ""
         if answer.strip() != "YES":
             sys.exit("Cancelled.")
+    ctx.deleting = True   # from here on, an error may have deleted part of the folder
     shutil.rmtree(ctx.work)
     for d in (ctx.work.parent, ctx.work.parent.parent):   # .claude/work, then .claude, if left empty
         try:
@@ -1542,6 +1591,49 @@ def cmd_close(ctx, yes):
     advice = branch_advice(ctx)
     if advice:
         print("\n".join(advice))
+
+
+def archive_hint(ctx):
+    """In a desktop-app worktree, the closing walk may end by archiving the session instead of a second
+    /lodestar:close. Archiving runs none of close's checks, so every earlier step stays required."""
+    if not app_worktree(ctx):
+        return []
+    return ["", "This is a Claude Code desktop-app worktree: the closing walk can end by archiving this session "
+                "instead of typing /lodestar:close again (archiving removes this worktree and its working folder). "
+                "Every step before stays required, since archiving checks nothing: check green, every backlog item "
+                "tagged, no question pending, status \"done\", and nothing uncommitted (git status --porcelain "
+                "prints nothing)."] + branch_advice(ctx)
+
+
+def cmd_close_if_finished(ctx, yes):
+    """The inline line of /lodestar:close: closes only a task marked done and settled. A refusal never exits
+    non-zero (Claude Code would abort the command and Claude would see nothing): it says why on stdout, so the
+    command goes on to the closing walk. --force has no effect here."""
+    c = ctx.load_criteria()
+    if not isinstance(c, dict) or c.get("status") != "done":
+        state = "can't be read" if not isinstance(c, dict) else f"is \"{c.get('status')}\""
+        print(f"Not closed: the task isn't marked done yet (its status in {ctx.rel(ctx.criteria)} {state}), so "
+              "the closing steps come first. Nothing was checked or deleted.")
+        print("\n".join(archive_hint(ctx)))
+        return
+    real = sys.stderr
+    sys.stderr = sys.stdout   # one stream: whatever close says reaches Claude in order
+    try:
+        cmd_close(ctx, yes, force=False, reuse=True)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            if isinstance(e.code, str):
+                print(e.code)
+            print("\nNot closed: nothing was deleted.")
+            print("\n".join(archive_hint(ctx)))
+    except Exception as e:   # e.g. a criteria.json marked done but malformed: say so instead of aborting the command
+        partway = getattr(ctx, "deleting", False)
+        print(f"\nNot closed: Lodestar stopped on an error ({type(e).__name__}: {e}). "
+              + (f"The deletion stopped partway: check {ctx.rel(ctx.work)}/ and run close again."
+                 if partway else "Nothing was deleted: fix what the error names, then type /lodestar:close again."))
+        print("\n".join(archive_hint(ctx)))
+    finally:
+        sys.stderr = real
 
 
 HOOK_EVENTS = {"session-start": "SessionStart", "prompt": "UserPromptSubmit", "pre-tool": "PreToolUse",
@@ -1842,7 +1934,9 @@ def run_hook(cmd, data, ctx):
         return
     if cmd == "check":
         progress_to_stderr("Running the checks (every verify command; this can take a few minutes)...")
+        key = check_key(ctx, None)
         ok, report = check(ctx, progress_to_stderr)
+        store_check(ctx, None, key, ok, report)   # so the second /lodestar:close run needn't rerun it
         print(report)
         sys.exit(0 if ok else 1)
     if cmd == "status":
@@ -1868,7 +1962,9 @@ def run_hook(cmd, data, ctx):
         print("Approved.")
         return
     if cmd == "close":
-        return cmd_close(ctx, "--yes" in sys.argv)
+        if "--if-finished" in sys.argv:
+            return cmd_close_if_finished(ctx, "--yes" in sys.argv)
+        return cmd_close(ctx, "--yes" in sys.argv, force="--force" in sys.argv)
     sys.exit(f"Unknown command: {cmd}")
 
 

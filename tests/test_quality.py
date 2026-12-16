@@ -268,8 +268,8 @@ class TestNothingLost(unittest.TestCase):
         self.assertIn("needs-human", res.stderr)
         self.assertTrue(r.work.is_dir())
 
-    def test_finish_and_method_ask_about_every_item(self):
-        finish = (ROOT / "commands" / "finish.md").read_text()
+    def test_close_and_method_ask_about_every_item(self):
+        finish = (ROOT / "commands" / "close.md").read_text()
         for needed in ["every item in `BACKLOG.md`, one by one", "never skip one", "ROADMAP.md",
                        "[kept: <where>]", "[dropped]", "[done]", "needs-human"]:
             self.assertIn(needed, finish)
@@ -313,11 +313,12 @@ class TestDocReview(unittest.TestCase):
         out = Repo().hook("session-start", {"source": "startup"}).stdout
         self.assertIn("Review the draft in a doc", out)
 
-    def test_readme_documents_the_step_and_its_limit(self):
-        readme = (ROOT / "README.md").read_text()
-        daily = readme.split("## Daily use", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("Reviewing the intent in a doc", daily)
-        limits = readme.split("## Known limitations", 1)[1].split("\n## ", 1)[0]
+    def test_docs_document_the_step_and_its_limit(self):
+        # Daily use and Known limitations moved from the README to docs/guide.md and docs/limitations.md.
+        guide = (ROOT / "docs" / "guide.md").read_text()
+        ask = guide.split("## 1. Ask for a task", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Reviewing the intent in a doc", ask)
+        limits = (ROOT / "docs" / "limitations.md").read_text()
         self.assertIn("**Reviewing the intent in a doc", limits)
 
 
