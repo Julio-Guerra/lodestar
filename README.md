@@ -65,6 +65,15 @@ Then open any git repository and ask for a task as usual. Claude will propose an
 
 Used the older copy-based "intent mode" kit? Run `migrate.sh` once: see [migrating](docs/guide.md#migrating-from-the-copy-based-kit).
 
+## Update
+The marketplace follows the repository's `main` branch, which holds releases only: each one raises the plugin's version and is tagged `vX.Y.Z`, with release notes on GitHub. Claude Code updates an installed plugin only when that version changes, so you never get half-finished work. To get the latest release:
+```
+/plugin marketplace update lodestar
+```
+then `claude plugin update lodestar@lodestar` in a terminal (or update it from the `/plugin` menu), and restart Claude Code or run `/reload-plugins`.
+
+Auto-update is off by default for marketplaces other than Anthropic's. To turn it on, open `/plugin` → Marketplaces, pick `lodestar`, and enable auto-update: Claude Code then picks up new releases in the background.
+
 ## How it works
 
 1. **Intent.** For each branch, Claude writes `INTENT.md` (what and why, in prose) and `criteria.json` (checkable criteria). You approve each in a prompt that also flags vague words and placeholders.

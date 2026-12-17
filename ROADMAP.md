@@ -38,6 +38,18 @@ Plugin and marketplace in the same repository, hooks through `${CLAUDE_PLUGIN_RO
   - only app-managed worktrees (under `.claude/worktrees/`) or any linked worktree; one made by hand isn't removed by archiving;
   - whether `close` also prints the archive hint, or only `/finish`;
   - what to say when the worktree has uncommitted work, which the app may keep or discard on archive (check its behaviour first).
+- **Done: Bump the plugin version on each release** (decided 2026-12-15): Claude Code updates an installed plugin only when `version` in `plugin.json` changes, and a new install takes whatever `main` holds under the current version. So day-to-day work goes to `dev` and `main` becomes the release branch. PRs into `dev` are squash-merged under a Conventional Commits title, which CI checks. release-please keeps a release PR against `dev` that raises the version and lists the notes; merging it tags `vX.Y.Z`, creates the GitHub release, and the workflow fast-forwards `main`. CI fails any change reaching `main` without a version bump. `0.1.1` is the last release made by hand. See CONTRIBUTING.md's Releases section.
+- **Release lifecycle setup on GitHub** (the maintainer, once; see CONTRIBUTING.md):
+  - create `dev` from `main`, keep `main` the default branch, retarget open PRs to `dev`;
+  - allow squash merging only, with "Pull request title" as the default squash commit message;
+  - let Actions push to `main`, and allow Actions to create and approve pull requests;
+  - add a `RELEASE_TOKEN` secret (contents, pull requests and workflows write), so CI runs on release PRs and a release that changes a workflow can move `main`;
+  - release `0.1.1` by hand: tag `v0.1.1` and publish its notes.
+- **Release lifecycle and the public repository:** publishing from a single fresh commit rewrites history. The `vX.Y.Z` tags and `bootstrap-sha` in `release-please-config.json` would then name commits that don't exist on the public repository. Before going public:
+  - point `bootstrap-sha` at the fresh commit;
+  - tag that commit with the current version, so release-please finds the last release;
+  - create `dev` from it.
+- **Check the release workflow on its first real run:** the first release PR (its title, the `plugin.json` bump, no `CHANGELOG.md` or `version.txt` created), and the fast-forward of `main`.
 - **Follow-ups from `/lodestar:close`:**
   - run the inline call in `${CLAUDE_PROJECT_DIR}` (it is substituted in command text) instead of the session shell's current folder, which moves when Claude runs `cd`. For example, a `--dir` option, with a test;
   - Lodestar's own repository links `.claude/commands` to the plugin's commands, but a project command gets no `${CLAUDE_PLUGIN_ROOT}`, so a plain `/close` there aborts. Drop the link, or give the repository its own command file;

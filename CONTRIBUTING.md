@@ -48,8 +48,39 @@ Lodestar is public: anything committed is published, history included. Coding ag
 
 ## Pull requests
 
-Describe the behaviour change and how it is tested, and update the README and the docs in `docs/` when user-visible behaviour changes. There is no changelog file to update (it conflicted on every merge): the commit message and the PR description say what changed and why, and the maintainer writes each release's notes on GitHub.
+Branch from `dev` and open your PR against `dev`: day-to-day work goes there, and `main` only receives releases. `main` stays the default branch, because `/plugin marketplace add` installs from it, so GitHub proposes `main` as a new PR's base: pick `dev` instead, or use `gh pr create --base dev`. A PR opened against `main` by mistake can be retargeted with Edit next to its title. CI runs on pull requests and on pushes to `main` and `dev`, so open a PR (a draft is fine) to have your branch tested. Describe the behaviour change and how it is tested, and update the README and the docs in `docs/` when user-visible behaviour changes.
+
+PRs are squash-merged, so the PR title becomes the commit on `dev`, and release-please reads it to choose the next version. The title needs a Conventional Commits prefix, `type(optional-scope)!: description`, which CI checks (`.github/scripts/check_pr_title.py`); commits inside your branch are free-form.
+
+| Prefix | Release |
+|---|---|
+| `fix:`, `perf:`, `revert:` | patch (`0.1.1` → `0.1.2`) |
+| `feat:` | minor (`0.1.1` → `0.2.0`) |
+| `!` after the type (`feat!:`) | breaking: minor before 1.0, then major. Put it in the title: only the title survives the squash merge |
+| `docs:`, `test:`, `ci:`, `refactor:`, `build:`, `chore:` | none on its own: it waits for the next release |
+
+There is no changelog file (it conflicted on every merge): the PR title and description say what changed and why, and the release notes are built from the titles.
 
 ## Releases
 
-Bump `version` in `.claude-plugin/plugin.json` with each release pushed to `main` (for example from `0.1.0` to `0.1.1`). Claude Code files an installed plugin under that version, so a push that keeps it isn't picked up by `/plugin marketplace update` plus a plugin update, which answers "already at the latest version": only a reinstall would get the new code.
+`main` is the release branch: the marketplace's plugin source is `./`, so everything on `main` reaches users. Claude Code files an installed plugin under `version` in `.claude-plugin/plugin.json`, so a change that keeps it never reaches installed users (`claude plugin update` answers "already at the latest version"), while new installs would get it under the old version. Every change that reaches `main` therefore raises the version: CI fails a push or PR to `main` that doesn't (`.github/scripts/check_version_bump.py`).
+
+How a release happens (`.github/workflows/release.yml`):
+
+1. On every push to `dev`, release-please keeps a release PR open against `dev`. It raises `version` in `.claude-plugin/plugin.json` and `.release-please-manifest.json` according to the PR titles since the last release, and its description is the release notes.
+2. When you want a release, review the notes (edit the PR description if needed) and merge the release PR.
+3. release-please tags that commit `vX.Y.Z` and creates the GitHub release. The workflow then checks the version went up and fast-forwards `main` to it, never forcing: if `main` has diverged from `dev`, the job fails and you fix `main` by hand.
+
+To try `dev` before a release, run it from a clone with `claude --plugin-dir .`: no install and no version bump needed.
+
+One-time setup on GitHub (the maintainer):
+
+- Create `dev` from `main`, and keep `main` the default branch: `/plugin marketplace add` clones the default branch.
+- Allow squash merging only, and set the default squash commit message to "Pull request title": otherwise a one-commit PR lands under its commit's message instead of its checked title, and release-please may skip it.
+- In Settings → Actions → General, turn on "Allow GitHub Actions to create and approve pull requests": release-please can't open its release PR otherwise. `release.yml` declares its own permissions, so the default workflow permissions can stay read-only. Let the release workflow push to `main` (no protection rule that blocks it).
+- Add a `RELEASE_TOKEN` secret: a fine-grained token on this repository with contents, pull requests and workflows write. Without it, the workflow falls back to the default token, with two limits:
+  - a PR opened with the default token triggers no workflow, so CI doesn't run on release PRs;
+  - GitHub refuses a default-token push that brings changes to `.github/workflows/`, so a release that changes a workflow fails to move `main`. The release is still tagged: move `main` yourself with `git push origin vX.Y.Z:main`.
+- `release-please-config.json` sets `bootstrap-sha` to the last commit before release-please, so it never reads the earlier history, whose commits have no prefixes.
+
+The first release, `0.1.1`, is made by hand, because its commits have no prefixes: squash-merge the release-lifecycle PR into `dev` with a `ci:` title (so release-please opens no release PR), fast-forward `main` to it, tag it `v0.1.1` and publish the GitHub release with notes written by hand. From then on, release-please finds `v0.1.1` as the last release.

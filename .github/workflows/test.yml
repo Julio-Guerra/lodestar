@@ -1,9 +1,14 @@
 name: test
 on:
+  # Other branches are tested through their pull request: a push there used to start a second run whose
+  # macOS jobs, competing for runners with the PR's, were cancelled while still waiting.
   push:
+    branches: [main, dev]
   pull_request:
+    types: [opened, edited, synchronize, reopened]   # edited: the pr-title job rechecks a renamed PR
 jobs:
   unittest:
+    if: github.event.action != 'edited'   # a title edit only needs pr-title
     strategy:
       # One failing job must not cancel the others and hide their result.
       fail-fast: false
@@ -33,3 +38,28 @@ jobs:
         run: python3 tests/run.py
       - name: eval runner dry run (no model call)
         run: python3 evals/run.py --dry-run
+
+  # main is the release branch: anything that reaches it must raise the plugin's version, or installed users
+  # never get it ("already at the latest version") while new installs get it under the old version.
+  version-bump:
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the version went up
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+        run: python3 .github/scripts/check_version_bump.py "$BASE" HEAD
+
+  # PRs into dev are squash-merged: their title is the commit release-please reads to choose the next version.
+  pr-title:
+    if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conventional Commits prefix
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 .github/scripts/check_pr_title.py

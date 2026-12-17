@@ -39,5 +39,7 @@ This repository is Lodestar, a Claude Code plugin published as open source: hook
 
 ## 5. Git
 
+- Day-to-day work goes to `dev`; `main` is the release branch users install from, moved only by the release workflow. Start each task's branch from `dev` and open its PR against `dev`. `main` stays the default branch (the marketplace installs from it), so GitHub proposes `main` as the base: always pass it explicitly, `gh pr create --base dev`, and retarget to `dev` any PR opened against `main` by mistake.
+- PRs into `dev` are squash-merged, so the PR title becomes the commit: give it a Conventional Commits prefix (`fix:`, `feat:`, `docs:`, `test:`, `ci:`, `refactor:`, `chore:`…, `!` for a breaking change). release-please reads it to choose the release bump (`fix:` patch, `feat:` minor); see CONTRIBUTING.md.
 - Work on a branch per task; commit only when the maintainer says so, and never push, publish or create a remote repository without the maintainer's explicit go-ahead.
 - Commit messages in English, imperative mood, saying what changed and why.
