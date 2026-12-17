@@ -1,6 +1,9 @@
 name: test
 on:
+  # Other branches are tested through their pull request: a push there used to start a second run whose
+  # macOS jobs, competing for runners with the PR's, were cancelled while still waiting.
   push:
+    branches: [main, dev]
   pull_request:
     types: [opened, edited, synchronize, reopened]   # edited: the pr-title job rechecks a renamed PR
 jobs:

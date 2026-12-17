@@ -166,6 +166,18 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("python3 tests/run.py", self.job(self.test, "unittest"))
         self.assertTrue((ROOT / "tests" / "test_release.py").exists())
 
+    def test_push_ci_runs_only_on_main_and_dev(self):
+        # A push to a branch with an open PR started two runs at once, and the macOS jobs waiting for a
+        # runner were cancelled: other branches are tested through their pull request only.
+        on = re.search(r"^on:\n(.*?)^jobs:", self.test, re.M | re.S)
+        self.assertIsNotNone(on, "test.yml's on: block")
+        push = re.search(r"^  push:\n((?:    .*\n)+)", on.group(1), re.M)
+        self.assertIsNotNone(push, "test.yml: push must list its branches")
+        self.assertEqual(re.findall(r"\b(main|dev)\b", push.group(1)), ["main", "dev"])
+        self.assertIn("  pull_request:", on.group(1))
+        ci = flat(section((ROOT / "CONTRIBUTING.md").read_text(), "Pull requests"))
+        self.assertIn("pushes to `main` and `dev`", ci)
+
     def test_a_title_edit_does_not_rerun_the_matrix(self):
         self.assertIn("if: github.event.action != 'edited'", self.job(self.test, "unittest"))
 

@@ -48,7 +48,7 @@ Lodestar is public: anything committed is published, history included. Coding ag
 
 ## Pull requests
 
-Branch from `dev` and open your PR against `dev`: day-to-day work goes there, and `main` only receives releases. `main` stays the default branch, because `/plugin marketplace add` installs from it, so GitHub proposes `main` as a new PR's base: pick `dev` instead, or use `gh pr create --base dev`. A PR opened against `main` by mistake can be retargeted with Edit next to its title. Describe the behaviour change and how it is tested, and update the README and the docs in `docs/` when user-visible behaviour changes.
+Branch from `dev` and open your PR against `dev`: day-to-day work goes there, and `main` only receives releases. `main` stays the default branch, because `/plugin marketplace add` installs from it, so GitHub proposes `main` as a new PR's base: pick `dev` instead, or use `gh pr create --base dev`. A PR opened against `main` by mistake can be retargeted with Edit next to its title. CI runs on pull requests and on pushes to `main` and `dev`, so open a PR (a draft is fine) to have your branch tested. Describe the behaviour change and how it is tested, and update the README and the docs in `docs/` when user-visible behaviour changes.
 
 PRs are squash-merged, so the PR title becomes the commit on `dev`, and release-please reads it to choose the next version. The title needs a Conventional Commits prefix, `type(optional-scope)!: description`, which CI checks (`.github/scripts/check_pr_title.py`); commits inside your branch are free-form.
 
