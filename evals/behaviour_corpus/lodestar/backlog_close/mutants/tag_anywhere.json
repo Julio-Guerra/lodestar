@@ -1,0 +1,4 @@
+{
+  "old": "[^\\]]*|dropped|done)\\]\\s*$\", re.I)",
+  "new": "[^\\]]*|dropped|done)\\]\", re.I)"
+}

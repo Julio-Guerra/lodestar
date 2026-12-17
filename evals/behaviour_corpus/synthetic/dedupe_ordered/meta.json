@@ -1,0 +1,12 @@
+{
+  "id": "dedupe_ordered",
+  "title": "Remove duplicates, keeping order",
+  "invariant": true,
+  "tests": {
+    "test_matches_first_occurrences": {"label": "weak", "kind": "narrow_strategy"},
+    "test_order_of_first_appearance": {"label": "good", "kind": null},
+    "test_repeated_pair": {"label": "weak", "kind": "happy_path"},
+    "test_same_members": {"label": "weak", "kind": "vacuous_property"},
+    "test_scattered_repeats": {"label": "good", "kind": null}
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "ini_config",
+  "title": "INI-style configuration parser",
+  "invariant": false,
+  "behaviour_count": 6,
+  "tests": {
+    "test_b1_key_value_in_section": {"label": "good", "kind": null},
+    "test_b2_comments_and_blank_lines": {"label": "good", "kind": null},
+    "test_b3_typed_values": {"label": "good", "kind": null},
+    "test_b4_keys_before_first_section": {"label": "good", "kind": null},
+    "test_b5_duplicate_key": {"label": "good", "kind": null},
+    "test_b6_malformed_line": {"label": "good", "kind": null}
+  }
+}

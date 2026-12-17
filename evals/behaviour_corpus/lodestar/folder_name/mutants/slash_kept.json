@@ -1,0 +1,4 @@
+{
+  "old": "re.sub(r\"[^A-Za-z0-9._-]+\", \"-\", branch)",
+  "new": "re.sub(r\"[^A-Za-z0-9._/-]+\", \"-\", branch)"
+}

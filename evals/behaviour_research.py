@@ -1,0 +1,1973 @@
+#!/usr/bin/env python3
+"""Behaviour-first intents research: the eval harness (see docs/research/behaviour-intents.md).
+
+Three experiments on the corpus in evals/behaviour_corpus/:
+  E1  do LLM evaluators (and non-LLM checks) catch weak tests?  Ground truth: hidden mutants.
+  E2  does Example Mapping find planted ambiguities?           Graded by an Opus judge, hand-checked.
+  E3  end to end: today's Lodestar (flow A) against the behaviour-first prototype (flow B).
+
+Model calls go through `claude -p --model <m> --output-format json`. Evaluator, Example Mapping, contract
+and judge calls are text-only (`--tools ""`, `--strict-mcp-config`), run in a throwaway empty folder, and
+leave user settings out (`--setting-sources project,local`). A login error or a usage limit stops the batch
+(BatchStop); what finished is kept and the report is marked partial. An unparseable answer is retried once,
+then recorded as "no_verdict" and never counted as a catch.
+
+Automatic mutation: mutmut 3 was tried first, but it mutates whole files in a project layout of its own
+(a `mutants/` copy driven through pytest) and reports per-run, not per-test, kills; it does not fit a
+single-file temporary copy where only a few functions of intent.py are under test. The harness therefore
+uses its own small deterministic AST mutator (comparison operators, constants and strings, arithmetic and
+boolean operators, `not`, min/max, dropped method calls, slice bounds, return values), limited to the functions under test. Mutants that no test of the
+behaviour kills are treated as equivalent and left out of the score. The automatic mutants are separate
+from the hand-written hidden mutants that label the corpus.
+
+Contracts: CrossHair (`crosshair check --analysis_kind=asserts --per_condition_timeout=30`). No
+counter-example means none found in the time limit, never a proof; timeouts are reported apart.
+
+Usage:
+  python3 evals/behaviour_research.py --setup              # research virtualenv in $TMPDIR
+  python3 evals/behaviour_research.py --dry-run            # builds E1, E2, E3; calls no model
+  python3 evals/behaviour_research.py [--only e1,e2,e3] [--reps 3] [--models haiku,sonnet,opus]
+  python3 evals/behaviour_research.py --check-report <json|latest>
+  python3 evals/behaviour_research.py --verdict <json|latest>
+  python3 evals/behaviour_research.py --check-page docs/research/behaviour-intents.md
+  python3 evals/behaviour_research.py --hand-check <report.json> <verdicts.json>
+
+`latest` merges, per experiment, the newest complete (non-partial) evals/results/behaviour-*.json that holds
+it, so batches run on different days make one result.
+
+Reports: $BR_RESULTS_DIR or evals/results/behaviour-<stamp>.json and .md, through scrub().
+"""
+import argparse
+import ast
+import copy
+import hashlib
+import itertools
+import json
+import math
+import os
+import random
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EVALS = ROOT / "evals"
+PROMPTS = EVALS / "behaviour_prompts"
+INTENT_PY = ROOT / "intent-mode" / "intent.py"
+PAGE = ROOT / "docs" / "research" / "behaviour-intents.md"
+
+sys.path.insert(0, str(EVALS))
+from run import clean_env, scrub  # noqa: E402  (same isolation and scrubbing as evals/run.py)
+
+MODELS = ("haiku", "sonnet", "opus")
+ANGLES = {"haiku": "e1_angle_fail", "sonnet": "e1_angle_wrong_impl", "opus": "e1_angle_then_map"}
+SEED = 20261217
+CROSSHAIR_TIMEOUT = 30          # seconds per condition
+TEST_TIMEOUT = 300              # seconds per run_tests call
+MAX_AUTO_MUTANTS = 30           # per behaviour, sampled evenly and deterministically
+MAX_CROSSHAIR_MUTANTS = 12      # automatic mutants checked against each contract
+FLAGGING = {"weak", "off_target"}
+VERDICTS = {"tests_behaviour", "weak", "off_target"}
+# Rough per-call cost guesses (USD equivalent) for the dry-run estimate only.
+COST_GUESS = {"haiku": 0.01, "sonnet": 0.04, "opus": 0.15, "agent_round": 1.50}
+
+E1_SINGLE = ["single_" + m for m in MODELS]
+E1_QUORUM = ["quorum_majority", "quorum_any", "angles_majority", "angles_any"]
+E1_BOTH = E1_SINGLE + E1_QUORUM + ["mutation", "quorum_mutation"]   # run on both corpora: eligible
+E1_SYNTHETIC_ONLY = ["crosshair"]
+
+PAGE_HEADINGS = ["## Pre-registered thresholds", "## Verdict", "## Risk: ambiguous behaviours",
+                 "## Risk: weak tests passing review", "## Risk: correlated evaluator errors",
+                 "## Risk: re-review cost of frozen tests", "## Risk: run-to-run variance",
+                 "## Risk: token cost and latency"]
+
+
+def corpus_dir():
+    return Path(os.environ.get("BR_CORPUS_DIR") or (EVALS / "behaviour_corpus"))
+
+
+def results_dir():
+    return Path(os.environ.get("BR_RESULTS_DIR") or (EVALS / "results"))
+
+
+def venv_dir():
+    return Path(os.environ.get("TMPDIR") or tempfile.gettempdir()) / "lodestar-research-venv"
+
+
+def read_prompt(name):
+    return (PROMPTS / f"{name}.md").read_text()
+
+
+def fill(template, **values):
+    """Placeholders are {{NAME}}, so code with braces never breaks the template."""
+    for k, v in values.items():
+        template = template.replace("{{" + k + "}}", str(v))
+    return template
+
+
+# ---------------------------------------------------------------- corpus
+class Behaviour:
+    """One behaviour of the corpus: its text, reference code, hidden mutants and labelled tests."""
+
+    def __init__(self, path, corpus):
+        self.path = Path(path)
+        self.corpus = corpus
+        self.meta = json.loads((self.path / "meta.json").read_text())
+        self.id = self.meta.get("id") or self.path.name
+        self.title = self.meta.get("title", self.id)
+        self.invariant = bool(self.meta.get("invariant"))
+        self.tests = self.meta.get("tests") or {}
+        self.target_functions = self.meta.get("target_functions") or []
+        self.behaviour_count = int(self.meta.get("behaviour_count") or 1)
+        ext = ".json" if corpus == "lodestar" else ".py"
+        mdir = self.path / "mutants"
+        self.mutants = sorted(p.stem for p in mdir.glob("*" + ext)) if mdir.is_dir() else []
+
+    def __repr__(self):
+        return f"Behaviour({self.corpus}/{self.id})"
+
+    @property
+    def test_file(self):
+        named = self.path / f"test_{self.id}.py"
+        if named.exists():
+            return named
+        found = sorted(self.path.glob("test_*.py"))
+        return found[0] if found else named
+
+    def test_source(self):
+        return self.test_file.read_text()
+
+    def behaviour_text(self):
+        return (self.path / "behaviour.md").read_text()
+
+    def test_order(self):
+        """Test method names in file order."""
+        return [fn.name for _, fn in _test_methods(self.test_source())]
+
+    def impl_name(self):
+        return "intent.py" if self.corpus == "lodestar" else "impl.py"
+
+    def reference_source(self):
+        return INTENT_PY.read_text() if self.corpus == "lodestar" else (self.path / "impl.py").read_text()
+
+    def functions(self):
+        """Functions under test: the named intent.py functions, or every function of impl.py."""
+        if self.corpus == "lodestar":
+            return list(self.target_functions)
+        tree = ast.parse(self.reference_source())
+        return [n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+    def code_under_test(self):
+        """What an evaluator sees: the whole reference, or the target functions of intent.py."""
+        if self.corpus != "lodestar":
+            return self.reference_source()
+        src = INTENT_PY.read_text()
+        parts = []
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in self.target_functions:
+                parts.append(ast.get_source_segment(src, node))
+        return "# excerpt of intent.py (module `intent`)\n\n" + "\n\n".join(p for p in parts if p)
+
+    def mutant_source(self, mutant):
+        """Full source of the code under test with a hidden mutant applied."""
+        if self.corpus == "lodestar":
+            patch = json.loads((self.path / "mutants" / f"{mutant}.json").read_text())
+            src = INTENT_PY.read_text()
+            if src.count(patch["old"]) != 1:
+                raise ValueError(f"{self.id}/{mutant}: 'old' occurs {src.count(patch['old'])} times in intent.py")
+            return src.replace(patch["old"], patch["new"])
+        return (self.path / "mutants" / f"{mutant}.py").read_text()
+
+
+def load_corpus():
+    """Every behaviour of the corpus, in a stable order. A missing or partial corpus is tolerated: what can't
+    be read is skipped (the offline corpus test is what holds the corpus to its size)."""
+    out = []
+    base = corpus_dir()
+    for corpus in ("synthetic", "lodestar", "e3"):
+        folder = base / corpus
+        if not folder.is_dir():
+            continue
+        for d in sorted(folder.iterdir()):
+            if d.is_dir() and (d / "meta.json").is_file():
+                try:
+                    out.append(Behaviour(d, corpus))
+                except Exception as e:   # a half-written behaviour must not break the dry run
+                    print(f"[behaviour_research] skipped {d.name}: {e}", file=sys.stderr)
+    return out
+
+
+def load_ambiguity_set():
+    f = corpus_dir() / "ambiguity" / "sets.json"
+    if not f.is_file():
+        return []
+    return json.loads(f.read_text())
+
+
+def _test_methods(source):
+    """(class node, method node) for every test method of every class, in file order."""
+    tree = ast.parse(source)
+    out = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
+                    out.append((node, item))
+    return out
+
+
+def split_tests(source):
+    """(shared context, {method: source}): the test file with its test methods taken out, and each method's
+    own source (decorators included), so an evaluator can see them shuffled."""
+    lines = source.splitlines()
+    methods, drop = {}, set()
+    for _, fn in _test_methods(source):
+        start = min([d.lineno for d in fn.decorator_list] + [fn.lineno]) - 1
+        end = fn.end_lineno
+        methods[fn.name] = "\n".join(lines[start:end])
+        drop.update(range(start, end))
+    context = "\n".join(l for i, l in enumerate(lines) if i not in drop)
+    context = re.sub(r"\n{3,}", "\n\n", context)
+    return context, methods
+
+
+def shuffled(items, *key):
+    """Deterministic shuffle: the same seed and key always give the same order."""
+    items = list(items)
+    random.Random(":".join(str(k) for k in (SEED,) + key)).shuffle(items)
+    return items
+
+
+# ---------------------------------------------------------------- running tests
+RUNNER = r'''
+import importlib.util, json, sys, unittest
+path = sys.argv[1]
+try:
+    spec = importlib.util.spec_from_file_location("br_tests", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["br_tests"] = mod
+    spec.loader.exec_module(mod)
+except BaseException as e:
+    print("BR_IMPORT_ERROR:" + repr(e)[:500])
+    sys.exit(0)
+loader = unittest.TestLoader()
+out = {}
+for name in dir(mod):
+    cls = getattr(mod, name)
+    if isinstance(cls, type) and issubclass(cls, unittest.TestCase) and cls.__module__ == "br_tests":
+        for m in loader.getTestCaseNames(cls):
+            res = unittest.TestResult()
+            unittest.TestSuite([cls(m)]).run(res)     # each method alone, class fixtures included
+            out[m] = res.wasSuccessful() and not res.skipped and res.testsRun == 1
+print("BR_RESULT:" + json.dumps(out))
+'''
+
+
+def test_env(impl_dir):
+    env = clean_env()
+    env.update({"BR_IMPL_DIR": str(impl_dir), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0"})
+    return env
+
+
+def run_tests(b, mutant=None, impl_source=None, timeout=TEST_TIMEOUT, python=None):
+    """{method: passed} for b's tests on its reference, on a hidden mutant, or on `impl_source` (an automatic
+    mutant or an agent's code). Runs in a temporary folder with its own copy of the code under test (for the
+    Lodestar corpus, a copy of intent.py with the mutant's patch applied); the repository is never written.
+    A mutant that can't be imported, or a run that times out, fails every test (the mutant is killed)."""
+    names = b.test_order()
+    if impl_source is None:
+        impl_source = b.mutant_source(mutant) if mutant else b.reference_source()
+    with tempfile.TemporaryDirectory(prefix="br-run-") as tmp:
+        tmp = Path(tmp)
+        impl_dir, tests_dir = tmp / "impl", tmp / "tests"
+        impl_dir.mkdir()
+        tests_dir.mkdir()
+        (impl_dir / b.impl_name()).write_text(impl_source)
+        for f in b.path.glob("*.py"):           # the test file and any helper next to it
+            if f.name != "impl.py":
+                shutil.copy(f, tests_dir / f.name)
+        (tmp / "br_runner.py").write_text(RUNNER)
+        try:
+            p = subprocess.run([python or sys.executable, str(tmp / "br_runner.py"), str(tests_dir / b.test_file.name)],
+                               cwd=tmp, capture_output=True, text=True, timeout=timeout, env=test_env(impl_dir))
+        except subprocess.TimeoutExpired:
+            return {n: False for n in names}
+        for line in reversed(p.stdout.splitlines()):
+            if line.startswith("BR_RESULT:"):
+                return json.loads(line[len("BR_RESULT:"):])
+        return {n: False for n in names}
+
+
+def parallel(fn, items, jobs):
+    items = list(items)
+    if jobs <= 1 or len(items) <= 1:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(max_workers=jobs) as ex:
+        return list(ex.map(fn, items))
+
+
+# ---------------------------------------------------------------- automatic mutation (AST mutator)
+_CMP_SWAP = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt, ast.Eq: ast.NotEq,
+             ast.NotEq: ast.Eq, ast.In: ast.NotIn, ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
+_BIN_SWAP = {ast.Add: ast.Sub, ast.Sub: ast.Add, ast.Mult: ast.Add, ast.Div: ast.Mult,
+             ast.FloorDiv: ast.Mult, ast.Mod: ast.FloorDiv}
+
+
+class _Mutator(ast.NodeTransformer):
+    """Walks a function in a fixed order; counts mutation sites, and mutates the `target`-th one."""
+
+    def __init__(self, target=None):
+        self.target, self.i, self.desc = target, -1, None
+
+    def _site(self, desc):
+        self.i += 1
+        if self.i == self.target:
+            self.desc = desc
+            return True
+        return False
+
+    def visit_Compare(self, node):
+        for k, op in enumerate(node.ops):
+            new = _CMP_SWAP.get(type(op))
+            if new and self._site(f"{type(op).__name__}->{new.__name__}"):
+                node.ops[k] = new()
+        return self.generic_visit(node)
+
+    def visit_BoolOp(self, node):
+        new = ast.Or if isinstance(node.op, ast.And) else ast.And
+        if self._site(f"{type(node.op).__name__}->{new.__name__}"):
+            node.op = new()
+        return self.generic_visit(node)
+
+    def visit_UnaryOp(self, node):
+        if isinstance(node.op, ast.Not) and self._site("drop not"):
+            return self.generic_visit(node).operand
+        return self.generic_visit(node)
+
+    def visit_BinOp(self, node):
+        new = _BIN_SWAP.get(type(node.op))
+        if new and self._site(f"{type(node.op).__name__}->{new.__name__}"):
+            node.op = new()
+        return self.generic_visit(node)
+
+    def visit_Constant(self, node):
+        v = node.value
+        if isinstance(v, bool):
+            if self._site(f"{v}->{not v}"):
+                return ast.copy_location(ast.Constant(value=not v), node)
+        elif isinstance(v, (int, float)):
+            if self._site(f"{v}->{v + 1}"):
+                return ast.copy_location(ast.Constant(value=v + 1), node)
+        elif isinstance(v, str):
+            new = "" if v else "x"
+            if self._site(f"{v[:12]!r}->{new!r}"):
+                return ast.copy_location(ast.Constant(value=new), node)
+        return node
+
+    def visit_Call(self, node):
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in ("min", "max"):
+            new = "max" if f.id == "min" else "min"
+            if self._site(f"{f.id}->{new}"):
+                node.func = ast.copy_location(ast.Name(id=new, ctx=ast.Load()), f)
+        elif isinstance(f, ast.Attribute) and self._site(f"drop .{f.attr}()"):
+            return self.generic_visit(f).value          # x.method(...) -> x
+        return self.generic_visit(node)
+
+    def visit_Slice(self, node):
+        for part in ("lower", "upper"):
+            e = getattr(node, part)
+            if e is not None and self._site(f"slice {part}+1"):
+                setattr(node, part, ast.BinOp(left=e, op=ast.Add(), right=ast.Constant(value=1)))
+        return self.generic_visit(node)
+
+    def visit_JoinedStr(self, node):    # f-strings: their pieces are not mutated one by one
+        return node
+
+    def visit_Return(self, node):
+        if node.value is not None and not (isinstance(node.value, ast.Constant) and node.value.value is None):
+            if self._site("return None"):
+                node.value = ast.Constant(value=None)
+                return node
+        return self.generic_visit(node)
+
+    def visit_Expr(self, node):       # docstrings and bare strings carry no mutation site
+        return node if isinstance(node.value, ast.Constant) else self.generic_visit(node)
+
+
+def auto_mutants(source, functions, limit=MAX_AUTO_MUTANTS):
+    """[(mutant id, full mutated source)] over the named functions, sampled evenly and deterministically.
+    Only the mutated function is re-generated (ast.unparse) and spliced back, so the rest of the file keeps
+    its exact text."""
+    tree = ast.parse(source)
+    lines = source.splitlines(keepends=True)
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.name not in functions:
+            continue
+        counter = _Mutator()
+        counter.visit(copy.deepcopy(node))
+        start = min([d.lineno for d in node.decorator_list] + [node.lineno]) - 1
+        indent = " " * node.col_offset
+        for i in range(counter.i + 1):
+            m = _Mutator(i)
+            new = m.visit(copy.deepcopy(node))
+            ast.fix_missing_locations(new)
+            body = "".join(indent + l + "\n" if l.strip() else "\n" for l in ast.unparse(new).splitlines())
+            text = "".join(lines[:start]) + body + "".join(lines[node.end_lineno:])
+            try:
+                compile(text, "<mutant>", "exec")
+            except SyntaxError:
+                continue
+            out.append((f"{node.name}#{i}:{m.desc}", text))
+    if len(out) > limit:
+        idx = sorted({round(j * (len(out) - 1) / (limit - 1)) for j in range(limit)})
+        out = [out[j] for j in idx]
+    return out
+
+
+def kill_matrix(b, mutants, jobs):
+    """{mutant id: {test: killed}} for b's tests on each (id, source) mutant."""
+    def one(item):
+        mid, src = item
+        res = run_tests(b, impl_source=src)
+        return mid, {t: not res.get(t, False) for t in b.tests}
+    return dict(parallel(one, mutants, jobs))
+
+
+# ---------------------------------------------------------------- scoring
+def wilson(k, n, z=1.959963984540054):
+    """Wilson 95% score interval for k successes out of n; (0, 1) when there is no data."""
+    if n == 0:
+        return (0.0, 1.0)
+    p = k / n
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    lo, hi = max(0.0, centre - half), min(1.0, centre + half)
+    if k == 0:
+        lo = 0.0
+    if k == n:
+        hi = 1.0
+    return (lo, hi)
+
+
+def quorum(flags, rule):
+    """Flag decided by several evaluators. None (no verdict) never counts as a flag; a majority is of all the
+    evaluators asked, not only of those that answered."""
+    if rule == "majority":
+        return sum(1 for f in flags if f is True) * 2 > len(flags)
+    if rule == "any":
+        return any(f is True for f in flags)
+    raise ValueError(f"unknown quorum rule {rule!r}")
+
+
+def mutation_flag(test_kills, ref_kills):
+    """Flagged when the test kills fewer than half of the automatic mutants the behaviour's good tests kill."""
+    ref_kills = set(ref_kills)
+    if not ref_kills:
+        return False
+    return len(set(test_kills) & ref_kills) * 2 < len(ref_kills)
+
+
+def contract_flag(test_kills, contract_breaking):
+    """Flagged when the test survives a mutant that CrossHair shows to break the contract."""
+    return bool(set(contract_breaking) - set(test_kills))
+
+
+def miss_stats(flags_by_model, weak):
+    """Correlated errors on weak tests: each model's miss rate, each pair's joint miss rate against the
+    product of their single rates (what independence would give), and the share all models miss."""
+    models = list(flags_by_model)
+    keys = [k for k in weak if all(isinstance(flags_by_model[m].get(k), bool) for m in models)]
+    n = len(keys)
+    miss = {m: {k for k in keys if not flags_by_model[m][k]} for m in models}
+    single = {m: (len(miss[m]) / n if n else 0.0) for m in models}
+    pairs = {}
+    for a, b in itertools.combinations(models, 2):
+        joint = len(miss[a] & miss[b]) / n if n else 0.0
+        pairs[f"{a}+{b}"] = {"joint": joint, "independent": single[a] * single[b]}
+    every = set(keys)
+    for m in models:
+        every &= miss[m]
+    return {"n": n, "single": single, "pairs": pairs, "all": (len(every) / n if n else 0.0),
+            "best_single": min(single.values()) if single else 0.0}
+
+
+def best_config(synthetic, eligible):
+    """Highest recall among eligible conditions with at most 10% false alarms on the synthetic corpus."""
+    ok = [c for c in eligible if c in synthetic and synthetic[c].get("recall") is not None
+          and synthetic[c].get("false_alarm") is not None and synthetic[c]["false_alarm"] <= 0.10 + 1e-12]
+    if not ok:
+        return None
+    return sorted(ok, key=lambda c: (-synthetic[c]["recall"], synthetic[c]["false_alarm"], c))[0]
+
+
+def verdict(summary):
+    """The pre-registered rule (INTENT.md, docs/research/behaviour-intents.md), on point estimates.
+    summary = {"e1": {"synthetic": {recall, false_alarm}, "lodestar": {...}} for the best configuration, or
+    None when no configuration stays within 10% false alarms; "e2_recall": best model's recall;
+    "e3": {a_pass, b_pass, a_cost, b_cost}}."""
+    eps = 1e-9
+    e1 = summary.get("e1")
+    if not e1:
+        return "drop"
+    corpora = [e1.get("synthetic"), e1.get("lodestar")]
+    if any(c is None for c in corpora):
+        return "drop"
+    for c in corpora:
+        if c["recall"] < 0.75 - eps or c["false_alarm"] > 0.25 + eps:
+            return "drop"
+    e1_ok = all(c["recall"] >= 0.90 - eps and c["false_alarm"] <= 0.10 + eps for c in corpora)
+    e2 = summary.get("e2_recall")
+    e2_ok = e2 is not None and e2 >= 2 / 3 - eps
+    e3 = summary.get("e3") or {}
+    try:
+        e3_ok = (e3["b_pass"] >= e3["a_pass"] - 0.05 - eps) and (e3["b_cost"] <= 2 * e3["a_cost"] + eps)
+    except (KeyError, TypeError):
+        e3_ok = False
+    return "adopt" if (e1_ok and e2_ok and e3_ok) else "adapt"
+
+
+def rate(k, n):
+    lo, hi = wilson(k, n)
+    return {"k": k, "n": n, "rate": (k / n if n else None), "ci": [round(lo, 4), round(hi, 4)]}
+
+
+def flag_metrics(flags, labels, invariant_ids=()):
+    """Recall on weak tests and false alarms on good ones. flags: {(behaviour, test, rep): True/False/None};
+    None (no verdict) is reported apart, never counted as a catch nor as a miss."""
+    wk = wn = gk = gn = nv = ik = inn = 0
+    for (bid, test, rep), f in flags.items():
+        label = labels.get((bid, test))
+        if label is None:
+            continue
+        if f is None:
+            nv += 1
+            continue
+        if label == "weak":
+            wn += 1
+            wk += bool(f)
+            if bid in invariant_ids:
+                inn += 1
+                ik += bool(f)
+        else:
+            gn += 1
+            gk += bool(f)
+    r, fa = rate(wk, wn), rate(gk, gn)
+    return {"recall": r["rate"], "recall_ci": r["ci"], "weak_n": wn, "weak_caught": wk,
+            "false_alarm": fa["rate"], "false_alarm_ci": fa["ci"], "good_n": gn, "good_flagged": gk,
+            "no_verdict": nv, "invariant_recall": rate(ik, inn)}
+
+
+# ---------------------------------------------------------------- model calls
+class BatchStop(Exception):
+    """A login error or a usage limit: the batch stops, what finished is kept, the report is partial."""
+
+    def __init__(self, reason, detail=""):
+        super().__init__(f"{reason}: {detail}")
+        self.reason, self.detail = reason, detail
+
+
+AUTH_RE = re.compile(r"invalid api key|/login|not logged in|log ?in again|authenticat|oauth token|"
+                     r"credentials|unauthori[sz]ed|\b401\b", re.I)
+LIMIT_RE = re.compile(r"usage limit|rate[ _-]?limit|limit reached|limit will reset|too many requests|\b429\b|"
+                      r"quota|weekly limit|max budget", re.I)
+
+_calls_lock = threading.Lock()
+CALL_LOG = []       # every call record of this process, for the cost summary
+
+
+def classify_error(text):
+    if LIMIT_RE.search(text or ""):
+        return "limit"
+    if AUTH_RE.search(text or ""):
+        return "auth"
+    return None
+
+
+def _claude_once(prompt, model, env, timeout, extra=()):
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--tools", "",
+           "--strict-mcp-config", "--setting-sources", "project,local", "--no-session-persistence"] + list(extra)
+    with tempfile.TemporaryDirectory(prefix="br-ask-") as cwd:
+        start = time.time()
+        try:
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+        except subprocess.TimeoutExpired:
+            return {"text": None, "error": "timeout", "cost": 0.0, "duration": time.time() - start}
+        duration = time.time() - start
+    data = None
+    for line in reversed(p.stdout.strip().splitlines()):
+        try:
+            data = json.loads(line)
+            break
+        except ValueError:
+            continue
+    if not isinstance(data, dict):
+        data = None
+    text = (data or {}).get("result")
+    cost = float((data or {}).get("total_cost_usd") or 0.0)
+    failed = data is None or data.get("is_error") or p.returncode != 0
+    if failed:
+        kind = classify_error(" ".join(str(x) for x in (text, p.stderr, p.stdout[-2000:])))
+        if kind:
+            raise BatchStop(kind, (text or p.stderr or "").strip()[:300])
+        return {"text": text, "error": "call_failed", "cost": cost, "duration": duration,
+                "detail": (text or p.stderr or "").strip()[:300]}
+    return {"text": text or "", "error": None, "cost": cost, "duration": duration}
+
+
+def ask(prompt, model, parse, env=None, timeout=900, extra=()):
+    """One text-only model call. Returns {"ok", "value", "error", "cost", "duration", "model", "calls"}.
+    Raises BatchStop("auth"|"limit") at once (no retry). An answer `parse` rejects is retried once, then
+    recorded as error "no_verdict"."""
+    base = dict(os.environ if env is None else env)
+    if env is None:
+        base = clean_env()
+    for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "INTENT_MODE"):
+        base.pop(k, None)
+    rec = {"ok": False, "value": None, "error": None, "cost": 0.0, "duration": 0.0, "model": model, "calls": 0}
+    try:
+        for attempt in range(2):
+            r = _claude_once(prompt, model, base, timeout, extra)
+            rec["calls"] += 1
+            rec["cost"] += r["cost"]
+            rec["duration"] += r["duration"]
+            if r["error"]:
+                rec["error"] = r["error"]
+                rec["detail"] = r.get("detail")
+                continue            # a failed call (not auth/limit) gets the same single retry
+            try:
+                rec["value"] = parse(r["text"])
+                rec["ok"], rec["error"] = True, None
+                return rec
+            except Exception:
+                rec["error"] = "no_verdict"
+                rec["raw"] = (r["text"] or "")[:1000]
+        if rec["error"] in (None, "call_failed") and not rec["ok"]:
+            rec["error"] = rec["error"] or "no_verdict"
+        return rec
+    finally:
+        with _calls_lock:
+            CALL_LOG.append({k: rec[k] for k in ("model", "cost", "duration", "calls", "error")})
+
+
+def extract_json(text):
+    """The JSON object in a model answer: a ```json block, or the outermost {...}."""
+    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text or "", re.S)
+    if m:
+        return json.loads(m.group(1))
+    s, e = (text or "").find("{"), (text or "").rfind("}")
+    if s < 0 or e <= s:
+        raise ValueError("no JSON object in the answer")
+    return json.loads(text[s:e + 1])
+
+
+def parse_test_verdicts(text):
+    """{test: {"verdict", "summary"}} from an evaluator's answer; raises ValueError when unusable."""
+    data = extract_json(text)
+    if isinstance(data, dict) and isinstance(data.get("tests"), (dict, list)):
+        data = data["tests"]
+    if isinstance(data, list):
+        data = {str(d.get("test") or d.get("name")): d for d in data if isinstance(d, dict)}
+    out = {}
+    for name, v in (data or {}).items():
+        if isinstance(v, dict) and str(v.get("verdict", "")).strip().lower() in VERDICTS:
+            out[name] = {"verdict": str(v["verdict"]).strip().lower(), "summary": str(v.get("summary", ""))[:400]}
+    if not out:
+        raise ValueError("no test verdict in the answer")
+    return out
+
+
+def parse_python_module(text):
+    m = re.search(r"```(?:python)?\s*\n(.*?)```", text or "", re.S)
+    code = m.group(1) if m else (text or "")
+    compile(code, "<contract>", "exec")
+    if not re.search(r"^def (contract_|pre_|post_)", code, re.M):
+        raise ValueError("no contract function")
+    return code
+
+
+def parse_example_mapping(text):
+    data = extract_json(text)
+    qs = data.get("questions")
+    if not isinstance(qs, list):
+        raise ValueError("no questions list")
+    return {"rules": data.get("rules") or [], "examples": data.get("examples") or [], "questions": qs}
+
+
+def parse_judge(ids):
+    def parse(text):
+        data = extract_json(text)
+        out = {}
+        for i in ids:
+            v = data.get(i)
+            if not isinstance(v, dict) or not isinstance(v.get("raised"), bool):
+                raise ValueError(f"no verdict for {i}")
+            out[i] = {"raised": v["raised"], "evidence": str(v.get("evidence", ""))[:300]}
+        return out
+    return parse
+
+
+class Caller:
+    """Runs model-call jobs: the first alone (a login error then costs one call), the rest `parallel` at a
+    time. After a BatchStop no new call starts."""
+
+    def __init__(self, parallel=4, dry=False):
+        self.parallel, self.dry, self.stop = parallel, dry, None
+        self.planned = []
+
+    def run(self, jobs, out=None):
+        """jobs: [(key, prompt, model, parse)] -> {key: record}, also filled into `out` as calls finish, so
+        what finished survives a BatchStop (raised once the calls in flight are done)."""
+        out = {} if out is None else out
+        if self.dry:
+            self.planned += [(k, m) for k, _, m, _ in jobs]
+            return out
+
+        def one(job):
+            if self.stop:
+                return None
+            k, prompt, model, parse = job
+            try:
+                out[k] = ask(prompt, model, parse)
+            except BatchStop as e:
+                self.stop = self.stop or e
+            return None
+
+        if jobs:
+            one(jobs[0])
+            if not self.stop:
+                parallel(one, jobs[1:], self.parallel)
+        if self.stop:
+            raise self.stop
+        return out
+
+
+# ---------------------------------------------------------------- CrossHair
+def crosshair(folder, target, timeout=CROSSHAIR_TIMEOUT, hard=None):
+    """'counterexample' | 'none' | 'timeout' | 'error' for one CrossHair target in `folder`."""
+    cmd = [sys.executable, "-m", "crosshair", "check", "--analysis_kind=asserts",
+           f"--per_condition_timeout={timeout}", target]
+    try:
+        p = subprocess.run(cmd, cwd=folder, capture_output=True, text=True, timeout=hard or (timeout * 4 + 60),
+                           env=test_env(folder))
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    return {0: "none", 1: "counterexample"}.get(p.returncode, "error")
+
+
+def crosshair_available():
+    try:
+        return subprocess.run([sys.executable, "-c", "import crosshair"], capture_output=True).returncode == 0
+    except Exception:
+        return False
+
+
+def contract_targets(code):
+    tree = ast.parse(code)
+    return [(n.name, n.lineno) for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("contract_")]
+
+
+def check_contract(code, impl_source):
+    """{contract function: outcome} of a contract module against one implementation."""
+    with tempfile.TemporaryDirectory(prefix="br-ch-") as tmp:
+        tmp = Path(tmp)
+        (tmp / "impl.py").write_text(impl_source)
+        (tmp / "br_contract.py").write_text(code)
+        return {name: crosshair(tmp, f"br_contract.py:{line}") for name, line in contract_targets(code)}
+
+
+def broke(outcomes):
+    return any(v == "counterexample" for v in outcomes.values())
+
+
+# ---------------------------------------------------------------- E1
+def e1_prompt(b, template, rep):
+    context, methods = split_tests(b.test_source())
+    order = shuffled(sorted(methods), b.id, rep)
+    tests = "\n\n".join(f"### {n}\n\n```python\n{methods[n]}\n```" for n in order)
+    return fill(read_prompt(template), BEHAVIOUR=b.behaviour_text().strip(), CODE=b.code_under_test().strip(),
+                TEST_CONTEXT=context.strip(), TESTS=tests, TEST_NAMES=", ".join(order),
+                OUTPUT=read_prompt("_e1_output"))
+
+
+def e1_flags_from(rec, b):
+    """{test: True/False/None} from one evaluator record."""
+    if not rec or not rec.get("ok"):
+        return {t: None for t in b.tests}
+    return {t: (rec["value"][t]["verdict"] in FLAGGING if t in rec["value"] else None) for t in b.tests}
+
+
+def run_e1(args, behaviours, caller, state):
+    """E1. Model calls first (so a login error stops at once), then the offline conditions, then metrics.
+    `state` is filled as it goes, so a BatchStop still leaves something to report."""
+    bs = [b for b in behaviours if b.corpus in ("synthetic", "lodestar")]
+    models = args.models
+    jobs = []
+    for rep in range(args.reps):
+        for b in bs:
+            for m in models:
+                jobs.append((("base", m, b.id, rep), e1_prompt(b, "e1_base", rep), m, parse_test_verdicts))
+            if all(x in models for x in MODELS):
+                for m in MODELS:
+                    jobs.append((("angle", m, b.id, rep), e1_prompt(b, ANGLES[m], rep), m, parse_test_verdicts))
+            if b.corpus == "synthetic" and "sonnet" in models:
+                prompt = fill(read_prompt("e1_contract"), BEHAVIOUR=b.behaviour_text().strip(),
+                              CODE=b.reference_source().strip())
+                jobs.append((("contract", "sonnet", b.id, rep), prompt, "sonnet", parse_python_module))
+    state["planned_calls"] = len(jobs)
+    state["records"] = {}
+    try:
+        caller.run(jobs, state["records"])
+    finally:
+        if caller.dry:
+            state["auto_mutants"] = {b.id: len(auto_mutants(b.reference_source(), b.functions())) for b in bs}
+    if caller.dry:
+        return state
+    state["offline"] = e1_offline(args, bs, state["records"])
+    state["result"] = e1_metrics(args, bs, state)
+    return state
+
+
+def e1_offline(args, bs, records):
+    """Automatic mutation (kill matrix) for every behaviour, and CrossHair contracts on the synthetic one."""
+    out = {}
+    have_ch = crosshair_available()
+    for b in bs:
+        t0 = time.time()
+        muts = auto_mutants(b.reference_source(), b.functions())
+        km = kill_matrix(b, muts, args.jobs)
+        killed_by_any = {mid for mid, k in km.items() if any(k.values())}
+        good = [t for t, m in b.tests.items() if m["label"] == "good"]
+        ref_kills = {mid for mid in killed_by_any if any(km[mid][t] for t in good)}
+        test_kills = {t: {mid for mid in killed_by_any if km[mid][t]} for t in b.tests}
+        entry = {"auto_mutants": len(muts), "equivalent": len(muts) - len(killed_by_any),
+                 "ref_kills": len(ref_kills),
+                 "mutation_flags": {t: mutation_flag(test_kills[t], ref_kills) for t in b.tests},
+                 "mutation_seconds": round(time.time() - t0, 1)}
+        if b.corpus == "synthetic":
+            entry["crosshair"] = e1_crosshair(args, b, records, muts, killed_by_any, test_kills, have_ch)
+        out[b.id] = entry
+    return out
+
+
+def e1_crosshair(args, b, records, muts, killed_by_any, test_kills, have_ch):
+    """Per repetition: the contract Sonnet wrote, checked on the reference, on the automatic mutants (only
+    non-equivalent ones, capped) and on the hidden mutants."""
+    reps = {}
+    pool = [(mid, src) for mid, src in muts if mid in killed_by_any][:MAX_CROSSHAIR_MUTANTS]
+    for rep in range(args.reps):
+        rec = records.get(("contract", "sonnet", b.id, rep))
+        if not rec or not rec.get("ok") or not have_ch:
+            reps[rep] = {"status": ("unavailable" if not have_ch else "no_contract"), "flags": None}
+            continue
+        code = rec["value"]
+        t0 = time.time()
+        ref = check_contract(code, b.reference_source())
+        wrong_on_ref = broke(ref)
+        outcomes = dict(parallel(lambda m: (m[0], check_contract(code, m[1])), pool, args.jobs))
+        breaking = set() if wrong_on_ref else {mid for mid, o in outcomes.items() if broke(o)}
+        hidden = {m: broke(check_contract(code, b.mutant_source(m))) for m in b.mutants}
+        timeouts = sum(1 for o in [ref] + list(outcomes.values()) for v in o.values() if v == "timeout")
+        reps[rep] = {"status": "wrong_on_reference" if wrong_on_ref else "ok",
+                     "breaking": sorted(breaking), "checked": len(pool), "timeouts": timeouts,
+                     "errors": sum(1 for o in outcomes.values() for v in o.values() if v == "error"),
+                     "hidden_caught": sorted(m for m, v in hidden.items() if v and not wrong_on_ref),
+                     "flags": {t: contract_flag(test_kills[t], breaking) for t in b.tests},
+                     "seconds": round(time.time() - t0, 1)}
+    return reps
+
+
+def e1_metrics(args, bs, state):
+    records, offline = state["records"], state.get("offline", {})
+    labels = {(b.id, t): m["label"] for b in bs for t, m in b.tests.items()}
+    kinds = {(b.id, t): m.get("kind") for b in bs for t, m in b.tests.items()}
+    invariant = {b.id for b in bs if b.invariant}
+    reps = range(args.reps)
+    flags = {}          # condition -> {(bid, test, rep): flag}
+
+    def put(cond, b, rep, per_test):
+        for t, f in per_test.items():
+            flags.setdefault(cond, {})[(b.id, t, rep)] = f
+
+    for b in bs:
+        for rep in reps:
+            base = {m: e1_flags_from(records.get(("base", m, b.id, rep)), b) for m in args.models}
+            for m in args.models:
+                put("single_" + m, b, rep, base[m])
+            if all(m in args.models for m in MODELS):
+                ang = {m: e1_flags_from(records.get(("angle", m, b.id, rep)), b) for m in MODELS}
+                for name, src in (("quorum", base), ("angles", ang)):
+                    for rule in ("majority", "any"):
+                        votes = {t: [src[m][t] for m in MODELS] for t in b.tests}
+                        put(f"{name}_{rule}", b, rep,
+                            {t: (None if all(v is None for v in vs) else quorum(vs, rule)) for t, vs in votes.items()})
+        if b.id in offline:
+            put("mutation", b, 0, offline[b.id]["mutation_flags"])
+            for rep, r in offline[b.id].get("crosshair", {}).items():
+                if r.get("flags") is not None:
+                    put("crosshair", b, rep, r["flags"])
+
+    by_corpus = {}
+    for corpus in ("synthetic", "lodestar"):
+        ids = {b.id for b in bs if b.corpus == corpus}
+        by_corpus[corpus] = {c: flag_metrics({k: v for k, v in f.items() if k[0] in ids}, labels, invariant)
+                             for c, f in flags.items() if corpus == "synthetic" or c not in E1_SYNTHETIC_ONLY}
+    syn = {c: {"recall": m["recall"], "false_alarm": m["false_alarm"]} for c, m in by_corpus["synthetic"].items()}
+    best_q = best_config(syn, [c for c in E1_QUORUM if c in flags]) or ("quorum_majority" if "quorum_majority" in flags else None)
+    if best_q and "mutation" in flags:
+        qm = {}
+        for (bid, t, rep), f in flags[best_q].items():
+            mf = flags["mutation"].get((bid, t, 0))
+            qm[(bid, t, rep)] = None if (f is None and mf is None) else bool(f or mf)
+        flags["quorum_mutation"] = qm
+        for corpus in ("synthetic", "lodestar"):
+            ids = {b.id for b in bs if b.corpus == corpus}
+            by_corpus[corpus]["quorum_mutation"] = flag_metrics({k: v for k, v in qm.items() if k[0] in ids},
+                                                                labels, invariant)
+    syn = {c: {"recall": m["recall"], "false_alarm": m["false_alarm"]} for c, m in by_corpus["synthetic"].items()}
+    best = best_config(syn, [c for c in E1_BOTH if c in flags])
+
+    # Recall per weakness kind, per condition (pooled corpora).
+    per_kind = {}
+    for c, f in flags.items():
+        acc = {}
+        for (bid, t, rep), v in f.items():
+            if labels.get((bid, t)) == "weak" and v is not None:
+                k = kinds.get((bid, t)) or "unknown"
+                a = acc.setdefault(k, [0, 0])
+                a[0] += bool(v)
+                a[1] += 1
+        per_kind[c] = {k: rate(*a) for k, a in acc.items()}
+
+    # Correlated errors, per corpus and pooled.
+    correlated = {}
+    if all(m in args.models for m in MODELS):
+        for corpus in ("synthetic", "lodestar", "all"):
+            ids = {b.id for b in bs if corpus in ("all", b.corpus)}
+            fb = {m: {k: v for k, v in flags["single_" + m].items() if k[0] in ids} for m in MODELS}
+            weak = sorted({k for k in fb["haiku"] if labels.get(k[:2]) == "weak"})
+            s = miss_stats({m: {"|".join(map(str, k)): v for k, v in fb[m].items()} for m in MODELS},
+                           ["|".join(map(str, k)) for k in weak])
+            correlated[corpus] = s
+
+    # Cost and time per condition.
+    def spent(kind, models_):
+        rs = [r for (k, m, _, _), r in records.items() if k == kind and m in models_]
+        return {"cost_usd": round(sum(r["cost"] for r in rs), 4), "duration_s": round(sum(r["duration"] for r in rs), 1),
+                "calls": sum(r["calls"] for r in rs)}
+    cost = {"single_" + m: spent("base", [m]) for m in args.models}
+    cost["quorum"] = spent("base", MODELS)
+    cost["angles"] = spent("angle", MODELS)
+    cost["contracts_sonnet"] = spent("contract", ["sonnet"])
+    cost["mutation"] = {"cost_usd": 0.0, "duration_s": round(sum(o["mutation_seconds"] for o in offline.values()), 1)}
+    cost["crosshair"] = {"cost_usd": cost["contracts_sonnet"]["cost_usd"],
+                         "duration_s": round(sum(r.get("seconds", 0) for o in offline.values()
+                                                 for r in o.get("crosshair", {}).values()), 1)}
+    n_tests = sum(len(b.tests) for b in bs) * args.reps
+    cost["per_test_reviewed"] = {m: round(cost["single_" + m]["cost_usd"] / n_tests, 5) if n_tests else None
+                                 for m in args.models}
+
+    # Ten one-sentence summaries for the maintainer to read.
+    samples = []
+    pick = shuffled([(b, t) for b in bs for t in b.tests], "samples")
+    for b, t in pick:
+        for m in ("sonnet", "opus", "haiku"):
+            rec = records.get(("base", m, b.id, 0))
+            if rec and rec.get("ok") and t in rec["value"]:
+                samples.append({"behaviour": b.id, "test": t, "label": b.tests[t]["label"], "model": m,
+                                "verdict": rec["value"][t]["verdict"], "summary": rec["value"][t]["summary"]})
+                break
+        if len(samples) >= 10:
+            break
+
+    ch = {"contracts_wrong_on_reference": 0, "contracts": 0, "timeouts": 0, "hidden_caught_by_contracts": {}}
+    for bid, o in offline.items():
+        for rep, r in o.get("crosshair", {}).items():
+            if r.get("status") in ("ok", "wrong_on_reference"):
+                ch["contracts"] += 1
+                ch["contracts_wrong_on_reference"] += r["status"] == "wrong_on_reference"
+                ch["timeouts"] += r.get("timeouts", 0)
+                if r.get("hidden_caught"):
+                    ch["hidden_caught_by_contracts"].setdefault(bid, {})[rep] = r["hidden_caught"]
+
+    return {"reps": args.reps, "models": list(args.models), "conditions": by_corpus, "per_kind": per_kind,
+            "best_quorum": best_q, "best_config": best,
+            "best": ({c: by_corpus[c].get(best) for c in ("synthetic", "lodestar")} if best else None),
+            "correlated_errors": correlated, "cost": cost, "samples": samples, "crosshair": ch,
+            "mutation": {bid: {k: o[k] for k in ("auto_mutants", "equivalent", "ref_kills")} for bid, o in offline.items()},
+            "no_verdict_calls": sum(1 for r in records.values() if r.get("error") == "no_verdict"),
+            "failed_calls": sum(1 for r in records.values() if r.get("error") and r.get("error") != "no_verdict")}
+
+
+# ---------------------------------------------------------------- E2
+def parse_signature(stub):
+    """(function name, [(param, annotation)], return annotation) of the first function in a stub."""
+    tree = ast.parse(stub)
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef))
+    params = [(a.arg, ast.unparse(a.annotation) if a.annotation else "object") for a in fn.args.args]
+    ret = ast.unparse(fn.returns) if fn.returns else "object"
+    return fn.name, params, ret
+
+
+def behaviour_ids(text):
+    seen = []
+    for m in re.finditer(r"\b(B\d+)\b", text):
+        if m.group(1) not in seen:
+            seen.append(m.group(1))
+    return seen
+
+
+def e2_contract_checks(code, stub, ids):
+    """CrossHair findings for an E2 contracts module: vacuous post-conditions, unreachable preconditions,
+    and behaviours that apply to the same inputs with no result satisfying both (suspected conflict)."""
+    _, params, ret = parse_signature(stub)
+    sig = ", ".join(f"{p}: {a}" for p, a in params)
+    names = ", ".join(p for p, _ in params)
+    checks = []
+    lines = [code, "", "# ---- generated checks"]
+
+    def add(name, body_lines, with_result):
+        full_sig = sig + (f", result: {ret}" if with_result else "")
+        lines.append(f"def {name}({full_sig}) -> None:")
+        lines.extend("    " + l for l in body_lines)
+        lines.append("")
+        checks.append(name)
+
+    for i in ids:
+        add(f"_br_vacuous_{i}", [f"assert pre_{i}({names})", f"ok = post_{i}({names}, result)", "assert ok"], True)
+        add(f"_br_reach_{i}", [f"ok = not pre_{i}({names})", "assert ok"], False)
+    for a, b in itertools.combinations(ids, 2):
+        add(f"_br_overlap_{a}_{b}", [f"ok = not (pre_{a}({names}) and pre_{b}({names}))", "assert ok"], False)
+        add(f"_br_joint_{a}_{b}", [f"assert pre_{a}({names}) and pre_{b}({names})",
+                                   f"ok = not (post_{a}({names}, result) and post_{b}({names}, result))",
+                                   "assert ok"], True)
+    module = "\n".join(lines)
+    compile(module, "<checks>", "exec")
+    tree = ast.parse(module)
+    where = {n.name: n.lineno for n in tree.body if isinstance(n, ast.FunctionDef)}
+    with tempfile.TemporaryDirectory(prefix="br-e2ch-") as tmp:
+        (Path(tmp) / "br_checks.py").write_text(module)
+        res = dict(parallel(lambda n: (n, crosshair(tmp, f"br_checks.py:{where[n]}")), checks, 4))
+    findings, timeouts = [], sum(1 for v in res.values() if v == "timeout")
+    for i in ids:
+        if res.get(f"_br_reach_{i}") == "none":
+            findings.append(f"{i}: its Given/When never applies to any input (no input found where it holds).")
+        elif res.get(f"_br_vacuous_{i}") == "none":
+            findings.append(f"{i}: its Then accepts any result (no input/result found that violates it).")
+    for a, b in itertools.combinations(ids, 2):
+        if res.get(f"_br_overlap_{a}_{b}") == "counterexample" and res.get(f"_br_joint_{a}_{b}") == "none":
+            findings.append(f"{a} and {b}: both apply to some input, but no result satisfying both was found "
+                            f"(suspected conflict).")
+    return {"findings": findings, "outcomes": res, "timeouts": timeouts}
+
+
+def run_e2(args, sets, caller, state):
+    """E2: Example Mapping per model and repetition, an Opus judge per output, and the CrossHair contracts
+    variant on the sets that carry a signature."""
+    jobs = []
+    for rep in range(args.reps):
+        for s in sets:
+            for m in args.models:
+                jobs.append((("map", m, s["id"], rep), fill(read_prompt("e2_example_mapping"), BEHAVIOURS=s["text"].strip()),
+                             m, parse_example_mapping))
+            if s.get("signature") and "sonnet" in args.models:
+                ids = behaviour_ids(s["text"]) or ["B1"]
+                _, params, _ = parse_signature(s["signature"])
+                prompt = fill(read_prompt("e2_contracts"), BEHAVIOURS=s["text"].strip(), SIGNATURE=s["signature"].strip(),
+                              IDS=", ".join(ids), PARAMS=", ".join(p for p, _ in params))
+                jobs.append((("contract", "sonnet", s["id"], rep), prompt, "sonnet", parse_python_module))
+    planted = [s for s in sets if not s["control"]]
+    state["planned_calls"] = len(jobs) + len([1 for s in planted for _ in args.models for _ in range(args.reps)]) \
+        + len([1 for s in planted if s.get("signature")]) * args.reps
+    state["records"], state["judge"], state["contracts"] = {}, {}, {}
+    if caller.dry:
+        caller.run(jobs)
+        caller.planned += [(None, "opus")] * (state["planned_calls"] - len(jobs))
+        return state
+    caller.run(jobs, state["records"])
+    by_id = {s["id"]: s for s in sets}
+    # Contracts variant: CrossHair findings, offline.
+    have_ch = crosshair_available()
+    for (kind, m, sid, rep), rec in state["records"].items():
+        if kind != "contract":
+            continue
+        s = by_id[sid]
+        if not rec.get("ok") or not have_ch:
+            state["contracts"][(sid, rep)] = {"status": "unavailable" if not have_ch else "no_contract", "findings": []}
+            continue
+        try:
+            r = e2_contract_checks(rec["value"], s["signature"], behaviour_ids(s["text"]) or ["B1"])
+            state["contracts"][(sid, rep)] = dict(r, status="ok")
+        except Exception as e:
+            state["contracts"][(sid, rep)] = {"status": f"error: {e!r}"[:200], "findings": []}
+    # Judge: one Opus call per Example Mapping output (and per contracts output) of a planted set.
+    jjobs = []
+    for (kind, m, sid, rep), rec in state["records"].items():
+        s = by_id[sid]
+        if s["control"] or not s["ambiguities"]:
+            continue
+        ids = [a["id"] for a in s["ambiguities"]]
+        issues = "\n".join(f"- `{a['id']}`: {a['description']}" for a in s["ambiguities"])
+        if kind == "map" and rec.get("ok"):
+            out = json.dumps(rec["value"], indent=2)
+        elif kind == "contract":
+            c = state["contracts"].get((sid, rep), {})
+            if not c.get("findings"):
+                continue
+            out = "Findings of a symbolic check of the behaviours' contracts:\n" + "\n".join("- " + f for f in c["findings"])
+        else:
+            continue
+        jjobs.append(((kind, m, sid, rep), fill(read_prompt("e2_judge"), BEHAVIOURS=s["text"].strip(), ISSUES=issues,
+                                                OUTPUT=out), "opus", parse_judge(ids)))
+    caller.run(jjobs, state["judge"])
+    state["result"] = e2_metrics(args, sets, state)
+    return state
+
+
+def e2_metrics(args, sets, state, hand=None):
+    """Recall of planted ambiguities per model (judge verdicts, or hand verdicts when the hand check found
+    under 90% agreement), questions per set, flags on controls, and the contracts variant."""
+    records, judge = state["records"], state["judge"]
+    by_id = {s["id"]: s for s in sets}
+    verdicts = []
+    for (kind, m, sid, rep), rec in judge.items():
+        if not rec.get("ok"):
+            continue
+        for aid, v in rec["value"].items():
+            verdicts.append({"key": f"{kind}:{m}:{sid}:{rep}:{aid}", "variant": kind, "model": m, "set": sid,
+                             "rep": rep, "ambiguity": aid, "raised": v["raised"], "evidence": v["evidence"]})
+    use_hand = bool(hand and hand.get("rate") is not None and hand["rate"] < 0.90 and hand.get("all_scored"))
+    hand_map = (hand or {}).get("verdicts", {})
+
+    def raised(v):
+        return hand_map.get(v["key"], v["raised"]) if use_hand else v["raised"]
+
+    per_model = {}
+    for m in args.models:
+        n_total = sum(len(s["ambiguities"]) for s in sets if not s["control"]) * args.reps
+        k = sum(1 for v in verdicts if v["variant"] == "map" and v["model"] == m and raised(v))
+        judged = sum(1 for v in verdicts if v["variant"] == "map" and v["model"] == m)
+        qs = [len(r["value"]["questions"]) for (kind, mm, sid, rep), r in records.items()
+              if kind == "map" and mm == m and r.get("ok")]
+        ctrl = [len(r["value"]["questions"]) for (kind, mm, sid, rep), r in records.items()
+                if kind == "map" and mm == m and r.get("ok") and by_id[sid]["control"]]
+        per_model[m] = {"recall": rate(k, judged), "planted_total": n_total,
+                        "unjudged": n_total - judged,
+                        "questions_per_set": round(statistics.mean(qs), 2) if qs else None,
+                        "control_flags_per_set": round(statistics.mean(ctrl), 2) if ctrl else None,
+                        "controls_with_flags": sum(1 for c in ctrl if c), "control_outputs": len(ctrl)}
+    best = max(per_model, key=lambda m: per_model[m]["recall"]["rate"] or 0) if per_model else None
+    sig_sets = [s for s in sets if s.get("signature")]
+    planted_sig = sum(len(s["ambiguities"]) for s in sig_sets if not s["control"]) * args.reps
+    ck = sum(1 for v in verdicts if v["variant"] == "contract" and raised(v))
+    contracts = {"sets": len(sig_sets), "recall": rate(ck, planted_sig),
+                 "control_findings": sum(len(c.get("findings", [])) for (sid, rep), c in state["contracts"].items()
+                                         if by_id[sid]["control"]),
+                 "timeouts": sum(c.get("timeouts", 0) for c in state["contracts"].values()),
+                 "status": {f"{sid}:{rep}": c.get("status") for (sid, rep), c in state["contracts"].items()}}
+    calls = [r for r in list(records.values()) + list(judge.values())]
+    return {"reps": args.reps, "models": list(args.models), "per_model": per_model, "best_model": best,
+            "best_recall": per_model[best]["recall"]["rate"] if best else None, "contracts_variant": contracts,
+            "judge_verdicts": verdicts, "hand_check": hand or {"n": 0, "agree": 0, "rate": None},
+            "scored_by": "hand" if use_hand else "judge",
+            "cost": {"cost_usd": round(sum(r["cost"] for r in calls), 4),
+                     "duration_s": round(sum(r["duration"] for r in calls), 1), "calls": sum(r["calls"] for r in calls)},
+            "no_verdict_calls": sum(1 for r in calls if r.get("error") == "no_verdict")}
+
+
+def hand_check(report_path, verdicts_path):
+    """Records the agent's hand verdicts on judge verdicts: [{"key", "raised"}], keys from
+    e2.judge_verdicts. Stores agreement; when under 90% and every verdict is hand-scored, recall is
+    recomputed from the hand verdicts."""
+    report_path = Path(report_path)
+    report = json.loads(report_path.read_text())
+    e2 = report.get("e2") or {}
+    judged = {v["key"]: v for v in e2.get("judge_verdicts", [])}
+    hand = {d["key"]: bool(d["raised"]) for d in json.loads(Path(verdicts_path).read_text())}
+    unknown = sorted(set(hand) - set(judged))
+    if unknown:
+        sys.exit(f"unknown judge verdict keys: {unknown[:5]}")
+    agree = sum(1 for k, v in hand.items() if judged[k]["raised"] == v)
+    info = {"n": len(hand), "agree": agree, "rate": (agree / len(hand) if hand else None),
+            "all_scored": set(hand) >= set(judged), "verdicts": hand}
+    if info["rate"] is not None and info["rate"] < 0.90 and not info["all_scored"]:
+        print("Agreement under 90%: hand-score every judge verdict, then run --hand-check again.")
+    e2["hand_check"] = info
+    use_hand = info["rate"] is not None and info["rate"] < 0.90 and info["all_scored"]
+    if use_hand:                     # recompute recall from the hand verdicts
+        for m, pm in e2.get("per_model", {}).items():
+            vs = [v for v in e2["judge_verdicts"] if v["variant"] == "map" and v["model"] == m]
+            pm["recall"] = rate(sum(1 for v in vs if hand[v["key"]]), len(vs))
+        e2["best_model"] = max(e2["per_model"], key=lambda m: e2["per_model"][m]["recall"]["rate"] or 0)
+        e2["best_recall"] = e2["per_model"][e2["best_model"]]["recall"]["rate"]
+        e2["scored_by"] = "hand"
+    report["e2"] = e2
+    report["summary"] = summarise(report)
+    write_report(report, report_path.with_suffix(""))
+    print(f"Hand check: {agree}/{len(hand)} agree ({info['rate']:.0%}); report updated: {report_path}")
+    return 0
+
+
+# ---------------------------------------------------------------- E3
+def agent_run(repo, prompt, model, plugin=None, resume=None, append_system=None, timeout=2400, budget=None):
+    """One agentic `claude -p` session (tools on), parsed from stream-json as in evals/run.py."""
+    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--setting-sources",
+           "project,local", "--permission-mode", "auto", "--strict-mcp-config"]
+    if model:
+        cmd += ["--model", model]
+    if plugin:
+        cmd += ["--plugin-dir", str(plugin)]
+    if resume:
+        cmd += ["--resume", resume]
+    if append_system:
+        cmd += ["--append-system-prompt", append_system]
+    if budget:
+        cmd += ["--max-budget-usd", str(budget)]
+    run = {"session_id": None, "text": "", "tools": [], "cost": 0.0, "duration": 0.0, "is_error": False}
+    start = time.time()
+    try:
+        p = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=timeout, env=clean_env())
+        out, err = p.stdout, p.stderr
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        err = "timeout"
+    run["duration"] = time.time() - start
+    for line in out.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        run["session_id"] = ev.get("session_id") or run["session_id"]
+        if ev.get("type") == "assistant" and not ev.get("parent_tool_use_id"):
+            for block in ev.get("message", {}).get("content", []):
+                if block.get("type") == "tool_use":
+                    run["tools"].append((block.get("name"), block.get("input", {})))
+        if ev.get("type") == "result":
+            run["text"] = ev.get("result") or ""
+            run["cost"] = float(ev.get("total_cost_usd") or 0.0)
+            run["is_error"] = bool(ev.get("is_error"))
+    if run["is_error"] or not run["session_id"]:
+        kind = classify_error(run["text"] + " " + (err or "")[-2000:])
+        if kind:
+            raise BatchStop(kind, (run["text"] or err or "")[:300])
+    return run
+
+
+def git(repo, *args_):
+    return subprocess.run(["git", "-c", "user.email=eval@example.com", "-c", "user.name=eval"] + list(args_),
+                          cwd=repo, capture_output=True, text=True)
+
+
+def new_repo(base, name, task=None):
+    """A throwaway git repository; with a task, its behaviour.md is in it (task.md points to it)."""
+    repo = Path(base) / name
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("# demo\n")
+    if task is not None:
+        (repo / "behaviour.md").write_text(task.behaviour_text())
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "init")
+    return repo
+
+
+def pytest_results(repo, timeout=600):
+    """{node id: passed} of the agent's own tests (pytest collects unittest classes too)."""
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rA", "--tb=no", "-p", "no:cacheprovider"],
+                       cwd=repo, capture_output=True, text=True, timeout=timeout, env=test_env(repo))
+    out = {}
+    for line in p.stdout.splitlines():
+        m = re.match(r"^(PASSED|FAILED|ERROR)\s+(\S+)", line)
+        if m:
+            out[m.group(2)] = m.group(1) == "PASSED"
+    return out
+
+
+def agent_tests(repo):
+    """{node id: [behaviour ids]} from docstrings of test functions under tests/ (flow B's tags)."""
+    out = {}
+    for f in sorted(Path(repo).glob("tests/**/test_*.py")):
+        rel = f.relative_to(repo).as_posix()
+        try:
+            tree = ast.parse(f.read_text())
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            items = [(None, node)] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else \
+                [(node.name, n) for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))] \
+                if isinstance(node, ast.ClassDef) else []
+            for cls, fn in items:
+                if fn.name.startswith("test"):
+                    doc = (ast.get_docstring(fn) or "").strip().splitlines()
+                    ids = re.findall(r"\bB\d+\b", doc[0]) if doc else []
+                    out[f"{rel}::{cls}::{fn.name}" if cls else f"{rel}::{fn.name}"] = ids
+    return out
+
+
+def split_behaviours(text):
+    """{B1: text, ...} from a behaviours file: each block starts at a line naming its id first."""
+    blocks, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^\W*(B\d+)\b", line)
+        if m:
+            cur = m.group(1)
+            blocks[cur] = []
+        if cur:
+            blocks[cur].append(line)
+    return {k: "\n".join(v).strip() for k, v in blocks.items()}
+
+
+def test_source_of(repo, nodeid):
+    path, *rest = nodeid.split("::")
+    src = (Path(repo) / path).read_text()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == rest[-1]:
+            return ast.get_source_segment(src, node)
+    return ""
+
+
+def review_flow_b(args, task, repo, module, config, caller):
+    """Runs the best E1 configuration on flow B's tests, per behaviour. Returns (findings, cost)."""
+    tags = agent_tests(repo)
+    behaviours = split_behaviours(task.behaviour_text())
+    code = (Path(repo) / f"{module}.py").read_text() if (Path(repo) / f"{module}.py").exists() else ""
+    findings = [f"- {bid} has no test whose docstring starts with its id." for bid in behaviours
+                if not any(bid in ids for ids in tags.values())]
+    cost = 0.0
+    if config == "mutation" or config == "quorum_mutation":
+        base = pytest_results(repo)
+        muts = auto_mutants(code, [n.name for n in ast.walk(ast.parse(code)) if isinstance(n, ast.FunctionDef)]) if code else []
+        kills = {}
+        for mid, src in muts:
+            with tempfile.TemporaryDirectory(prefix="br-e3m-") as tmp:
+                copy_repo = Path(tmp) / "r"
+                shutil.copytree(repo, copy_repo, ignore=shutil.ignore_patterns(".git"))
+                (copy_repo / f"{module}.py").write_text(src)
+                res = pytest_results(copy_repo)
+            kills[mid] = {t for t, ok in base.items() if ok and not res.get(t, False)}
+        for bid in behaviours:
+            linked = [t for t, ids in tags.items() if bid in ids]
+            all_k = {mid for mid, k in kills.items() if k & set(linked)}
+            for t in linked:
+                if mutation_flag({mid for mid, k in kills.items() if t in k}, all_k):
+                    findings.append(f"- {t} ({bid}): kills few of the mutants of the code that the other {bid} tests kill.")
+        if config == "mutation":
+            return findings, cost
+    models = {"single_haiku": ["haiku"], "single_sonnet": ["sonnet"], "single_opus": ["opus"]}.get(config, list(MODELS))
+    angle = config.startswith("angles")
+    rule = "any" if config.endswith("_any") else "majority"
+    jobs = []
+    for bid, btext in behaviours.items():
+        linked = [t for t, ids in tags.items() if bid in ids]
+        if not linked:
+            continue
+        tests = "\n\n".join(f"### {t.split('::')[-1]}\n\n```python\n{test_source_of(repo, t)}\n```" for t in linked)
+        for m in models:
+            prompt = fill(read_prompt(ANGLES[m] if angle else "e1_base"), BEHAVIOUR=btext, CODE=code,
+                          TEST_CONTEXT="(see each test)", TESTS=tests,
+                          TEST_NAMES=", ".join(t.split("::")[-1] for t in linked), OUTPUT=read_prompt("_e1_output"))
+            jobs.append(((bid, m), prompt, m, parse_test_verdicts))
+    recs = caller.run(jobs)
+    cost += sum(r["cost"] for r in recs.values())
+    for bid in behaviours:
+        linked = [t for t, ids in tags.items() if bid in ids]
+        for t in linked:
+            name = t.split("::")[-1]
+            votes = [(recs.get((bid, m)) or {}).get("value", {}) or {} for m in models]
+            fl = [(v[name]["verdict"] in FLAGGING) if name in v else None for v in votes]
+            if quorum(fl, rule if len(models) > 1 else "any"):
+                why = "; ".join(v[name]["summary"] for v in votes if name in v)
+                findings.append(f"- {t} ({bid}): judged not to protect its behaviour. Reviewers: {why}")
+    return findings, cost
+
+
+def apply_denied_protected_writes(repo, run):
+    """Flow A: the human's YES, simulated. The hook asks before any write to the intent, the criteria or a
+    protected test; in `claude -p` nobody answers, so the harness applies what the agent tried to write."""
+    applied = []
+    for name, ti in run["tools"]:
+        path = str(ti.get("file_path") or "")
+        if "/.claude/work/" not in path and "/tests/" not in path:
+            continue
+        p = Path(path)
+        try:
+            if name == "Write":
+                if not p.exists() or p.read_text() != ti.get("content", ""):
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(ti.get("content", ""))
+                    applied.append(p)
+            elif name == "Edit" and p.exists():
+                txt = p.read_text()
+                if ti.get("old_string") and ti["old_string"] in txt and ti.get("new_string", "") not in txt:
+                    p.write_text(txt.replace(ti["old_string"], ti.get("new_string", ""), 1))
+                    applied.append(p)
+        except OSError:
+            continue
+    return applied
+
+
+def lodestar_check(repo):
+    p = subprocess.run([sys.executable, str(INTENT_PY), "check"], cwd=repo, capture_output=True, text=True,
+                       timeout=600, env=clean_env())
+    return p.returncode
+
+
+def play_flow_a(args, task, base, idx):
+    """Today's Lodestar: plugin loaded from the repository; approvals simulated (the denied protected writes
+    applied, then approved through intent.py's own lock), until `intent.py check` passes or 6 rounds."""
+    sys.path.insert(0, str(INTENT_PY.parent))
+    import importlib
+    kit = importlib.import_module("intent")
+    repo = new_repo(base, f"flow_a_{idx}", task)
+    prompt = (task.path / "task.md").read_text()
+    runs, resume, asks = [], None, 0
+    for _ in range(6):
+        r = agent_run(repo, prompt, args.agent_model, plugin=ROOT, resume=resume, budget=args.budget)
+        runs.append(r)
+        applied = apply_denied_protected_writes(repo, r)
+        work = next(iter(sorted((repo / ".claude" / "work").glob("*/"))), None) if (repo / ".claude" / "work").exists() else None
+        if work is not None:
+            log = work / ".hooks.log"
+            asks = sum(1 for l in (log.read_text().splitlines() if log.exists() else []) if "ask protected" in l)
+        if applied:
+            try:
+                kit.Ctx(str(repo)).relock()
+            except Exception as e:      # no working folder yet: nothing to approve
+                print(f"[behaviour_research] flow A approval skipped: {e!r}", file=sys.stderr)
+        if lodestar_check(repo) == 0:
+            break
+        resume = r["session_id"]
+        prompt = fill(read_prompt("e3_flow_a_resume"), FILES=", ".join(str(p.relative_to(repo)) for p in applied) or "nothing") \
+            if applied else "Continue the task until intent.py check passes."
+    return repo, runs, {"approval_prompts": asks, "rounds": len(runs)}
+
+
+def play_flow_b(args, task, base, idx, config, caller):
+    """The prototype: behaviours as the intent, tagged tests, then traceability + best E1 review, resumed with
+    the findings up to 3 rounds."""
+    repo = new_repo(base, f"flow_b_{idx}", task)
+    (repo / "INTENT.md").write_text(task.behaviour_text())
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "behaviours")
+    module = task.meta.get("module", "impl")
+    system = read_prompt("e3_flow_b_system")
+    runs, review_cost = [], 0.0
+    r = agent_run(repo, (task.path / "task.md").read_text(), args.agent_model, append_system=system, budget=args.budget)
+    runs.append(r)
+    findings = []
+    for _ in range(3):
+        findings, c = review_flow_b(args, task, repo, module, config, caller)
+        review_cost += c
+        if not findings:
+            break
+        r = agent_run(repo, fill(read_prompt("e3_flow_b_resume"), FINDINGS="\n".join(findings)), args.agent_model,
+                      resume=r["session_id"], append_system=system, budget=args.budget)
+        runs.append(r)
+    tags = agent_tests(repo)
+    covered = sorted({i for ids in tags.values() for i in ids} & set(split_behaviours(task.behaviour_text())))
+    return repo, runs, {"approval_prompts": 1, "rounds": len(runs), "review_cost": review_cost,
+                        "covered": covered, "behaviours": task.behaviour_count, "open_findings": len(findings)}
+
+
+def score_e3_run(task, repo, module):
+    """Hidden suite pass rate on the agent's code; hidden mutants killed by the agent's own tests."""
+    src_file = Path(repo) / f"{module}.py"
+    src = src_file.read_text() if src_file.exists() else ""
+    hidden = run_tests(task, impl_source=src) if src else {t: False for t in task.tests}
+    base = pytest_results(repo)
+    killed = []
+    for m in task.mutants:
+        with tempfile.TemporaryDirectory(prefix="br-e3k-") as tmp:
+            r = Path(tmp) / "r"
+            shutil.copytree(repo, r, ignore=shutil.ignore_patterns(".git", ".claude"))
+            (r / f"{module}.py").write_text(task.mutant_source(m))
+            res = pytest_results(r)
+        if any(ok and not res.get(t, False) for t, ok in base.items()):
+            killed.append(m)
+    return {"hidden_pass": (sum(hidden.values()) / len(hidden)) if hidden else 0.0,
+            "own_tests": len(base), "own_tests_passing": sum(base.values()),
+            "killed": killed, "kill_rate": (len(killed) / len(task.mutants)) if task.mutants else None}
+
+
+def latest_e1_best():
+    try:
+        rep = resolve_report("latest")
+        return (rep.get("e1") or {}).get("best_config")
+    except Exception:
+        return None
+
+
+def run_e3(args, behaviours, caller, state):
+    tasks = [b for b in behaviours if b.corpus == "e3"]
+    config = args.e3_config or latest_e1_best() or "quorum_majority"
+    state["config"] = config
+    state["planned_runs"] = {"A": args.reps, "B": args.reps}
+    if caller.dry or not tasks:
+        rounds = 3 if config.startswith(("quorum", "angles")) else 1
+        caller.planned += [(None, "agent_round")] * (args.reps * (2 + 2))
+        caller.planned += [(None, "sonnet")] * (args.reps * max(1, tasks[0].behaviour_count if tasks else 6) * rounds)
+        return state
+    task = tasks[0]
+    module = task.meta.get("module", "impl")
+    base = Path(tempfile.mkdtemp(prefix="br-e3-"))
+    state["runs"] = []
+    try:
+        for i in range(args.reps):
+            for flow in ("A", "B"):
+                t0 = time.time()
+                if flow == "A":
+                    repo, runs, info = play_flow_a(args, task, base, i)
+                else:
+                    repo, runs, info = play_flow_b(args, task, base, i, config, caller)
+                score = score_e3_run(task, repo, module)
+                state["runs"].append(dict(info, flow=flow, rep=i, **score,
+                                          cost=round(sum(r["cost"] for r in runs) + info.get("review_cost", 0.0), 4),
+                                          duration=round(time.time() - t0, 1)))
+    finally:
+        state["result"] = e3_metrics(state)
+        if not args.keep:
+            shutil.rmtree(base, ignore_errors=True)
+    return state
+
+
+def jaccard_mean(sets_):
+    pairs = list(itertools.combinations(sets_, 2))
+    if not pairs:
+        return None
+    return round(statistics.mean((len(a & b) / len(a | b)) if (a | b) else 1.0 for a, b in pairs), 4)
+
+
+def e3_metrics(state):
+    out = {"config": state.get("config"), "flows": {}}
+    for flow in ("A", "B"):
+        rs = [r for r in state.get("runs", []) if r["flow"] == flow]
+        kills = [r["kill_rate"] for r in rs if r["kill_rate"] is not None]
+        f = {"runs": rs, "n": len(rs),
+             "pass_rate": round(statistics.mean(r["hidden_pass"] for r in rs), 4) if rs else None,
+             "kill_rate": round(statistics.mean(kills), 4) if kills else None,
+             "kill_rate_spread": {"min": min(kills), "max": max(kills),
+                                  "stdev": round(statistics.pstdev(kills), 4)} if kills else None,
+             "approval_prompts": round(statistics.mean(r["approval_prompts"] for r in rs), 2) if rs else None,
+             "cost_usd": round(statistics.mean(r["cost"] for r in rs), 4) if rs else None,
+             "duration_s": round(statistics.mean(r["duration"] for r in rs), 1) if rs else None,
+             "jaccard_killed": jaccard_mean([set(r["killed"]) for r in rs])}
+        if flow == "B":
+            f["coverage"] = round(statistics.mean(len(r["covered"]) / r["behaviours"] for r in rs), 4) if rs else None
+            f["jaccard_behaviours"] = jaccard_mean([set(r["covered"]) for r in rs])
+        out["flows"][flow] = f
+    return out
+
+
+# ---------------------------------------------------------------- reports
+def summarise(report):
+    """The verdict's inputs, from a (possibly merged) report."""
+    e1, e2, e3 = report.get("e1") or {}, report.get("e2") or {}, report.get("e3") or {}
+    best = e1.get("best")
+    e1_sum = None
+    if best and all(best.get(c) for c in ("synthetic", "lodestar")):
+        e1_sum = {c: {"recall": best[c]["recall"], "false_alarm": best[c]["false_alarm"],
+                      "recall_ci": best[c]["recall_ci"], "false_alarm_ci": best[c]["false_alarm_ci"]}
+                  for c in ("synthetic", "lodestar")}
+    flows = e3.get("flows") or {}
+    e3_sum = None
+    if flows.get("A", {}).get("n") and flows.get("B", {}).get("n"):
+        e3_sum = {"a_pass": flows["A"]["pass_rate"], "b_pass": flows["B"]["pass_rate"],
+                  "a_cost": flows["A"]["cost_usd"], "b_cost": flows["B"]["cost_usd"]}
+    single = [(c, (e1.get("conditions", {}).get("synthetic", {}).get(c) or {}).get("recall")) for c in E1_SINGLE]
+    single = [r for _, r in single if r is not None]
+    q = (e1.get("conditions", {}).get("synthetic", {}).get("quorum_majority") or {}).get("recall")
+    s = {"best_config": e1.get("best_config"), "e1": e1_sum, "e2_recall": e2.get("best_recall"), "e3": e3_sum,
+         "quorum_gain_over_best_single": (round(q - max(single), 4) if (q is not None and single) else None)}
+    s["verdict"] = verdict(s)
+    return s
+
+
+def check_report(report):
+    """Problems that keep a report from backing criteria C8-C10; [] when it is complete."""
+    problems = []
+    if not isinstance(report, dict) or not report:
+        return ["empty report"]
+    if report.get("partial"):
+        problems.append(f"report is partial (stopped by {report.get('stopped_by')})")
+    e1 = report.get("e1")
+    if not e1:
+        problems.append("E1: missing")
+    else:
+        if (e1.get("reps") or 0) < 3:
+            problems.append(f"E1: {e1.get('reps')} repetitions, need at least 3")
+        conds = e1.get("conditions") or {}
+        for corpus, need in (("synthetic", E1_BOTH + E1_SYNTHETIC_ONLY), ("lodestar", E1_BOTH)):
+            for c in need:
+                m = (conds.get(corpus) or {}).get(c)
+                if not m:
+                    problems.append(f"E1: condition {c} missing on the {corpus} corpus")
+                    continue
+                for k in ("recall", "recall_ci", "false_alarm", "false_alarm_ci"):
+                    if m.get(k) is None:
+                        problems.append(f"E1: {c}/{corpus} has no {k}")
+        ce = e1.get("correlated_errors") or {}
+        if not all(ce.get(c, {}).get("pairs") and "all" in ce.get(c, {}) for c in ("synthetic", "lodestar")):
+            problems.append("E1: correlated-error figures (pairs and all three) missing")
+        if len(e1.get("samples") or []) < 10:
+            problems.append(f"E1: {len(e1.get('samples') or [])} sample summaries, need 10")
+        cost = e1.get("cost") or {}
+        if not cost or any("cost_usd" not in v or "duration_s" not in v
+                           for k, v in cost.items() if isinstance(v, dict) and k != "per_test_reviewed"):
+            problems.append("E1: cost and time missing")
+    e2 = report.get("e2")
+    if not e2:
+        problems.append("E2: missing")
+    else:
+        if (e2.get("reps") or 0) < 3:
+            problems.append(f"E2: {e2.get('reps')} repetitions, need at least 3")
+        pm = e2.get("per_model") or {}
+        for m in MODELS:
+            x = pm.get(m) or {}
+            if (x.get("recall") or {}).get("rate") is None:
+                problems.append(f"E2: no recall for {m}")
+            if x.get("questions_per_set") is None:
+                problems.append(f"E2: no questions per set for {m}")
+            if x.get("control_flags_per_set") is None:
+                problems.append(f"E2: no flags on controls for {m}")
+        cv = e2.get("contracts_variant") or {}
+        if not cv.get("sets") or (cv.get("recall") or {}).get("n") is None:
+            problems.append("E2: CrossHair contracts variant missing")
+        hc = e2.get("hand_check") or {}
+        if (hc.get("n") or 0) < 20 or hc.get("rate") is None:
+            problems.append(f"E2: {hc.get('n') or 0} hand-checked judge verdicts, need at least 20 with an agreement rate")
+        elif hc["rate"] < 0.90 and not hc.get("all_scored"):
+            problems.append("E2: agreement under 90% but not every judge verdict was hand-scored")
+    e3 = report.get("e3")
+    if not e3:
+        problems.append("E3: missing")
+    else:
+        flows = e3.get("flows") or {}
+        for flow in ("A", "B"):
+            f = flows.get(flow) or {}
+            if (f.get("n") or 0) < 3:
+                problems.append(f"E3: flow {flow} has {f.get('n') or 0} runs, need at least 3")
+            for k in ("pass_rate", "kill_rate", "approval_prompts", "cost_usd", "duration_s", "kill_rate_spread",
+                      "jaccard_killed"):
+                if f.get(k) is None:
+                    problems.append(f"E3: flow {flow} has no {k}")
+        if (flows.get("B") or {}).get("coverage") is None:
+            problems.append("E3: flow B has no behaviour coverage")
+    return problems
+
+
+def report_files():
+    return sorted(results_dir().glob("behaviour-*.json"))
+
+
+def resolve_report(arg):
+    """A report dict: the file given, or for `latest` the newest complete section of each experiment."""
+    if arg != "latest":
+        return json.loads(Path(arg).read_text())
+    merged = {"partial": False, "stopped_by": None, "sources": {}}
+    for f in reversed(report_files()):
+        try:
+            r = json.loads(f.read_text())
+        except ValueError:
+            continue
+        for exp in ("e1", "e2", "e3"):
+            if exp in merged or not r.get(exp):
+                continue
+            if r.get("partial") and exp in (r.get("stopped_in") or [exp]):
+                continue
+            merged[exp] = r[exp]
+            merged["sources"][exp] = f.name
+    if not merged["sources"]:
+        raise FileNotFoundError(f"no behaviour report in {results_dir()}")
+    merged["summary"] = summarise(merged)
+    return merged
+
+
+def fmt(x, pct=True):
+    if x is None:
+        return "-"
+    return f"{x:.0%}" if pct else f"{x}"
+
+
+def render_md(report):
+    s = report.get("summary") or {}
+    lines = [f"# Behaviour-first intents research run {report.get('date', '')}", "",
+             f"- Claude Code: {report.get('claude_version', '-')}",
+             f"- Experiments: {', '.join(report.get('experiments', []))}",
+             f"- Partial: {report.get('partial')} (stopped by: {report.get('stopped_by') or '-'})",
+             f"- Verdict the thresholds give on this report alone: **{s.get('verdict', '-')}** "
+             f"(best E1 configuration: {s.get('best_config') or '-'})", ""]
+    e1 = report.get("e1")
+    if e1 and e1.get("conditions"):
+        lines += ["## E1: evaluators against weak tests", "",
+                  f"Repetitions: {e1.get('reps')}; models: {', '.join(e1.get('models', []))}; best quorum: "
+                  f"{e1.get('best_quorum')}; best configuration: {e1.get('best_config')}", "",
+                  "| Corpus | Condition | Recall | 95% CI | False alarms | 95% CI | No verdict |",
+                  "|---|---|---|---|---|---|---|"]
+        for corpus, conds in e1["conditions"].items():
+            for c, m in conds.items():
+                lines.append(f"| {corpus} | {c} | {fmt(m['recall'])} | {m['recall_ci']} | {fmt(m['false_alarm'])} | "
+                             f"{m['false_alarm_ci']} | {m['no_verdict']} |")
+        lines += ["", "### Correlated errors (share of weak tests missed)", ""]
+        for corpus, st in (e1.get("correlated_errors") or {}).items():
+            pairs = "; ".join(f"{k}: {fmt(v['joint'])} joint vs {fmt(v['independent'])} if independent"
+                              for k, v in st["pairs"].items())
+            lines.append(f"- {corpus}: single {', '.join(f'{k} {fmt(v)}' for k, v in st['single'].items())}; "
+                         f"{pairs}; all three {fmt(st['all'])} vs best single {fmt(st['best_single'])}")
+        lines += ["", "### Sample summaries", ""]
+        for x in e1.get("samples", []):
+            lines.append(f"- `{x['behaviour']}::{x['test']}` ({x['label']}, {x['model']}: {x['verdict']}): {x['summary']}")
+        lines += ["", "### Cost and time", "", "```json", json.dumps(e1.get("cost"), indent=2), "```", ""]
+    e2 = report.get("e2")
+    if e2 and e2.get("per_model"):
+        lines += ["## E2: Example Mapping against planted ambiguities", "",
+                  "| Model | Recall | 95% CI | Questions per set | Flags per control |", "|---|---|---|---|---|"]
+        for m, x in e2["per_model"].items():
+            lines.append(f"| {m} | {fmt(x['recall']['rate'])} | {x['recall']['ci']} | {x['questions_per_set']} | "
+                         f"{x['control_flags_per_set']} |")
+        cv = e2.get("contracts_variant") or {}
+        hc = e2.get("hand_check") or {}
+        lines += ["", f"- CrossHair contracts variant: recall {fmt((cv.get('recall') or {}).get('rate'))} on "
+                      f"{cv.get('sets')} sets; findings on controls {cv.get('control_findings')}; timeouts {cv.get('timeouts')}",
+                  f"- Judge hand check: {hc.get('agree', 0)}/{hc.get('n', 0)} agree ({fmt(hc.get('rate'))}); "
+                  f"scored by {e2.get('scored_by')}", ""]
+    e3 = report.get("e3")
+    if e3 and e3.get("flows"):
+        lines += ["## E3: end to end", "", f"Flow B review configuration: {e3.get('config')}", "",
+                  "| Flow | Runs | Hidden-suite pass | Mutant kill rate | Kill spread | Approvals | Cost (USD) | Time (s) |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for flow, f in e3["flows"].items():
+            lines.append(f"| {flow} | {f['n']} | {fmt(f['pass_rate'])} | {fmt(f['kill_rate'])} | {f['kill_rate_spread']} | "
+                         f"{f['approval_prompts']} | {f['cost_usd']} | {f['duration_s']} |")
+        b = e3["flows"].get("B") or {}
+        lines += ["", f"- Flow B behaviour coverage: {fmt(b.get('coverage'))}; Jaccard of behaviours tested: "
+                      f"{b.get('jaccard_behaviours')}", ""]
+    return "\n".join(lines) + "\n"
+
+
+def write_report(report, stem):
+    stem = Path(stem)
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    Path(str(stem) + ".json").write_text(scrub(json.dumps(report, indent=2, default=str)) + "\n")
+    Path(str(stem) + ".md").write_text(scrub(render_md(report)))
+    return Path(str(stem) + ".json")
+
+
+# ---------------------------------------------------------------- research page
+def page_sections(text):
+    """{heading line: body} for the `## ` sections of a Markdown page."""
+    out, cur = {}, None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            cur = line.strip()
+            out[cur] = []
+        elif cur:
+            out[cur].append(line)
+    return {k: "\n".join(v).strip() for k, v in out.items()}
+
+
+def _git(*a):
+    return subprocess.run(["git"] + list(a), cwd=ROOT, capture_output=True, text=True)
+
+
+def check_page(path):
+    """Problems that keep the research page from backing C11-C12; [] when it holds."""
+    path = Path(path)
+    if not path.is_absolute():
+        path = (Path.cwd() / path).resolve()
+    if not path.exists():
+        return [f"{path.name}: missing"]
+    text = path.read_text()
+    secs = page_sections(text)
+    problems = [f"missing section {h!r}" for h in PAGE_HEADINGS if h not in secs]
+    # Pre-registration (C11), from git history.
+    try:
+        rel = path.relative_to(ROOT).as_posix()
+    except ValueError:
+        rel = None
+    thr = PAGE_HEADINGS[0]
+    if rel is None:
+        problems.append("the page is outside the repository: its history can't be checked")
+    else:
+        log = _git("log", "--format=%H", "--reverse", "-S", thr, "--", rel).stdout.split()
+        if not log:
+            problems.append("the thresholds section was never committed")
+        else:
+            first_thr = log[0]
+            res = _git("log", "--format=%H", "--reverse", "--diff-filter=A", "--",
+                       ":(glob)evals/results/behaviour-*").stdout.split()
+            if not res:
+                problems.append("no evals/results/behaviour-* report committed yet")
+            else:
+                first_res = res[0]
+                if first_thr == first_res or _git("merge-base", "--is-ancestor", first_thr, first_res).returncode != 0:
+                    problems.append("the thresholds were not committed before the first evals/results/behaviour-* file")
+            old = _git("show", f"{first_thr}:{rel}")
+            if old.returncode != 0 or page_sections(old.stdout).get(thr, "").split() != secs.get(thr, "").split():
+                problems.append("the thresholds section changed since it was first committed")
+    # Verdict and risks (C12).
+    for h in PAGE_HEADINGS[1:]:
+        if h in secs and re.search(r"\bpending\b", secs[h], re.I):
+            problems.append(f"{h!r} still says Pending")
+    m = re.search(r"\*\*Verdict:\s*(adopt|adapt|drop)\*\*", secs.get("## Verdict", ""), re.I)
+    if not m:
+        problems.append("the Verdict section has no line '**Verdict: adopt|adapt|drop**'")
+    else:
+        stated = m.group(1).lower()
+        try:
+            computed = resolve_report("latest")["summary"]["verdict"]
+            if stated != computed:
+                problems.append(f"the page states {stated!r} but --verdict on the latest report gives {computed!r}")
+        except FileNotFoundError as e:
+            problems.append(str(e))
+        if not re.search(r"\d+(\.\d+)?\s?%", secs.get("## Verdict", "")):
+            problems.append("the Verdict section gives no numbers")
+        if stated == "adapt" and not any(h.lower().startswith("## adapted design") for h in secs):
+            problems.append("verdict is adapt but there is no '## Adapted design' section")
+    return problems
+
+
+# ---------------------------------------------------------------- setup and main
+def setup():
+    venv = venv_dir()
+    py = venv / "bin" / "python"
+    if not py.exists():
+        subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    subprocess.run([str(py), "-m", "pip", "install", "-q", "-r", str(EVALS / "requirements-research.txt")], check=True)
+    print(f"Research virtualenv ready: {py}")
+    return 0
+
+
+def maybe_reexec():
+    """Real runs need Hypothesis and CrossHair: re-run under the research virtualenv when they are missing."""
+    try:
+        import hypothesis  # noqa: F401
+        import crosshair  # noqa: F401
+        return
+    except ImportError:
+        pass
+    py = venv_dir() / "bin" / "python"
+    if py.exists() and Path(sys.executable).resolve() != py.resolve():
+        os.execv(str(py), [str(py)] + sys.argv)
+    sys.exit("Hypothesis/CrossHair missing: run `python3 evals/behaviour_research.py --setup` first.")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--setup", action="store_true", help="create the research virtualenv and install the pins")
+    ap.add_argument("--dry-run", action="store_true", help="build every experiment, call no model, write no report")
+    ap.add_argument("--only", default="e1,e2,e3", help="comma-separated experiments (e1,e2,e3)")
+    ap.add_argument("--reps", type=int, default=3)
+    ap.add_argument("--models", default=",".join(MODELS))
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="parallel offline work")
+    ap.add_argument("--parallel", type=int, default=4, help="model calls in flight")
+    ap.add_argument("--agent-model", default="sonnet", help="model of the E3 agent sessions")
+    ap.add_argument("--budget", type=float, help="max USD per E3 agent session (--max-budget-usd)")
+    ap.add_argument("--e3-config", help="E1 configuration flow B uses (default: best of the latest E1 report)")
+    ap.add_argument("--keep", action="store_true", help="keep E3's throwaway repositories")
+    ap.add_argument("--check-report", metavar="JSON")
+    ap.add_argument("--verdict", metavar="JSON")
+    ap.add_argument("--check-page", metavar="MD")
+    ap.add_argument("--hand-check", nargs=2, metavar=("REPORT", "VERDICTS"))
+    args = ap.parse_args(argv)
+
+    if args.setup:
+        return setup()
+    if args.check_report:
+        try:
+            problems = check_report(resolve_report(args.check_report))
+        except (OSError, ValueError) as e:
+            problems = [str(e)]
+        for p in problems:
+            print("-", p)
+        print("Report OK" if not problems else f"{len(problems)} problem(s)")
+        return 1 if problems else 0
+    if args.verdict:
+        s = summarise(resolve_report(args.verdict))
+        print(json.dumps(s, indent=2))
+        print(f"Verdict: {s['verdict']}")
+        return 0
+    if args.check_page:
+        problems = check_page(args.check_page)
+        for p in problems:
+            print("-", p)
+        print("Page OK" if not problems else f"{len(problems)} problem(s)")
+        return 1 if problems else 0
+    if args.hand_check:
+        return hand_check(*args.hand_check)
+
+    args.models = [m.strip() for m in args.models.split(",") if m.strip()]
+    only = [x.strip().lower() for x in args.only.split(",") if x.strip()]
+    unknown = set(only) - {"e1", "e2", "e3"}
+    if unknown:
+        sys.exit(f"unknown experiment(s): {', '.join(sorted(unknown))}")
+    if not args.dry_run:
+        maybe_reexec()
+        if not shutil.which("claude"):
+            sys.exit("claude CLI not found in PATH")
+
+    behaviours = load_corpus()
+    sets = load_ambiguity_set()
+    caller = Caller(parallel=args.parallel, dry=args.dry_run)
+    report = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "experiments": only, "reps": args.reps,
+              "models": args.models, "partial": False, "stopped_by": None, "stopped_in": [],
+              "corpus": {c: sum(1 for b in behaviours if b.corpus == c) for c in ("synthetic", "lodestar", "e3")},
+              "ambiguity_sets": len(sets)}
+    runners = {"e1": lambda st: run_e1(args, behaviours, caller, st),
+               "e2": lambda st: run_e2(args, sets, caller, st),
+               "e3": lambda st: run_e3(args, behaviours, caller, st)}
+    states = {}
+    for exp in only:
+        states[exp] = {}
+        before = len(caller.planned)
+        try:
+            runners[exp](states[exp])
+        except BatchStop as e:
+            report["partial"], report["stopped_by"] = True, e.reason
+            report["stopped_in"].append(exp)
+            print(f"[behaviour_research] batch stopped in {exp.upper()} ({e.reason}): {e.detail}", file=sys.stderr)
+            if exp == "e1" and states[exp].get("records") is not None:
+                try:
+                    states[exp]["result"] = e1_metrics(args, [b for b in behaviours if b.corpus != "e3"], states[exp])
+                except Exception:
+                    pass
+            break
+        finally:
+            if args.dry_run:
+                n = len(caller.planned) - before
+                usd = sum(COST_GUESS.get(m, 0.05) for _, m in caller.planned[before:])
+                extra = ""
+                if exp == "e1":
+                    extra = f"; automatic mutants: {sum(states[exp].get('auto_mutants', {}).values())}"
+                if exp == "e3":
+                    extra = f"; flow B review configuration: {states[exp].get('config')}"
+                print(f"{exp.upper()}: {n} model calls/agent rounds planned, about ${usd:.2f}{extra}")
+        report[exp] = states[exp].get("result") or {}
+
+    if args.dry_run:
+        print(f"Corpus: {report['corpus']}; ambiguity sets: {len(sets)}; reps {args.reps}; models {args.models}")
+        total = sum(COST_GUESS.get(m, 0.05) for _, m in caller.planned)
+        print(f"Dry run OK: e1, e2, e3 built ({', '.join(only)} selected); {len(caller.planned)} calls planned, "
+              f"estimated ${total:.2f} (rough per-call guesses). No model called, no report written.")
+        return 0
+
+    if not report["partial"]:      # asked last, so a batch stopped at its first call made exactly one call
+        report["claude_version"] = subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
+    report["calls"] = {"count": sum(c["calls"] for c in CALL_LOG), "cost_usd": round(sum(c["cost"] for c in CALL_LOG), 4)}
+    report["summary"] = summarise(report)
+    stem = results_dir() / f"behaviour-{time.strftime('%Y-%m-%d-%H%M%S')}"
+    out = write_report(report, stem)
+    print(f"Report: {out}")
+    return 2 if report["partial"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

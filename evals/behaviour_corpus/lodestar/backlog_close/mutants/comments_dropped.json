@@ -1,0 +1,4 @@
+{
+  "old": "if comment.strip():",
+  "new": "if comment.strip() and False:"
+}

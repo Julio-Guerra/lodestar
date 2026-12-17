@@ -1,0 +1,4 @@
+{
+  "old": "lambda m: \"\\n\" * m.group(0).count(\"\\n\")",
+  "new": "lambda m: \"\""
+}

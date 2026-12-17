@@ -1,0 +1,13 @@
+{
+  "id": "vague_words",
+  "title": "Vague words with no number are flagged once",
+  "invariant": false,
+  "target_functions": ["lint"],
+  "tests": {
+    "test_markers_ids_and_dates": {"label": "good", "kind": null},
+    "test_repeated_criterion_ids": {"label": "weak", "kind": "off_target"},
+    "test_case_and_first_occurrence": {"label": "good", "kind": null},
+    "test_words_across_lines": {"label": "weak", "kind": "swallowed_failure"},
+    "test_ids_dates_and_repeats": {"label": "good", "kind": null}
+  }
+}

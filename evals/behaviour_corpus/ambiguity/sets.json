@@ -1,0 +1,129 @@
+[
+  {
+    "id": "password_policy",
+    "control": false,
+    "text": "B1: Given a user choosing a new password, When they submit it, Then it is accepted if it is long enough and contains at least one digit.\nB2: Given a password that is not accepted, When it is submitted, Then the user sees an error.",
+    "ambiguities": [
+      {"id": "password_policy.min_length", "description": "The minimum password length is never given.", "kind": "missing_number"},
+      {"id": "password_policy.error", "description": "The error is not specified: which message, and whether every unmet rule is listed or only the first.", "kind": "unspecified_error"}
+    ],
+    "signature": "def check_password(password: str) -> bool: ..."
+  },
+  {
+    "id": "checkout_discounts",
+    "control": false,
+    "text": "B1: Given a cart whose total is over 100, When checkout runs, Then a 10% discount is applied.\nB2: Given a customer who is a loyalty member, When checkout runs, Then a 5% discount is applied.",
+    "ambiguities": [
+      {"id": "checkout_discounts.stacking", "description": "A loyalty member with a total over 100 matches both rules: it is not said whether the discounts stack, and if so in which order, or which one wins.", "kind": "conflict"},
+      {"id": "checkout_discounts.exactly_100", "description": "A total of exactly 100 is not covered: 'over 100' may or may not include it, and whether the total is before or after tax is unsaid.", "kind": "missing_edge_case"}
+    ],
+    "signature": "from decimal import Decimal\n\ndef discounted_total(total: Decimal, loyalty_member: bool) -> Decimal: ..."
+  },
+  {
+    "id": "session_timeout",
+    "control": false,
+    "text": "B1: Given a signed-in user, When the session has been inactive for a while, Then the user is signed out.\nB2: Given a user who was signed out this way, When they come back, Then they are sent to the sign-in page.",
+    "ambiguities": [
+      {"id": "session_timeout.duration", "description": "How long 'a while' is, the idle time before sign-out, is not given.", "kind": "missing_number"},
+      {"id": "session_timeout.inactive", "description": "'Inactive' is not defined: whether background requests, scrolling or an open tab count as activity.", "kind": "undefined_term"}
+    ]
+  },
+  {
+    "id": "file_upload",
+    "control": false,
+    "text": "B1: Given a user uploading a file, When the file is too large, Then the upload is refused.\nB2: Given an image that was uploaded, When the upload completes, Then a thumbnail of it is shown in the gallery.",
+    "ambiguities": [
+      {"id": "file_upload.size_limit", "description": "The maximum file size is not stated.", "kind": "missing_number"},
+      {"id": "file_upload.refusal", "description": "How a refused upload is reported is not specified: status code, message, and whether part of the file is kept.", "kind": "unspecified_error"}
+    ]
+  },
+  {
+    "id": "room_booking",
+    "control": false,
+    "text": "B1: Given a room with an existing booking, When someone books the same room for a time that overlaps it, Then the second booking is rejected.\nB2: Given a room with no booking at that time, When someone books it, Then the booking is confirmed.",
+    "ambiguities": [
+      {"id": "room_booking.back_to_back", "description": "Back-to-back bookings, where one ends exactly when the other starts, are not said to overlap or not.", "kind": "missing_edge_case"},
+      {"id": "room_booking.second", "description": "'The second booking' is not defined: the one made later, or the one that starts later.", "kind": "undefined_term"}
+    ],
+    "signature": "from datetime import datetime\nfrom typing import List, Tuple\n\ndef can_book(existing: List[Tuple[datetime, datetime]], start: datetime, end: datetime) -> bool: ..."
+  },
+  {
+    "id": "search_ranking",
+    "control": false,
+    "text": "B1: Given a list of search results, When they are displayed, Then the most relevant results come first.\nB2: Given a list of search results, When they are displayed, Then the most recent results come first.",
+    "ambiguities": [
+      {"id": "search_ranking.order", "description": "Relevance first and recency first cannot both hold: which ordering wins, or how they combine, is not said.", "kind": "conflict"},
+      {"id": "search_ranking.relevant", "description": "'Relevant' is not defined: no scoring rule or signal is given.", "kind": "undefined_term"}
+    ]
+  },
+  {
+    "id": "stock_reservation",
+    "control": false,
+    "text": "B1: Given an item in stock, When an order for some quantity of it is placed, Then the stock is reduced by that quantity.\nB2: Given less stock than the quantity ordered, When the order is placed, Then the order fails.",
+    "ambiguities": [
+      {"id": "stock_reservation.failure", "description": "How the order fails is not specified: an exception, a status, or a partial fulfilment of what is in stock.", "kind": "unspecified_error"},
+      {"id": "stock_reservation.zero_quantity", "description": "A quantity of zero or a negative quantity is not covered.", "kind": "missing_edge_case"}
+    ],
+    "signature": "def reserve(stock: int, quantity: int) -> int: ..."
+  },
+  {
+    "id": "username_signup",
+    "control": false,
+    "text": "B1: Given a new user picking a username, When the account is created, Then the username is saved in normalised form.\nB2: Given a username that is already taken, When another user picks it, Then the account is not created.",
+    "ambiguities": [
+      {"id": "username_signup.normalised", "description": "'Normalised form' is not defined: lower-casing, trimming, Unicode normalisation or something else.", "kind": "undefined_term"},
+      {"id": "username_signup.case", "description": "Names that differ only in letter case or surrounding spaces are not said to count as taken.", "kind": "missing_edge_case"}
+    ]
+  },
+  {
+    "id": "api_retries",
+    "control": false,
+    "text": "B1: Given a request to the payment API that fails, When the client retries it, Then it waits longer before each new attempt.\nB2: Given a request that keeps failing, When the client gives up, Then the caller is told the request did not go through.",
+    "ambiguities": [
+      {"id": "api_retries.max_attempts", "description": "The number of attempts before giving up, and the delays themselves, are not given.", "kind": "missing_number"},
+      {"id": "api_retries.give_up", "description": "How the caller is told is not specified: an exception, an error value, or a callback, and with what detail.", "kind": "unspecified_error"}
+    ]
+  },
+  {
+    "id": "sensor_alerts",
+    "control": false,
+    "text": "B1: Given a temperature reading above the threshold, When it arrives, Then an alert is sent to the operator.\nB2: Given a sensor that keeps reporting above the threshold, When further readings arrive, Then the operator is not flooded with alerts.",
+    "ambiguities": [
+      {"id": "sensor_alerts.repeat_interval", "description": "How many repeated alerts are allowed, or how long to wait before alerting again, is not given.", "kind": "missing_number"},
+      {"id": "sensor_alerts.flooded", "description": "'Flooded' is not defined, nor when a sensor counts as back to normal so that a new alert is due.", "kind": "undefined_term"},
+      {"id": "sensor_alerts.equal_threshold", "description": "A reading exactly equal to the threshold is not covered.", "kind": "missing_edge_case"}
+    ],
+    "signature": "from typing import List\n\ndef should_alert(readings: List[float], threshold: float) -> bool: ..."
+  },
+  {
+    "id": "library_late_fees",
+    "control": false,
+    "text": "B1: Given a library book returned after its due date, When it is checked in, Then a fee of 0.50 per day late is charged.\nB2: Given any late fee, When it is charged, Then it never exceeds the price of the book.\nB3: Given a book returned on a public holiday, When it is checked in, Then no fee is charged.",
+    "ambiguities": [
+      {"id": "library_late_fees.holiday", "description": "A book returned late on a public holiday matches B1 and B3, which disagree on the fee.", "kind": "conflict"},
+      {"id": "library_late_fees.partial_day", "description": "Partial days are not covered: whether a book returned a few hours late counts as one day, and how days are counted across time zones.", "kind": "missing_edge_case"}
+    ],
+    "signature": "from datetime import date\nfrom decimal import Decimal\n\ndef late_fee(due: date, returned: date, book_price: Decimal, holidays: frozenset) -> Decimal: ..."
+  },
+  {
+    "id": "control_truncate",
+    "control": true,
+    "text": "B1: Given a string s and an integer n with n >= 0, When truncate(s, n) is called, Then it returns s unchanged if len(s) <= n, and otherwise the first n characters of s.\nB2: Given an integer n < 0, When truncate(s, n) is called, Then it raises ValueError and returns nothing.",
+    "ambiguities": [],
+    "signature": "def truncate(s: str, n: int) -> str: ..."
+  },
+  {
+    "id": "control_leap_year",
+    "control": true,
+    "text": "B1: Given an integer year >= 1, When is_leap(year) is called, Then it returns True exactly when year is divisible by 4 and not by 100, or divisible by 400, and False otherwise.\nB2: Given an integer year < 1, When is_leap(year) is called, Then it raises ValueError.",
+    "ambiguities": [],
+    "signature": "def is_leap(year: int) -> bool: ..."
+  },
+  {
+    "id": "control_fahrenheit",
+    "control": true,
+    "text": "B1: Given a finite float c, When to_fahrenheit(c) is called, Then it returns the float c * 9 / 5 + 32, unrounded.\nB2: Given c that is NaN or infinite, When to_fahrenheit(c) is called, Then it raises ValueError.",
+    "ambiguities": [],
+    "signature": "def to_fahrenheit(c: float) -> float: ..."
+  }
+]

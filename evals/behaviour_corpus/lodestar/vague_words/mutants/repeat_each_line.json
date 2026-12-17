@@ -1,0 +1,4 @@
+{
+  "old": "if w not in seen_vague:",
+  "new": "if w not in seen_vague or True:"
+}

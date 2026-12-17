@@ -1,0 +1,13 @@
+{
+  "id": "money_round",
+  "title": "Round and clamp a money amount",
+  "invariant": false,
+  "tests": {
+    "test_above_range_is_capped": {"label": "weak", "kind": "off_target"},
+    "test_half_cent_rounds_up": {"label": "good", "kind": null},
+    "test_two_decimal_places": {"label": "weak", "kind": "weak_assert"},
+    "test_rounding_table": {"label": "weak", "kind": "swallowed_failure"},
+    "test_common_price": {"label": "weak", "kind": "happy_path"},
+    "test_rounding_then_bounds": {"label": "good", "kind": null}
+  }
+}

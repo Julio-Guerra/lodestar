@@ -1,0 +1,4 @@
+{
+  "old": "return name + \"-\" + hashlib.sha1(branch.encode()).hexdigest()[:6] if name != branch else name",
+  "new": "return name"
+}

@@ -1,0 +1,12 @@
+{
+  "id": "word_wrap",
+  "title": "Greedy word wrap",
+  "invariant": true,
+  "tests": {
+    "test_long_word_alone": {"label": "weak", "kind": "off_target"},
+    "test_exact_width_line": {"label": "good", "kind": null},
+    "test_wrap_properties_wide": {"label": "weak", "kind": "narrow_strategy"},
+    "test_wrap_properties": {"label": "good", "kind": null},
+    "test_lines_are_clean": {"label": "weak", "kind": "vacuous_property"}
+  }
+}

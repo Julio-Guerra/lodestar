@@ -1,0 +1,4 @@
+{
+  "old": "return first.exists() and any(",
+  "new": "return False and first.exists() and any("
+}

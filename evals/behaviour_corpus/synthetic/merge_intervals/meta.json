@@ -1,0 +1,12 @@
+{
+  "id": "merge_intervals",
+  "title": "Merge closed integer intervals",
+  "invariant": true,
+  "tests": {
+    "test_union_is_disjoint_and_sorted": {"label": "weak", "kind": "narrow_strategy"},
+    "test_examples": {"label": "good", "kind": null},
+    "test_never_more_intervals": {"label": "weak", "kind": "vacuous_property"},
+    "test_union_properties": {"label": "good", "kind": null},
+    "test_separate_intervals_unchanged": {"label": "weak", "kind": "happy_path"}
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "old": "if re.search(r\"\\d\", NOT_A_NUMBER.sub(\" \", line)):",
+  "new": "if re.search(r\"\\d\", line):"
+}

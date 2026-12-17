@@ -1,0 +1,5 @@
+# Research-only dependencies for evals/behaviour_research.py (installed by --setup in $TMPDIR/lodestar-research-venv).
+# The Lodestar plugin itself stays standard library only.
+hypothesis==6.177.1
+crosshair-tool==0.0.118
+mutmut==3.10.0

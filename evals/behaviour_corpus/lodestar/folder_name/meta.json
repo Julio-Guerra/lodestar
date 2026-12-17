@@ -1,0 +1,13 @@
+{
+  "id": "folder_name",
+  "title": "Every branch gets its own working folder name",
+  "invariant": true,
+  "target_functions": ["folder_name"],
+  "tests": {
+    "test_plain_names_round_trip": {"label": "weak", "kind": "narrow_strategy"},
+    "test_slash_and_dash_spellings": {"label": "good", "kind": null},
+    "test_same_branch_same_folder": {"label": "weak", "kind": "vacuous_property"},
+    "test_names_are_safe_and_distinct": {"label": "good", "kind": null},
+    "test_main_branch": {"label": "weak", "kind": "happy_path"}
+  }
+}

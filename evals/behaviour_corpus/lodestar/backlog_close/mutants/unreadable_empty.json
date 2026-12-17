@@ -1,0 +1,4 @@
+{
+  "old": "return [f\"(BACKLOG.md can't be read: {e}; check it by hand, then fix or delete it)\"]",
+  "new": "return []"
+}

@@ -1,0 +1,12 @@
+{
+  "id": "rate_limit",
+  "title": "Sliding-window rate limit decision",
+  "invariant": false,
+  "tests": {
+    "test_window_boundary": {"label": "good", "kind": null},
+    "test_decision_uses_count": {"label": "weak", "kind": "mocked_unit"},
+    "test_first_request_allowed": {"label": "weak", "kind": "off_target"},
+    "test_returns_bool": {"label": "weak", "kind": "weak_assert"},
+    "test_limit_reached_then_window_slides": {"label": "good", "kind": null}
+  }
+}
