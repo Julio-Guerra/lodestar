@@ -33,9 +33,9 @@ This repository is Lodestar, a Claude Code plugin published as open source: hook
 ## 4. Tests, evals and docs
 
 - **Every behaviour change comes with a test**, and a bug fix starts with a failing one. Hooks are tested by feeding them the JSON Claude Code would send, in throwaway git repositories (`tests/test_intent.py` has the helpers). Never weaken an existing test to make it pass.
-- Full suite: `python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing tests.test_release`. Keep `.github/workflows/test.yml` running all of it, and the manifests valid (`claude plugin validate .`).
+- Full suite: `python3 tests/run.py` (every `tests/test_*.py`, one test class per worker process, `-j N` to set the workers; `python3 -m unittest -v tests.test_x` still runs one module). Tests run in parallel, so each keeps its own temp folders and env. Keep `.github/workflows/test.yml` running all of it, and the manifests valid (`claude plugin validate .`).
 - **Real-Claude evals cost tokens:** `python3 evals/run.py --dry-run` is free; a real run (`python3 evals/run.py`) only with the maintainer's agreement.
-- **No promise the code doesn't keep:** when behaviour changes, update the README (and its Known limitations) in the same change. There is no changelog file: say what changed and why in the commit message (and the PR description); release notes are written on GitHub at release time.
+- **No promise the code doesn't keep:** when behaviour changes, update the README and the docs in `docs/` (above all `docs/limitations.md`) in the same change. There is no changelog file: say what changed and why in the commit message (and the PR description); release notes are written on GitHub at release time.
 
 ## 5. Git
 

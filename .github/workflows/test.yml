@@ -7,9 +7,21 @@ jobs:
   unittest:
     if: github.event.action != 'edited'   # a title edit only needs pr-title
     strategy:
+      # One failing job must not cancel the others and hide their result.
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python: ["3.9", "3.13"]
+        include:
+          # setup-python has no Python 3.9 for Ubuntu 26.04 (ubuntu-latest): pin 24.04.
+          - os: ubuntu-24.04
+            python: "3.9"
+          - os: ubuntu-latest
+            python: "3.13"
+          # On the ARM runner "3.9" resolves to 3.9.13, the last native arm64 build. The later
+          # x64-only builds crash under Rosetta (they need Intel Homebrew's libintl).
+          - os: macos-latest
+            python: "3.9"
+          - os: macos-latest
+            python: "3.13"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +31,8 @@ jobs:
       - name: git identity for the throwaway test repositories
         run: git config --global user.email ci@example.com && git config --global user.name ci
       - name: tests
-        run: python3 -m unittest -q tests.test_intent tests.test_scenarios tests.test_edge_cases tests.test_quality tests.test_specs tests.test_lodestar tests.test_closing tests.test_release
+        # Every tests/test_*.py, one test class per worker process (one worker per CPU).
+        run: python3 tests/run.py
       - name: eval runner dry run (no model call)
         run: python3 evals/run.py --dry-run
 

@@ -162,8 +162,9 @@ class TestWorkflows(unittest.TestCase):
         return m.group(1)
 
     def test_the_suite_runs_every_test_module(self):
-        for module in ("tests.test_lodestar", "tests.test_closing", "tests.test_release"):
-            self.assertIn(module, self.job(self.test, "unittest"))
+        # tests/run.py finds every tests/test_*.py on disk, so test_release.py runs with the rest.
+        self.assertIn("python3 tests/run.py", self.job(self.test, "unittest"))
+        self.assertTrue((ROOT / "tests" / "test_release.py").exists())
 
     def test_a_title_edit_does_not_rerun_the_matrix(self):
         self.assertIn("if: github.event.action != 'edited'", self.job(self.test, "unittest"))
@@ -213,7 +214,7 @@ class TestWorkflows(unittest.TestCase):
 class TestReleaseConfig(unittest.TestCase):
     def test_release_please_config(self):
         config = json.loads((ROOT / "release-please-config.json").read_text())
-        self.assertEqual(config.get("bootstrap-sha", "")[:7], "2185727")
+        self.assertEqual(config.get("bootstrap-sha", "")[:7], "317d0c9")
         package = config["packages"]["."]
         merged = dict(config, **package)
         self.assertEqual(merged["release-type"], "simple")
@@ -238,7 +239,7 @@ class TestReleaseConfig(unittest.TestCase):
         self.assertFalse((ROOT / "version.txt").exists())
 
 
-SUITE = "tests.test_closing tests.test_release"
+SUITE = "python3 tests/run.py"
 
 
 class TestDocs(unittest.TestCase):
@@ -246,7 +247,7 @@ class TestDocs(unittest.TestCase):
         self.contributing = (ROOT / "CONTRIBUTING.md").read_text()
 
     def test_suite_command_lists_the_release_tests(self):
-        for name in ("AGENTS.md", "CONTRIBUTING.md", "README.md"):
+        for name in ("AGENTS.md", "CONTRIBUTING.md"):
             self.assertIn(SUITE, flat((ROOT / name).read_text()).replace("\\ ", ""), name)
 
     def test_pull_requests_target_dev_with_a_prefixed_title(self):

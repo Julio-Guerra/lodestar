@@ -268,13 +268,58 @@ class TestNothingLost(unittest.TestCase):
         self.assertIn("needs-human", res.stderr)
         self.assertTrue(r.work.is_dir())
 
-    def test_finish_and_method_ask_about_every_item(self):
-        finish = (ROOT / "commands" / "finish.md").read_text()
+    def test_close_and_method_ask_about_every_item(self):
+        finish = (ROOT / "commands" / "close.md").read_text()
         for needed in ["every item in `BACKLOG.md`, one by one", "never skip one", "ROADMAP.md",
                        "[kept: <where>]", "[dropped]", "[done]", "needs-human"]:
             self.assertIn(needed, finish)
         method = (ROOT / "intent-mode" / "METHOD.md").read_text()
         self.assertIn("every BACKLOG item, one by one", method)
+
+
+class TestDocReview(unittest.TestCase):
+    """The optional review of a draft intent in a doc with comments (Claude Docs)."""
+
+    def method(self):
+        return (ROOT / "intent-mode" / "METHOD.md").read_text()
+
+    def rule(self):
+        return next(l for l in self.method().splitlines() if "Review the draft in a doc" in l)
+
+    def test_method_rule_drafts_in_a_doc_for_medium_and_large(self):
+        rule = self.rule()
+        self.assertTrue(rule.startswith("15. "), rule[:20])
+        for needed in ["medium and large", "Claude Docs", "comments", "criteria as a table",
+                       "in its thread", "edit tools", "fresh read of the doc", "Never share the doc"]:
+            self.assertIn(needed, rule, needed)
+
+    def test_approval_of_record_and_fallback(self):
+        command = (ROOT / "commands" / "intent.md").read_text()
+        for text in (self.rule(), command):
+            self.assertIn("approval of record", text)
+            self.assertIn("never a doc comment", text)
+            for fallback in ["no such connector", "refused", "skip"]:
+                self.assertIn(fallback, text, fallback)
+
+    def test_rules_keep_their_numbers_and_rule_15_comes_last(self):
+        method = self.method()
+        rules = method.split("## Rules\n", 1)[1].split("\n\n## ", 1)[0].splitlines()
+        numbers = [l.split(".", 1)[0] for l in rules]
+        self.assertEqual(numbers, [str(n) for n in range(1, 16)])
+        self.assertIn("Clarify before writing the intent", rules[10])
+        self.assertIn("Check the intent before asking for approval", rules[11])
+
+    def test_session_start_carries_the_rule(self):
+        out = Repo().hook("session-start", {"source": "startup"}).stdout
+        self.assertIn("Review the draft in a doc", out)
+
+    def test_docs_document_the_step_and_its_limit(self):
+        # Daily use and Known limitations moved from the README to docs/guide.md and docs/limitations.md.
+        guide = (ROOT / "docs" / "guide.md").read_text()
+        ask = guide.split("## 1. Ask for a task", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Reviewing the intent in a doc", ask)
+        limits = (ROOT / "docs" / "limitations.md").read_text()
+        self.assertIn("**Reviewing the intent in a doc", limits)
 
 
 if __name__ == "__main__":
