@@ -1038,6 +1038,9 @@ def e2_contract_checks(code, stub, ids):
     def add(name, body_lines, with_result):
         full_sig = sig + (f", result: {ret}" if with_result else "")
         lines.append(f"def {name}({full_sig}) -> None:")
+        if not body_lines[0].startswith("assert "):
+            # CrossHair's asserts mode only analyses functions that begin with an assert.
+            body_lines = ["assert True"] + body_lines
         lines.extend("    " + l for l in body_lines)
         lines.append("")
         checks.append(name)
