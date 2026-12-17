@@ -1518,7 +1518,7 @@ def run_e3(args, behaviours, caller, state):
         return state
     task = tasks[0]
     module = task.meta.get("module", "impl")
-    base = Path(tempfile.mkdtemp(prefix="br-e3-"))
+    base = Path(tempfile.mkdtemp(prefix="br-e3-")).resolve()   # /var -> /private/var on macOS
     state["runs"] = []
     try:
         for i in range(args.reps):
