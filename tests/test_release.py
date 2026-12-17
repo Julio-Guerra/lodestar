@@ -288,6 +288,15 @@ class TestDocs(unittest.TestCase):
         for needed in ("`dev`", "PR title", "Conventional Commits", "bump"):
             self.assertIn(needed, git, f"AGENTS.md §5: {needed}")
 
+    def test_prs_are_opened_against_dev_explicitly(self):
+        # main stays the default branch (the marketplace installs from it), so GitHub proposes main:
+        # agents and contributors must ask for dev.
+        texts = {"AGENTS.md §5": flat(section((ROOT / "AGENTS.md").read_text(), "5. Git")),
+                 "CONTRIBUTING.md's Pull requests": flat(section(self.contributing, "Pull requests"))}
+        for where, text in texts.items():
+            for needed in ("default branch", "`gh pr create --base dev`"):
+                self.assertIn(needed, text, f"{where}: {needed}")
+
 
 class TestReadmeUpdate(unittest.TestCase):
     def test_update_section(self):
