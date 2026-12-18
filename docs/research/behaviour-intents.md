@@ -62,7 +62,13 @@ These thresholds were written and committed before the first paid run; `python3 
 Read this *adopt* with four caveats, all visible in the reports:
 
 - **The recall intervals straddle the 90% line** on both corpora (lower bounds 85.7% and 79.7%). The Lodestar corpus has only 13 weak tests. The point estimates pass; the evidence that the true recall is at least 90% is not strong.
-- **Model diversity does not pay for recall here.** The majority quorum gains 0 points over the best single model (Haiku alone also reaches 92.7% on the synthetic corpus). Haiku is not eligible on its own, though: its false alarms sit at the 10% limit, while the quorum's are 1.7%. Diversity buys fewer false alarms, not more catches.
+- **The best configuration was chosen by a tie-break that was not pre-registered.** On the synthetic corpus, three eligible conditions tie on recall at 89 of 96 weak tests (92.7%):
+  - Haiku alone, with 10.0% false alarms (6 of 60), which the rule allows;
+  - the majority quorum, at 1.7%;
+  - the quorum plus mutation testing, at 1.7%.
+
+  The harness broke the tie by fewer false alarms, then by name, so the majority quorum won over quorum plus mutation only by alphabetical order. The verdict is *adopt* whichever of the three is chosen: on the Lodestar corpus, Haiku gets 92.3% recall with 5.6% false alarms, and quorum plus mutation 100% with 2.8%. The choice also set flow B's review in E3, which used the majority quorum.
+- **Model diversity does not pay for recall here.** The majority quorum gains 0 points over the best single model: Haiku alone also reaches 92.7% on the synthetic corpus. What the quorum buys is fewer false alarms (1.7% instead of 10%), not more catches.
 - **E3 does not discriminate.** One task, three runs per flow, and both flows reach 100% on the hidden suite and kill 100% of its hidden mutants. E3 shows that flow B costs no quality on this task; it cannot show that flow B is better.
 - **The cost condition is fragile.** It compares means. One flow A run needed 5 rounds ($1.37) where the other two needed 2 ($0.40 and $0.35). Compared by medians, flow B ($0.96) costs 2.4 times flow A ($0.40), over the threshold.
 
@@ -72,7 +78,7 @@ What *adopt* supports: a follow-up task to build the behaviour flow in the plugi
 
 Example Mapping found the planted ambiguities: recall 94% for Haiku and 96% for Sonnet and Opus (95% CI 86–98%) over 23 ambiguities in 11 sets, 3 repetitions each. One ambiguity was missed by every model in every run: "the second booking" (made later or starting later?). Models read the word as obvious, so an LLM pass will not catch every undefined term. An Opus judge scored the outputs; 28 of its verdicts were checked by hand and all 28 agreed.
 
-The cost is noise. On the 3 control sets, which have no planted ambiguity, the models still raised 1.1 (Opus) to 2.2 (Sonnet) points per set. Some were reasonable edge cases, but the human has to read and dismiss them. The models asked 4.9 (Haiku) to 7.1 (Opus) questions per set.
+The cost is noise. On the 3 control sets, which have no planted ambiguity, the models still raised 1.3 (Opus) to 2.2 (Sonnet) points per set (Haiku 2.1). Some were reasonable edge cases, but the human has to read and dismiss them. The models asked 4.9 (Haiku) to 7.1 (Opus) questions per set.
 
 The CrossHair contracts variant caught only 15% of the planted ambiguities, with no false findings on the controls. Most ambiguities are about meaning ("relevant", "normalised", what an error says), and a contract can't show those. CrossHair is no substitute for Example Mapping.
 
@@ -107,7 +113,7 @@ On the E3 task, quality did not vary: both flows killed 100% of the hidden mutan
 | A | 9–10 | 2–5 | $0.35–$1.37 |
 | B | 18–30 | 2–3 | $0.86–$1.42 |
 
-In the void E3 batch, a harness bug left flow A without its tests in 2 runs out of 3. The rerun shows the flows themselves are stable on this task. With one task, nothing can be said yet about variance on harder ones.
+In the void E3 batch, a harness bug left flow A without its tests in 2 runs out of 3. The rerun shows the flows themselves are stable on this task. One flow A run of the rerun logged no approval prompt (the others logged 1 and 4). The harness counts prompts from the approval hook's log, so that run may not have exercised today's approval flow in full, and flow A's mean of 1.67 approvals should be read with that in mind. With one task, nothing can be said yet about variance on harder ones.
 
 ## Risk: token cost and latency
 
@@ -119,9 +125,11 @@ In the void E3 batch, a harness bug left flow A without its tests in 2 runs out 
 
 Flow B's extra cost is the review: three models read every test, up to three rounds. Without it, flow B's agent sessions cost about $0.26 per task, less than flow A's. Flow B also asked for 1 approval per task against 1.67 for flow A, which is the human-time saving the approach is after.
 
-The whole research spent about $46 of API-equivalent usage on the Max plan, all within the 70% weekly ceiling set by the maintainer:
+The whole research spent about $45 of API-equivalent usage on the Max plan, all within the 70% weekly ceiling set by the maintainer:
 
 - smoke runs: about $9;
 - E1: $8;
 - E2: $7.2, plus $7.4 for the void run;
-- E3: about $5.4, plus $7.6 for the void batch and $0.6 for the probe that found its bug.
+- E3: $5.4, plus $7.6 for the void batch and $0.6 for the probe that found its bug.
+
+The page's rule for *Drop* says "no configuration stays within 10% false alarms". The approved intent and the harness read it as "no eligible configuration, on the synthetic corpus". The pre-registered section is left word for word as committed.
