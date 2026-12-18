@@ -1,6 +1,6 @@
 # Research: behaviour-first intents with LLM-guarded tests
 
-Status: thresholds pre-registered; no paid run yet. The verdict below is filled from the eval reports once they exist.
+Status: done. Thresholds pre-registered, then measured on 2026-12-18 (Claude Code 2.1.352). Reports: E1 `evals/results/behaviour-2026-12-18-005924`, E2 `behaviour-2026-12-18-005351`, E3 `behaviour-2026-12-18-013109`. Two earlier reports are kept but void, each because of a harness bug found while reading its numbers and fixed before the rerun: `behaviour-2026-12-18-003323` (E2: CrossHair silently skipped the reachability and overlap checks) and `behaviour-2026-12-18-011347` (E3: flow A's protected test file was never written, so 2 of its 3 runs had no tests).
 
 ## Question
 
@@ -44,28 +44,84 @@ These thresholds were written and committed before the first paid run; `python3 
 
 ## Verdict
 
-Pending: no paid run yet.
+**Verdict: adopt**
+
+`python3 evals/behaviour_research.py --verdict latest` gives *adopt*: every pre-registered condition holds on the point estimates.
+
+| Condition | Threshold | Measured |
+|---|---|---|
+| Best E1 configuration (chosen on the synthetic corpus) | highest recall with ≤ 10% false alarms | majority quorum of Haiku, Sonnet and Opus |
+| Its recall, synthetic corpus | ≥ 90% | 92.7% (95% CI 85.7–96.4%) |
+| Its false alarms, synthetic corpus | ≤ 10% | 1.7% (0.3–8.9%) |
+| Its recall, Lodestar corpus | ≥ 90% | 92.3% (79.7–97.4%) |
+| Its false alarms, Lodestar corpus | ≤ 10% | 2.8% (0.5–14.2%) |
+| Example Mapping, best model | ≥ 2/3 of planted ambiguities | 95.7% (Sonnet and Opus; Haiku 94%) |
+| E3 hidden-suite pass rate, flow B vs flow A | B ≥ A − 5 points | 100% vs 100% |
+| E3 mean cost per task, flow B vs flow A | B ≤ 2 × A | $1.08 vs $0.71 (1.53×) |
+
+Read this *adopt* with four caveats, all visible in the reports:
+
+- **The recall intervals straddle the 90% line** on both corpora (lower bounds 85.7% and 79.7%). The Lodestar corpus has only 13 weak tests. The point estimates pass; the evidence that the true recall is at least 90% is not strong.
+- **Model diversity does not pay for recall here.** The majority quorum gains 0 points over the best single model (Haiku alone also reaches 92.7% on the synthetic corpus). Haiku is not eligible on its own, though: its false alarms sit at the 10% limit, while the quorum's are 1.7%. Diversity buys fewer false alarms, not more catches.
+- **E3 does not discriminate.** One task, three runs per flow, and both flows reach 100% on the hidden suite and kill 100% of its hidden mutants. E3 shows that flow B costs no quality on this task; it cannot show that flow B is better.
+- **The cost condition is fragile.** It compares means. One flow A run needed 5 rounds ($1.37) where the other two needed 2 ($0.40 and $0.35). Compared by medians, flow B ($0.96) costs 2.4 times flow A ($0.40), over the threshold.
+
+What *adopt* supports: a follow-up task to build the behaviour flow in the plugin, with its own intent. That task should first enlarge E3 (several tasks, some hard enough that the flows can differ) before the old flow is removed.
 
 ## Risk: ambiguous behaviours
 
-Pending (E2).
+Example Mapping found the planted ambiguities: recall 94% for Haiku and 96% for Sonnet and Opus (95% CI 86–98%) over 23 ambiguities in 11 sets, 3 repetitions each. One ambiguity was missed by every model in every run: "the second booking" (made later or starting later?). Models read the word as obvious, so an LLM pass will not catch every undefined term. An Opus judge scored the outputs; 28 of its verdicts were checked by hand and all 28 agreed.
+
+The cost is noise. On the 3 control sets, which have no planted ambiguity, the models still raised 1.1 (Opus) to 2.2 (Sonnet) points per set. Some were reasonable edge cases, but the human has to read and dismiss them. The models asked 4.9 (Haiku) to 7.1 (Opus) questions per set.
+
+The CrossHair contracts variant caught only 15% of the planted ambiguities, with no false findings on the controls. Most ambiguities are about meaning ("relevant", "normalised", what an error says), and a contract can't show those. CrossHair is no substitute for Example Mapping.
 
 ## Risk: weak tests passing review
 
-Pending (E1).
+Every evaluator lets some weak tests through. The best configuration (majority quorum) missed 7% on the synthetic corpus and 8% on the Lodestar corpus. Every condition on the synthetic corpus (recall / false alarms):
+
+- single models: Haiku 93% / 10%, Sonnet 92% / 2%, Opus 88% / 2%;
+- quorums: majority 93% / 2%, any-one 98% / 12%; with a different review angle per model, majority 91% / 2% and any-one 98% / 22%;
+- automatic mutation testing alone: 44% / 0%;
+- quorum plus mutation: 93% / 2%;
+- CrossHair contracts: 71% / 25%.
+
+On the Lodestar corpus, quorum plus mutation reached 100% / 3%, and mutation alone 77% / 0%.
+
+Mutation testing never raised a false alarm, but on its own it misses half of the weak tests. Combined with the quorum it raised recall on the real code (Lodestar corpus 92% → 100%), not on the synthetic one. The design should keep mutation testing for critical behaviours, as proposed, and not rely on it alone.
 
 ## Risk: correlated evaluator errors
 
-Pending (E1). Knight and Leveson (1986) showed that independently built versions often fail on the same inputs, so a majority vote gains less than the arithmetic suggests; Haiku, Sonnet and Opus share one family. Measured: for each pair of models, the share of weak tests both miss against the product of their single miss rates, and the share all three miss against the best single model.
+Knight and Leveson (1986) showed that independently built versions often fail on the same inputs, so a majority vote gains less than the arithmetic suggests. Haiku, Sonnet and Opus share one family, and their errors are correlated here too. Over both corpora, each pair of models missed the same weak test 4% of the time, where independent errors would give about 1%. On the Lodestar corpus, Haiku and Sonnet missed the same 8% of weak tests, against 1% if independent. All three models missed 2% of weak tests together, against 7% for the best single model. So the quorum helps, but far less than independence would promise, which is why its recall gain is 0 points. Diversity that does not come from an LLM (mutation testing) is what added recall on the Lodestar corpus.
 
 ## Risk: re-review cost of frozen tests
 
-Pending (estimated from E1's cost per reviewed test).
+Reviewing one test with the majority quorum costs about $0.015 of model calls: Haiku $0.0005, Sonnet $0.0046, Opus $0.0103. A change that unfreezes 20 tests costs about $0.30 to review again, and Opus is two thirds of it. On the Max plan, the real cost is a share of the weekly limit, not dollars. Re-review is cheap enough to run on every change of a frozen test. Re-reviewing whole suites on every run is not needed: a test is reviewed again only when its fingerprint changes.
 
 ## Risk: run-to-run variance
 
-Pending (E3: spread of the hidden-mutant kill rate, overlap of the behaviours tested).
+On the E3 task, quality did not vary: both flows killed 100% of the hidden mutants in every run (spread 0), and flow B's three runs covered all 6 behaviours (Jaccard 1.0). Effort varied more:
+
+| Flow | Own tests | Rounds | Cost per run |
+|---|---|---|---|
+| A | 9–10 | 2–5 | $0.35–$1.37 |
+| B | 18–30 | 2–3 | $0.86–$1.42 |
+
+In the void E3 batch, a harness bug left flow A without its tests in 2 runs out of 3. The rerun shows the flows themselves are stable on this task. With one task, nothing can be said yet about variance on harder ones.
 
 ## Risk: token cost and latency
 
-Pending (all experiments).
+| Step | Cost | Model time |
+|---|---|---|
+| E3 task, flow A (today) | $0.71 on average | about 128 s |
+| E3 task, flow B | $1.08 on average, of which $0.82 is the quorum review ($0.67–$1.07) | about 127 s |
+| E2 as a whole (Example Mapping by 3 models, contracts, Opus judge) | $7.25 for 260 calls, about $0.03 per call | 1786 s of calls in all |
+
+Flow B's extra cost is the review: three models read every test, up to three rounds. Without it, flow B's agent sessions cost about $0.26 per task, less than flow A's. Flow B also asked for 1 approval per task against 1.67 for flow A, which is the human-time saving the approach is after.
+
+The whole research spent about $46 of API-equivalent usage on the Max plan, all within the 70% weekly ceiling set by the maintainer:
+
+- smoke runs: about $9;
+- E1: $8;
+- E2: $7.2, plus $7.4 for the void run;
+- E3: about $5.4, plus $7.6 for the void batch and $0.6 for the probe that found its bug.
