@@ -76,7 +76,19 @@ What *adopt* supports: a follow-up task to build the behaviour flow in the plugi
 
 ## Risk: ambiguous behaviours
 
-Example Mapping found the planted ambiguities: recall 94% for Haiku and 96% for Sonnet and Opus (95% CI 86–98%) over 23 ambiguities in 11 sets, 3 repetitions each. One ambiguity was missed by every model in every run: "the second booking" (made later or starting later?). Models read the word as obvious, so an LLM pass will not catch every undefined term. An Opus judge scored the outputs; 28 of its verdicts were checked by hand and all 28 agreed.
+Example Mapping found the planted ambiguities. Over 23 ambiguities in 11 sets, 3 repetitions each, recall was:
+
+- Haiku: 94% (95% CI 86.0–97.7%);
+- Sonnet and Opus: 96% each (95% CI 88.0–98.5%).
+
+An Opus judge scored the outputs. One ambiguity was missed in 8 of 9 runs: "the second booking" (made later or starting later?). The judge counted the ninth, a Haiku run, as raised, but by hand it is a miss: Haiku settled on one reading ("the one requested later") without asking. Scored by hand on that verdict, Haiku's recall is 92.8% (64 of 69); the threshold uses the best model, so the verdict is unchanged. Models read the term as obvious, so an LLM pass will not catch every undefined term.
+
+29 of the judge's verdicts were checked by hand, and 28 agreed (97%):
+
+- 24 positive verdicts on Example Mapping outputs and 4 on CrossHair findings, all agreed with;
+- the doubtful Haiku verdict above, disagreed with.
+
+The sample was chosen, not random. The report keeps the judge's evidence but not the models' full outputs, so the judge's 10 negative verdicts could not be checked: a judge that misses raised ambiguities would go unseen here. Eight of those negatives are "the second booking", whose miss is consistent across models; the other two are a partial-day question that Haiku missed twice.
 
 The cost is noise. On the 3 control sets, which have no planted ambiguity, the models still raised 1.3 (Opus) to 2.2 (Sonnet) points per set (Haiku 2.1). Some were reasonable edge cases, but the human has to read and dismiss them. The models asked 4.9 (Haiku) to 7.1 (Opus) questions per set.
 

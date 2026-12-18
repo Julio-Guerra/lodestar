@@ -2366,9 +2366,9 @@
       }
     ],
     "hand_check": {
-      "n": 28,
+      "n": 29,
       "agree": 28,
-      "rate": 1.0,
+      "rate": 0.9655172413793104,
       "all_scored": false,
       "verdicts": {
         "map:opus:search_ranking:1:search_ranking.order": true,
@@ -2398,7 +2398,8 @@
         "contract:sonnet:password_policy:0:password_policy.error": true,
         "contract:sonnet:password_policy:1:password_policy.error": true,
         "contract:sonnet:password_policy:2:password_policy.error": true,
-        "contract:sonnet:stock_reservation:2:stock_reservation.failure": true
+        "contract:sonnet:stock_reservation:2:stock_reservation.failure": true,
+        "map:haiku:room_booking:1:room_booking.second": false
       }
     },
     "scored_by": "judge",
