@@ -88,7 +88,7 @@ An Opus judge scored the outputs. One ambiguity was missed in 8 of 9 runs: "the 
 - 24 positive verdicts on Example Mapping outputs and 4 on CrossHair findings, all agreed with;
 - the doubtful Haiku verdict above, disagreed with.
 
-The sample was chosen, not random. The report keeps the judge's evidence but not the models' full outputs, so the judge's 10 negative verdicts could not be checked: a judge that misses raised ambiguities would go unseen here. Eight of those negatives are "the second booking", whose miss is consistent across models; the other two are a partial-day question that Haiku missed twice.
+The sample was chosen, not random. The report keeps the judge's evidence but not the models' full outputs, so the judge's negative verdicts could not be checked: a judge that misses raised ambiguities would go unseen here. Its 10 negative verdicts on Example Mapping outputs break down as 8 for "the second booking", whose miss is consistent across models, and 2 for a partial-day question that Haiku missed twice. Its 11 negative verdicts on CrossHair findings were not checked either.
 
 The cost is noise. On the 3 control sets, which have no planted ambiguity, the models still raised 1.3 (Opus) to 2.2 (Sonnet) points per set (Haiku 2.1). Some were reasonable edge cases, but the human has to read and dismiss them. The models asked 4.9 (Haiku) to 7.1 (Opus) questions per set.
 
@@ -137,7 +137,7 @@ In the void E3 batch, a harness bug left flow A without its tests in 2 runs out 
 
 Flow B's extra cost is the review: three models read every test, up to three rounds. Without it, flow B's agent sessions cost about $0.26 per task, less than flow A's. Flow B also asked for 1 approval per task against 1.67 for flow A, which is the human-time saving the approach is after.
 
-The whole research spent about $45 of API-equivalent usage on the Max plan, all within the 70% weekly ceiling set by the maintainer:
+The whole research spent about $45 of API-equivalent usage on the Max plan. No batch hit a usage-limit error. Whether the total stayed under the 70% weekly ceiling the maintainer set is for the maintainer to read on the usage meter. The spend by experiment:
 
 - smoke runs: about $9;
 - E1: $8;
