@@ -588,5 +588,248 @@ class TestExtendedVerdict(unittest.TestCase):
         self.assertEqual((p["weak_caught"], p["weak_n"], p["good_flagged"], p["good_n"]), (16, 20, 2, 40))
 
 
+# Hand-made harvested files for the fixture behaviour double(x) = 2x (hidden mutants plus_one: 2x + 1, square: x*x).
+# test_zero kills plus_one only; test_not_nine kills square only; test_at_least_four kills neither;
+# test_seven fails on the reference (broken) but passes on plus_one.
+T_ZERO = "    def test_zero(self):\n        self.assertEqual(impl.double(0), 0)\n\n"
+T_NOT_NINE = "    def test_not_nine(self):\n        self.assertNotEqual(impl.double(3), 9)\n\n"
+T_AT_LEAST_FOUR = "    def test_at_least_four(self):\n        self.assertGreaterEqual(impl.double(2), 4)\n\n"
+T_SEVEN = "    def test_seven(self):\n        self.assertEqual(impl.double(3), 7)\n\n"
+
+
+def harvested_file(*tests):
+    return HEADER + "class T(unittest.TestCase):\n" + "".join(tests)
+
+
+class TestAmendment(unittest.TestCase):
+    """C22: the amendment made after the E4 to E6 results. E5 file labels on hand-made files, --relabel-e5,
+    and the amended verdict beside the mechanical one, on hand-computed cases."""
+
+    GOOD_E1 = TestExtendedVerdict.GOOD_E1
+    E3_OK = TestExtendedVerdict.E3_OK
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="br-amend-")
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_rate_with_nothing_to_count_is_not_missing(self):
+        # E5's Lodestar harvested tests hold no test labelled good: their false-alarm rate is undefined.
+        m = {"recall": 0.2, "recall_ci": [0.1, 0.3], "false_alarm": None, "false_alarm_ci": None,
+             "weak_n": 10, "good_n": 0}
+        self.assertEqual(br._check_metrics("E5: x/lodestar", m), [])
+        m["good_n"] = 4      # there were good tests to count, so the missing rate is a real gap
+        self.assertEqual(br._check_metrics("E5: x/lodestar", m),
+                         ["E5: x/lodestar has no false_alarm", "E5: x/lodestar has no false_alarm_ci"])
+        self.assertEqual(br._check_metrics("E5: y", {"weak_n": 3, "good_n": 3}),
+                         ["E5: y has no " + k for k in ("recall", "recall_ci", "false_alarm", "false_alarm_ci")])
+
+    def item(self, source, id_):
+        base = br.Behaviour(write_fixture_behaviour(self.dir), "synthetic")
+        it = br.harvested_item(base, self.dir / "harvest", id_, source)
+        labels, _ = br.label_harvested(it)
+        return it, labels
+
+    def test_file_that_kills_every_mutant_only_together_is_good(self):
+        it, labels = self.item(harvested_file(T_ZERO, T_NOT_NINE), "together")
+        self.assertEqual(labels, {"test_zero": "weak", "test_not_nine": "weak"}, "each test alone is weak")
+        self.assertEqual(br.label_file(it, labels), ("good", []))
+
+    def test_file_that_misses_a_mutant_is_weak(self):
+        it, labels = self.item(harvested_file(T_ZERO, T_AT_LEAST_FOUR, T_SEVEN), "misses")
+        self.assertEqual(labels["test_seven"], "broken")
+        self.assertEqual(br.label_file(it, labels), ("weak", ["square"]),
+                         "a broken test is not part of the suite: square survives every test passing on the reference")
+
+    def test_file_with_no_test_passing_on_the_reference_gets_no_label(self):
+        it, labels = self.item(harvested_file(T_SEVEN), "broken_only")
+        self.assertEqual(br.label_file(it, labels), (None, []))
+
+    def test_file_totals(self):
+        harvested = [{"id": "a", "writer": "haiku", "prompt": "quick"}, {"id": "b", "writer": "haiku", "prompt": "quick"},
+                     {"id": "c", "writer": "sonnet", "prompt": "thorough"}, {"id": "d", "writer": "sonnet", "prompt": "thorough"}]
+        files = [{"id": "a", "label": "weak", "survivors": ["m"]}, {"id": "b", "label": "good", "survivors": []},
+                 {"id": "c", "label": "good", "survivors": []}, {"id": "d", "label": None, "survivors": []}]
+        t = br.e5_file_totals(harvested, files)
+        self.assertEqual((t["weak_files"], t["good_files"], t["unreviewable_files"]), (1, 2, 1))
+        self.assertTrue(t["inconclusive"], "fewer than 10 weak files: inconclusive at file level")
+        self.assertEqual(t["per_writer_prompt"]["haiku/quick"]["weak_file_rate"], 0.5)
+        self.assertEqual(t["per_writer_prompt"]["sonnet/thorough"]["unreviewable_files"], 1)
+        many = [{"id": str(i), "writer": "haiku", "prompt": "quick"} for i in range(10)]
+        t = br.e5_file_totals(many, [{"id": str(i), "label": "weak", "survivors": ["m"]} for i in range(10)])
+        self.assertFalse(t["inconclusive"])
+
+    def test_relabel_e5_adds_file_labels_and_changes_nothing_else(self):
+        write_fixture_behaviour(self.dir)
+        harvested = [{"id": "double__haiku_quick_0", "corpus": "synthetic", "behaviour": "double", "writer": "haiku",
+                      "prompt": "quick", "rep": 0, "import_error": False,
+                      "source": harvested_file(T_ZERO, T_NOT_NINE), "labels": {"test_zero": "weak", "test_not_nine": "weak"}},
+                     {"id": "double__sonnet_quick_0", "corpus": "synthetic", "behaviour": "double", "writer": "sonnet",
+                      "prompt": "quick", "rep": 0, "import_error": False,
+                      "source": harvested_file(T_ZERO, T_AT_LEAST_FOUR, T_SEVEN),
+                      "labels": {"test_zero": "weak", "test_at_least_four": "weak", "test_seven": "broken"}},
+                     {"id": "double__haiku_thorough_0", "corpus": "synthetic", "behaviour": "double", "writer": "haiku",
+                      "prompt": "thorough", "rep": 0, "import_error": False,
+                      "source": harvested_file(T_SEVEN), "labels": {"test_seven": "broken"}}]
+        report = {"date": "2026-12-18 00:00:00", "experiments": ["e5"], "partial": False,
+                  "e5": {"reps": 3, "weak_total": 3, "harvested": harvested, "hand_tally": {"n": 3}},
+                  "summary": {"verdict": "drop", "kept": True}}
+        path = self.dir / "results" / "behaviour-2026-12-18-000000.json"
+        path.parent.mkdir()
+        path.write_text(br.json_text(report) + "\n")
+        self.assertIn("E5: no file labels", " ".join(br.check_e5_files(report["e5"])))
+        with unittest.mock.patch.dict(os.environ, {"BR_CORPUS_DIR": str(self.dir)}):
+            with unittest.mock.patch("sys.stdout"):
+                self.assertEqual(br.main(["--relabel-e5", str(path)]), 0)
+        after = json.loads(path.read_text())
+        self.assertEqual(after["e5"]["files"], [
+            {"id": "double__haiku_quick_0", "label": "good", "survivors": []},
+            {"id": "double__sonnet_quick_0", "label": "weak", "survivors": ["square"]},
+            {"id": "double__haiku_thorough_0", "label": None, "survivors": []}])
+        t = after["e5"]["file_totals"]
+        self.assertEqual((t["weak_files"], t["good_files"], t["unreviewable_files"], t["inconclusive"]), (1, 1, 1, True))
+        self.assertEqual(t["per_writer_prompt"]["haiku/quick"]["good_files"], 1)
+        self.assertEqual(br.check_e5_files(after["e5"]), [])
+        for k in ("files", "file_totals"):
+            after["e5"].pop(k)
+        self.assertEqual(after, report, "everything but the file labels is unchanged, the summary included")
+        self.assertTrue(path.with_suffix(".md").exists())
+
+    def test_check_report_requires_file_labels(self):
+        e5 = {"harvested": [{"id": "x"}, {"id": "y"}]}
+        self.assertTrue(br.check_e5_files(e5))
+        ok = dict(e5, files=[{"id": "x", "label": "good", "survivors": []}, {"id": "y", "label": None, "survivors": []}],
+                  file_totals={"weak_files": 0, "good_files": 1, "inconclusive": True, "per_writer_prompt": {}})
+        self.assertEqual(br.check_e5_files(ok), [])
+        self.assertTrue(br.check_e5_files(dict(ok, files=ok["files"][:1])), "one label per harvested file")
+        self.assertTrue(br.check_e5_files(dict(ok, file_totals={})))
+        problems = br.check_report({"e5": e5}, ("e5",))
+        self.assertTrue(any("file labels" in p for p in problems), problems)
+        self.assertTrue(any("hand tally" in p for p in br.check_report({"e5": dict(ok, weak_total=30, hand_tally={"n": 0})},
+                                                                       ("e5",))), "the per-test hand tally stays required")
+
+    # The amended verdict. EXT is the amendment's input: E4 recall and false alarms, E5 weak files (and its
+    # per-test figures, which only the mechanical rule reads), E6 as pre-registered.
+    EXT = {"e4": {"recall": 0.75, "false_alarm": 0.10},
+           "e5": {"recall": 0.90, "false_alarm": 0.10, "inconclusive": False, "weak_files": 0},
+           "e6": {"recall": 0.83, "false_alarm": 0.12, "e1_recall": 0.93, "e1_false_alarm": 0.02}}
+
+    def summary(self, e2=0.70, e1=None, **ext):
+        s = {"e1": e1 or self.GOOD_E1, "e2_recall": e2, "e3": self.E3_OK}
+        for k, v in self.EXT.items():
+            s[k] = dict(v)
+        for k, v in ext.items():
+            exp, field = k.split("_", 1)
+            s[exp][field] = v
+        return s
+
+    def a(self, **kw):
+        return br.amended_verdict(self.summary(**kw))
+
+    def test_amended_adopt_and_mechanical_beside(self):
+        r = self.a()
+        self.assertEqual((r["verdict"], r["mechanical"], r["e1_e3"], r["failed"]), ("adopt", "adopt", "adopt", []))
+        self.assertTrue(any("inconclusive at file level" in n for n in r["notes"]), r["notes"])
+
+    def test_amended_e4_recall_only(self):
+        r = self.a(e4_false_alarm=0.50)
+        self.assertEqual((r["verdict"], r["mechanical"]), ("adopt", "adapt"), "E4 false alarms are not judged")
+        self.assertTrue(any("E4 false alarms" in n for n in r["notes"]))
+        r = self.a(e4_recall=0.74)
+        self.assertEqual(r["verdict"], "adapt")
+        self.assertTrue(any(f.startswith("E4 recall") for f in r["failed"]), r["failed"])
+        self.assertEqual(self.a(e4_recall=None)["verdict"], "adapt", "a missing figure fails its condition")
+        self.assertEqual(self.a(e4_recall=0.10)["verdict"], "adapt", "E4 never drops")
+
+    def test_amended_e5_inconclusive_by_files(self):
+        r = self.a(e5_weak_files=9, e5_recall=0.10, e5_false_alarm=0.90)
+        self.assertEqual((r["verdict"], r["mechanical"], r["failed"]), ("adopt", "drop", []),
+                         "fewer than 10 weak files: E5 is left out, whatever the per-test figures")
+        self.assertTrue(any("9 weak files" in n for n in r["notes"]), r["notes"])
+
+    def test_amended_e5_ten_weak_files_is_at_most_adapt(self):
+        r = self.a(e5_weak_files=10)
+        self.assertEqual(r["verdict"], "adapt", "file-level recall is unmeasured: never adopt")
+        self.assertTrue(any(f.startswith("E5 file-level") and "unmeasured" in f for f in r["failed"]), r["failed"])
+        r = self.a(e5_weak_files=40, e5_recall=0.10, e5_false_alarm=0.90)
+        self.assertEqual((r["verdict"], r["mechanical"]), ("adapt", "drop"), "and never drop on that ground")
+        r = self.a(e5_weak_files=None)
+        self.assertEqual(r["verdict"], "adapt", "file labels never computed: unmeasured, never a pass")
+        self.assertTrue(any("not computed" in f for f in r["failed"]), r["failed"])
+
+    def test_amended_e6_and_e1_e3_as_pre_registered(self):
+        self.assertEqual(self.a(e6_recall=0.82)["verdict"], "adapt")
+        self.assertEqual(self.a(e6_false_alarm=0.13)["verdict"], "adapt")
+        r = self.a(e2=0.60)
+        self.assertEqual((r["verdict"], r["e1_e3"]), ("adapt", "adapt"))
+        self.assertTrue(r["failed"][0].startswith("E1 to E3"))
+        low = dict(self.GOOD_E1, lodestar={"recall": 0.74, "false_alarm": 0.05})
+        self.assertEqual(self.a(e1=low)["verdict"], "drop")
+        self.assertEqual(br.e1_e3_failed({"e1": low, "e2_recall": 0.60, "e3": self.E3_OK}),
+                         ["E1 recall on the lodestar corpus under 90% (under 75%: drop)",
+                          "E2 recall of planted ambiguities under 2/3"])
+
+    def test_mechanical_is_the_extended_rule_unchanged(self):
+        for kw in ({}, {"e4_false_alarm": 0.11}, {"e5_recall": 0.74}, {"e5_recall": 0.89}, {"e6_recall": 0.82},
+                   {"e5_inconclusive": True, "e5_recall": 0.10}, {"e2": 0.60}):
+            s = self.summary(**kw)
+            r = br.amended_verdict(s)
+            self.assertEqual(r["mechanical"], br.extended_verdict(s)["verdict"], kw)
+            self.assertEqual(r["e1_e3"], br.verdict_e1_e3(s), kw)
+        r = br.amended_verdict({"e1": self.GOOD_E1, "e2_recall": 0.70, "e3": self.E3_OK})
+        self.assertEqual((r["verdict"], r["mechanical"], r["status"]), ("adopt", "adopt", "pending"),
+                         "until E4 to E6 are all in, the amendment changes nothing")
+
+    def test_summary_carries_both_verdicts(self):
+        m = {"recall": 0.8, "recall_ci": [0.5, 0.9], "false_alarm": 0.05, "false_alarm_ci": [0.0, 0.2]}
+        best = {c: dict(m, recall=0.95) for c in ("synthetic", "lodestar")}
+        report = {"e1": {"best": best, "best_config": "quorum_majority"}, "e2": {"best_recall": 0.8},
+                  "e3": {"flows": {"A": {"n": 3, "pass_rate": 0.9, "cost_usd": 2.0},
+                                   "B": {"n": 3, "pass_rate": 0.9, "cost_usd": 2.0}}},
+                  "e4": {"config": "q", "conditions": {"all": {"reviewed": dict(m, false_alarm=0.5)}}},
+                  "e5": {"config": "q", "conditions": {"all": {"reviewed": dict(m, recall=0.5)}}, "inconclusive": False,
+                         "weak_total": 300, "file_totals": {"weak_files": 0, "good_files": 112}},
+                  "e6": {"config": "q", "conditions": {"all": {"reviewed": m}}, "e1": {"reviewed": m}}}
+        s = br.summarise(report)
+        self.assertEqual((s["verdict"], s["verdict_mechanical"], s["verdict_e1_e3"]), ("adopt", "drop", "adopt"))
+        self.assertEqual(s["e5"]["weak_files"], 0)
+        self.assertTrue(s["extension"]["failed"], "the mechanical rule's failed conditions are kept")
+        self.assertEqual(s["amended"]["failed"], [])
+
+    def test_check_page_amendment_and_mechanical_verdict(self):
+        summary = {"verdict": "adapt", "verdict_mechanical": "drop", "verdict_e1_e3": "adopt",
+                   "extension": {"status": "applied", "missing": [], "failed": ["E4 false alarms on faithful tests over 10%"]},
+                   "amended": {"failed": ["E5 file-level recall and false alarms unmeasured"], "notes": []}}
+        page = ("## Results: E4 to E6\n\nE4 80%, E5 90%, E6 85%.\n\n"
+                "## Amendment after the results: E4 and E5\n\nMade after the results were in: E4 and E5 measured "
+                "an artefact of labelling each test alone.\n\n"
+                "## Verdict\n\n**Verdict: adapt**\n\n**Mechanical verdict (rule as pre-registered): drop**\n\n"
+                "**Verdict of E1 to E3: adopt**\n\n## Adapted design\n\nE5: the human reviews each file.\n")
+
+        def problems(text):
+            with unittest.mock.patch.object(br, "resolve_report", return_value={"summary": summary}):
+                return br.check_page_extension(text, br.page_sections(text), None)
+
+        def about(ps, word):
+            return [p for p in ps if word in p]
+
+        ok = problems(page)
+        self.assertEqual(about(ok, "Amendment") + about(ok, "echanical") + about(ok, "Adapted design"), [], ok)
+        ps = problems(page.replace("## Amendment after the results: E4 and E5", "## Notes"))
+        self.assertTrue(about(ps, "Amendment after the results"), ps)
+        ps = problems(page.replace("Made after the results were in: E4 and E5", "Made later: E4"))
+        self.assertTrue(about(ps, "'after'") and about(ps, "'results'") and about(ps, "'E5'"), ps)
+        ps = problems(page.replace("**Mechanical verdict (rule as pre-registered): drop**", ""))
+        self.assertTrue(about(ps, "Mechanical verdict"), ps)
+        ps = problems(page.replace("(rule as pre-registered): drop", "(rule as pre-registered): adapt"))
+        self.assertTrue(about(ps, "mechanical verdict 'adapt'"), ps)
+        ps = problems(page.replace("E5: the human reviews each file.", "Nothing."))
+        self.assertTrue(about(ps, "E5 failed but the Adapted design"),
+                        "the Adapted design section follows the amended verdict's failed conditions")
+        self.assertFalse(about(ps, "E4 failed"), "E4's mechanical failure is not the amended verdict's")
+
+
 if __name__ == "__main__":
     unittest.main()

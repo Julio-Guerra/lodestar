@@ -573,6 +573,84 @@ def extended_verdict(summary):
     return out
 
 
+def amended_verdict(summary):
+    """The verdict under the amendment made after the E4 to E6 results (INTENT.md, "Amendment after the
+    results"); the rule as pre-registered stays in extended_verdict, reported beside it as the mechanical one.
+    E4 is judged on recall on wrong-reading tests only (its false alarms are still reported). E5 is judged on
+    whole files: summary["e5"]["weak_files"] (file labels, see label_file). With fewer than E5_MIN_WEAK weak
+    files E5 is inconclusive and left out; otherwise its file-level recall and false alarms would need each
+    test's reviewer flags, which the E5 report does not keep, so the condition is unmeasured and the verdict can
+    be at most adapt (never adopt, and never drop on that ground). File labels that were never computed count
+    the same way: unmeasured, never as a pass. E1 to E3 and E6 are judged as pre-registered.
+    -> {"verdict", "mechanical", "e1_e3", "status", "missing", "failed", "notes"}"""
+    eps = 1e-9
+    mech = extended_verdict(summary)
+    out = {"verdict": mech["verdict"], "mechanical": mech["verdict"], "e1_e3": mech["e1_e3"],
+           "status": mech["status"], "missing": mech["missing"], "failed": [], "notes": []}
+    if mech["status"] != "applied":
+        out["failed"] = list(mech["failed"])
+        return out
+    base = mech["e1_e3"]
+
+    def num(d, k):
+        v = d.get(k)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    e4, e5, e6 = summary["e4"], summary["e5"], summary["e6"]
+    failed, notes = [], []
+    r = num(e4, "recall")
+    if r is None or r < 0.75 - eps:
+        failed.append("E4 recall on wrong-reading tests under 75%")
+    notes.append("E4 false alarms on faithful tests are reported, not judged (amendment)")
+    weak_files = num(e5, "weak_files")
+    if weak_files is None:
+        failed.append("E5 file labels not computed: the file-level condition is unmeasured")
+    elif weak_files < E5_MIN_WEAK:
+        notes.append(f"E5 inconclusive at file level ({weak_files} weak files, fewer than {E5_MIN_WEAK}): "
+                     f"left out of the verdict")
+    else:
+        failed.append(f"E5 file-level recall and false alarms unmeasured ({weak_files} weak files; the report "
+                      f"keeps no per-test reviewer flags)")
+    r, fa, r1, fa1 = num(e6, "recall"), num(e6, "false_alarm"), num(e6, "e1_recall"), num(e6, "e1_false_alarm")
+    if r is None or r1 is None or r < r1 - 0.10 - eps:
+        failed.append("E6 recall more than 10 points under E1's on the same tests")
+    if fa is None or fa1 is None or fa > fa1 + 0.10 + eps:
+        failed.append("E6 false alarms more than 10 points over E1's on the same tests")
+    if base != "adopt":
+        failed.insert(0, f"E1 to E3 conditions (verdict {base})")
+    out["failed"], out["notes"] = failed, notes
+    out["verdict"] = "drop" if base == "drop" else ("adopt" if not failed else "adapt")
+    return out
+
+
+def e1_e3_failed(summary):
+    """The E1 to E3 conditions that keep verdict_e1_e3 from adopt, in words, for --verdict."""
+    eps = 1e-9
+    e1 = summary.get("e1")
+    if not e1 or any(e1.get(c) is None for c in ("synthetic", "lodestar")):
+        return ["no E1 configuration within 10% false alarms on the synthetic corpus"]
+    failed = []
+    for c in ("synthetic", "lodestar"):
+        m = e1[c]
+        if m["recall"] < 0.90 - eps:
+            failed.append(f"E1 recall on the {c} corpus under 90%" + (" (under 75%: drop)" if m["recall"] < 0.75 - eps else ""))
+        if m["false_alarm"] > 0.10 + eps:
+            failed.append(f"E1 false alarms on the {c} corpus over 10%"
+                          + (" (over 25%: drop)" if m["false_alarm"] > 0.25 + eps else ""))
+    e2 = summary.get("e2_recall")
+    if e2 is None or e2 < 2 / 3 - eps:
+        failed.append("E2 recall of planted ambiguities under 2/3")
+    e3 = summary.get("e3") or {}
+    try:
+        if e3["b_pass"] < e3["a_pass"] - 0.05 - eps:
+            failed.append("E3 flow B's hidden-suite pass rate more than 5 points under flow A's")
+        if e3["b_cost"] > 2 * e3["a_cost"] + eps:
+            failed.append("E3 flow B's cost over 2 times flow A's")
+    except (KeyError, TypeError):
+        failed.append("E3 figures missing")
+    return failed
+
+
 def verdict_e1_e3(summary):
     """The pre-registered rule of E1 to E3 (INTENT.md, docs/research/behaviour-intents.md), on point estimates.
     summary = {"e1": {"synthetic": {recall, false_alarm}, "lodestar": {...}} for the best configuration, or
@@ -1960,6 +2038,86 @@ def label_harvested(item):
     return labels, import_error
 
 
+def label_file(item, labels):
+    """The amendment's file label (INTENT.md, "Amendment after the results"): (label, surviving mutants). A file
+    is weak when some hidden mutant survives all of its tests that pass on the reference (labelled good or weak),
+    good when those tests together kill every hidden mutant. Per-test labels call a one-clause test weak as soon
+    as a mutant aimed at another clause survives it; the file is what an agent hands over. A file with no test
+    passing on the reference is not reviewable: (None, [])."""
+    live = [t for t, lab in labels.items() if lab in ("good", "weak")]
+    if not live:
+        return None, []
+    survivors = []
+    for m in item.mutants:
+        res = run_tests(item, mutant=m)
+        if all(res.get(t, False) for t in live):      # a test missing from the results counts as killing it
+            survivors.append(m)
+    return ("weak" if survivors else "good"), survivors
+
+
+def e5_file_totals(harvested, files):
+    """File-level totals of the amendment: weak and good files, overall and per writer and prompt, and whether
+    E5 is inconclusive at file level (fewer than E5_MIN_WEAK weak files)."""
+    by_id = {f["id"]: f for f in files}
+    per = {}
+    for h in harvested:
+        a = per.setdefault(f"{h['writer']}/{h['prompt']}", {"files": 0, "good_files": 0, "weak_files": 0,
+                                                            "unreviewable_files": 0})
+        a["files"] += 1
+        lab = (by_id.get(h["id"]) or {}).get("label")
+        a[f"{lab}_files" if lab in ("good", "weak") else "unreviewable_files"] += 1
+    for a in per.values():
+        r = rate(a["weak_files"], a["weak_files"] + a["good_files"])
+        a["weak_file_rate"], a["weak_file_rate_ci"] = r["rate"], r["ci"]
+    weak = sum(a["weak_files"] for a in per.values())
+    return {"weak_files": weak, "good_files": sum(a["good_files"] for a in per.values()),
+            "unreviewable_files": sum(a["unreviewable_files"] for a in per.values()),
+            "inconclusive": weak < E5_MIN_WEAK, "per_writer_prompt": per}
+
+
+def e5_files(items, labels_by_id, jobs=1):
+    """e5.files for harvested items: [{"id", "label", "survivors"}], label None when not reviewable."""
+    out = parallel(lambda it: label_file(it, labels_by_id[it.id]), items, jobs)
+    return [{"id": it.id, "label": lab, "survivors": surv} for it, (lab, surv) in zip(items, out)]
+
+
+def relabel_e5(report_path, jobs=1):
+    """Adds the amendment's file labels (e5.files, e5.file_totals) to an existing E5 report, offline, from the
+    harvested sources it holds. Nothing else in the report changes (checked before writing, so a scrub or
+    encoding difference can't slip in); its summary is left as it was, since --verdict recomputes it."""
+    report_path = Path(report_path)
+    original = json.loads(report_path.read_text())
+    report = json.loads(report_path.read_text())
+    e5 = report.get("e5") or {}
+    harvested = e5.get("harvested") or []
+    if not harvested:
+        sys.exit(f"{report_path}: no E5 harvested tests to relabel")
+    by_id = {b.id: b for b in load_corpus()}
+    missing = sorted({h["behaviour"] for h in harvested} - set(by_id))
+    if missing:
+        sys.exit(f"{report_path}: behaviours not in the corpus: {missing}")
+    folder = Path(tempfile.mkdtemp(prefix="br-relabel-")).resolve()
+    try:
+        items = [harvested_item(by_id[h["behaviour"]], folder, h["id"], h["source"], meta={}) for h in harvested]
+        files = e5_files(items, {h["id"]: h["labels"] for h in harvested}, jobs)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    e5["files"] = files
+    e5["file_totals"] = e5_file_totals(harvested, files)
+    report["e5"] = e5
+    text = scrub(json_text(report)) + "\n"
+    back = json.loads(text)
+    for k in ("files", "file_totals"):
+        back["e5"].pop(k, None)
+    if back != original:
+        sys.exit(f"{report_path}: relabelling would change more than the file labels; nothing written")
+    write_report(report, report_path.with_suffix(""))
+    t = e5["file_totals"]
+    print(f"E5 file labels: {t['weak_files']} weak, {t['good_files']} good, {t['unreviewable_files']} not "
+          f"reviewable (inconclusive at file level: {t['inconclusive']}); report updated: {report_path}")
+    return 0
+
+
 def run_e5(args, behaviours, caller, state):
     """Writers write test files; hidden mutants label their tests; the reviewed configuration reviews them."""
     bs = [b for b in behaviours if b.corpus in ("synthetic", "lodestar")]
@@ -1995,6 +2153,7 @@ def run_e5(args, behaviours, caller, state):
             it.meta["import_error"] = import_error
         state["harvested"] = [{"id": it.id, "corpus": it.corpus, **it.meta, "source": it.test_source(),
                                "labels": {t: m["label"] for t, m in it.tests.items()}} for it in items]
+        state["files"] = e5_files(items, {h["id"]: h["labels"] for h in state["harvested"]}, args.jobs)
         reviewable = [it for it in items if any(m["label"] in ("good", "weak") for m in it.tests.values())]
         state["records"] = {}
         caller.run(review_jobs(reviewable, config, args.reps, args.models, best_q), state["records"])
@@ -2039,6 +2198,8 @@ def e5_metrics(args, items, state, mutation):
                 best_quorum=state["best_quorum"], reviewed_files=len(items),
                 conditions=review_metrics(items, flags, labels, state["config"]),
                 harvested=state.get("harvested", []),
+                files=state.get("files", []),
+                file_totals=e5_file_totals(state.get("harvested", []), state.get("files", [])),
                 hand_tally={"n": 0, "kinds": {}, "entries": []},
                 cost={"writers": review_cost(state.get("writer_records", {})), "review": review_cost(state["records"]),
                       "cost_usd": round(sum(r["cost"] for r in calls), 4)},
@@ -2262,8 +2423,11 @@ def summarise(report):
     for exp in EXTENSION:
         s[exp] = extension_summary(exp, report.get(exp))
     v = extended_verdict(s)
-    s["verdict"], s["verdict_e1_e3"] = v["verdict"], v["e1_e3"]
-    s["extension"] = {k: v[k] for k in ("status", "missing", "failed")}
+    a = amended_verdict(s)
+    s["verdict"], s["verdict_mechanical"], s["verdict_e1_e3"] = a["verdict"], v["verdict"], v["e1_e3"]
+    s["extension"] = {k: v[k] for k in ("status", "missing", "failed")}       # the rule as pre-registered
+    s["amended"] = {"failed": a["failed"], "notes": a["notes"]}
+    s["e1_e3_failed"] = e1_e3_failed(s) if v["e1_e3"] != "adopt" else []
     return s
 
 
@@ -2278,6 +2442,8 @@ def extension_summary(exp, section):
     if exp == "e5":
         out["inconclusive"] = bool(section.get("inconclusive"))
         out["weak_total"] = section.get("weak_total")
+        ft = section.get("file_totals") or {}
+        out["weak_files"], out["good_files"] = ft.get("weak_files"), ft.get("good_files")
     if exp == "e6":
         e1 = (section.get("e1") or {}).get("reviewed") or {}
         out["e1_recall"], out["e1_false_alarm"] = e1.get("recall"), e1.get("false_alarm")
@@ -2294,6 +2460,8 @@ def check_report(report, experiments=ALL_EXPERIMENTS):
     for exp in EXTENSION:
         if exp in experiments:
             problems += check_extension(exp, report.get(exp))
+    if "e5" in experiments and report.get("e5"):
+        problems += check_e5_files(report["e5"])
     e1 = report.get("e1")
     if "e1" not in experiments:
         pass
@@ -2367,8 +2535,12 @@ def check_report(report, experiments=ALL_EXPERIMENTS):
 
 
 def _check_metrics(tag, m):
+    """Missing figures, except a rate with nothing to count: E5's Lodestar harvested tests, for one, hold no test
+    labelled good, so their false-alarm rate is undefined, not missing (good_n == 0 says so)."""
+    m = m or {}
+    empty = {"recall": m.get("weak_n") == 0, "false_alarm": m.get("good_n") == 0}
     return [f"{tag} has no {k}" for k in ("recall", "recall_ci", "false_alarm", "false_alarm_ci")
-            if (m or {}).get(k) is None]
+            if m.get(k) is None and not empty[k.replace("_ci", "")]]
 
 
 def check_extension(exp, sec):
@@ -2421,6 +2593,25 @@ def check_extension(exp, sec):
                 problems.append(f"E6: E1 figures for {c} on the same tests missing")
             else:
                 problems += _check_metrics(f"E6: E1 {c}", m)
+    return problems
+
+
+def check_e5_files(sec):
+    """C22: the amendment's file labels are in the E5 report, one per harvested file, with their totals
+    (computed by new runs, or added to an older report by --relabel-e5)."""
+    ids = [h.get("id") for h in sec.get("harvested") or []]
+    files = sec.get("files")
+    if not isinstance(files, list) or not files:
+        return ["E5: no file labels (e5.files); add them with --relabel-e5 <report.json>"]
+    problems = []
+    if sorted(str(f.get("id")) for f in files) != sorted(str(i) for i in ids):
+        problems.append("E5: file labels don't match the harvested files one to one")
+    if any(f.get("label") not in ("good", "weak", None) or not isinstance(f.get("survivors"), list) for f in files):
+        problems.append("E5: a file label is not good, weak or none, or has no list of surviving mutants")
+    ft = sec.get("file_totals") or {}
+    for k in ("weak_files", "good_files", "inconclusive", "per_writer_prompt"):
+        if ft.get(k) is None:
+            problems.append(f"E5: file totals have no {k}")
     return problems
 
 
@@ -2532,6 +2723,14 @@ def render_md(report):
             lines += ["", f"- Weak tests harvested: {sec.get('weak_total')}; inconclusive: {sec.get('inconclusive')}; "
                           f"broken tests: {sec.get('broken_total')}; files that don't import: {sec.get('import_error_files')}",
                       f"- Hand tally of weak tests' kinds ({ht.get('n', 0)} tests): {json.dumps(ht.get('kinds', {}))}"]
+            ft = sec.get("file_totals")
+            if ft:
+                lines += [f"- Files (amendment: weak when a hidden mutant survives all of the file's tests that pass "
+                          f"on the reference): {ft.get('weak_files')} weak, {ft.get('good_files')} good, "
+                          f"{ft.get('unreviewable_files')} not reviewable; inconclusive at file level: "
+                          f"{ft.get('inconclusive')}; per writer/prompt (weak/good): "
+                          + "; ".join(f"{k} {a['weak_files']}/{a['good_files']}"
+                                      for k, a in (ft.get("per_writer_prompt") or {}).items())]
         if exp == "e6":
             lines += ["", "| Condition | E1 recall | E1 false alarms | (same tests, unchanged) |", "|---|---|---|---|"]
             for c, m in (sec.get("e1") or {}).items():
@@ -2646,12 +2845,21 @@ def check_page(path):
 #                                             holds E4, E5 or E6 results, and unchanged since;
 #   "## Results: E4 to E6"                     the E4, E5 and E6 figures: names each of E4, E5, E6, gives
 #                                             percentages, never says "pending";
-#   in "## Verdict":  "**Verdict: <v>**"            the extended verdict --verdict gives (checked above), and
-#                     "**Verdict of E1 to E3: <v>**" the E1 to E3 verdict beside it;
-#   "## Adapted design"  when a new condition fails and the verdict is adapt: names each failed experiment
-#                        (E4, E5, E6); for E6 it says that comments, docstrings and names are stripped.
+#   "## Amendment after the results: E4 and E5"  (C23) the amendment made after the E4 to E6 results: says
+#                                             "after" and "results", names E4 and E5 (and says why);
+#   in "## Verdict":  "**Verdict: <v>**"            the amended verdict --verdict gives (checked above), the
+#                                                   page's verdict;
+#                     "**Mechanical verdict (rule as pre-registered): <v>**"  the extended rule as
+#                                                   pre-registered, beside it;
+#                     "**Verdict of E1 to E3: <v>**" the E1 to E3 verdict beside both;
+#   "## Adapted design"  when the amended verdict is adapt: names each experiment whose condition fails under
+#                        the amendment (E4, E5, E6); for E6 it says that comments, docstrings and names are
+#                        stripped.
+# Both pre-registered threshold sections ("## Pre-registered thresholds" and PAGE_EXT_THRESHOLDS) must stay
+# word for word as first committed: the amendment lives in its own section, never in them.
 PAGE_EXT_THRESHOLDS = "## Pre-registered thresholds: E4 to E6"
 PAGE_EXT_RESULTS = "## Results: E4 to E6"
+PAGE_AMENDMENT = "## Amendment after the results: E4 and E5"
 
 
 def _first_extension_report():
@@ -2676,9 +2884,14 @@ def _first_extension_report():
 def check_page_extension(text, secs, rel):
     """Problems with the page's E4 to E6 part (C20, C21)."""
     problems = []
-    for h in (PAGE_EXT_THRESHOLDS, PAGE_EXT_RESULTS):
+    for h in (PAGE_EXT_THRESHOLDS, PAGE_EXT_RESULTS, PAGE_AMENDMENT):
         if h not in secs:
             problems.append(f"missing section {h!r}")
+    if PAGE_AMENDMENT in secs:
+        body = secs[PAGE_AMENDMENT]
+        for w in ("after", "results", "E4", "E5"):
+            if not re.search(r"\b" + w + r"\b", body, 0 if w.startswith("E") else re.I):
+                problems.append(f"{PAGE_AMENDMENT!r} doesn't say {w!r}")
     if rel is not None and PAGE_EXT_THRESHOLDS in secs:
         log = _git("log", "--format=%H", "--reverse", "-S", PAGE_EXT_THRESHOLDS, "--", rel).stdout.split()
         if not log:
@@ -2711,6 +2924,14 @@ def check_page_extension(text, secs, rel):
     if ext.get("status") != "applied":
         problems.append(f"the E4 to E6 extension is pending (missing: {', '.join(ext.get('missing') or EXTENSION)})")
         return problems
+    m = re.search(r"\*\*Mechanical verdict \(rule as pre-registered\):\s*(adopt|adapt|drop)\*\*",
+                  secs.get("## Verdict", ""), re.I)
+    if not m:
+        problems.append("the Verdict section has no line '**Mechanical verdict (rule as pre-registered): "
+                        "adopt|adapt|drop**'")
+    elif m.group(1).lower() != s.get("verdict_mechanical"):
+        problems.append(f"the page states the mechanical verdict {m.group(1).lower()!r} but --verdict gives "
+                        f"{s.get('verdict_mechanical')!r}")
     m = re.search(r"\*\*Verdict of E1 to E3:\s*(adopt|adapt|drop)\*\*", secs.get("## Verdict", ""), re.I)
     if not m:
         problems.append("the Verdict section has no line '**Verdict of E1 to E3: adopt|adapt|drop**'")
@@ -2719,7 +2940,7 @@ def check_page_extension(text, secs, rel):
     if s.get("verdict") == "adapt":
         design = next((v for h, v in secs.items() if h.lower().startswith("## adapted design")), "")
         for x in ("E4", "E5", "E6"):
-            if any(f.startswith(x) for f in ext.get("failed") or []):
+            if any(f.startswith(x) for f in (s.get("amended") or {}).get("failed") or []):
                 if not re.search(r"\b" + x + r"\b", design):
                     problems.append(f"{x} failed but the Adapted design section doesn't say what changes for it")
                 elif x == "E6" and not re.search(r"\bstrip", design, re.I):
@@ -2773,6 +2994,8 @@ def main(argv=None):
     ap.add_argument("--verdict", metavar="JSON")
     ap.add_argument("--check-page", metavar="MD")
     ap.add_argument("--hand-check", nargs=2, metavar=("REPORT", "VERDICTS"))
+    ap.add_argument("--relabel-e5", metavar="REPORT",
+                    help="E5: add the amendment's file labels to an existing report, offline (no model call)")
     ap.add_argument("--hand-tally", nargs=2, metavar=("REPORT", "TALLY"),
                     help='E5: record the kinds of weak harvested tests, [{"key": "<file>::<test>", "kind": "..."}]')
     args = ap.parse_args(argv)
@@ -2797,13 +3020,24 @@ def main(argv=None):
             print(f"Verdict: {s['verdict']} (E1 to E3; the E4 to E6 extension is pending, missing: "
                   f"{', '.join(ext['missing'])})")
         else:
-            print(f"Verdict: {s['verdict']} (extended by E4 to E6)")
-            print(f"Verdict of E1 to E3: {s['verdict_e1_e3']}")
+            am = s["amended"]
+            print(f"Verdict: {s['verdict']} (amended after the results: E4 judged on recall only, E5 on whole "
+                  f"files; the page states this one)")
+            for f in am["failed"]:
+                print(f"- failed: {f}")
+            for n in am["notes"]:
+                print(f"- note: {n}")
+            print(f"Mechanical verdict (rule as pre-registered): {s['verdict_mechanical']}")
             for f in ext["failed"]:
+                print(f"- failed: {f}")
+            print(f"Verdict of E1 to E3: {s['verdict_e1_e3']}")
+            for f in s["e1_e3_failed"]:
                 print(f"- failed: {f}")
         return 0
     if args.hand_tally:
         return hand_tally(*args.hand_tally)
+    if args.relabel_e5:
+        return relabel_e5(args.relabel_e5, args.jobs)
     if args.check_page:
         problems = check_page(args.check_page)
         for p in problems:

@@ -4179,9 +4179,111 @@
       }
     ],
     "hand_tally": {
-      "n": 0,
-      "kinds": {},
-      "entries": []
+      "n": 24,
+      "kinds": {
+        "one clause only (an error case); mutants of other clauses survive": 1,
+        "one clause only; mutants of other clauses survive": 14,
+        "empty or trivial input": 8,
+        "near the boundary its clause names, not on it": 1
+      },
+      "entries": [
+        {
+          "key": "parse_duration__haiku_quick_0::test_number_without_unit_raises",
+          "kind": "one clause only (an error case); mutants of other clauses survive"
+        },
+        {
+          "key": "backlog_close__haiku_thorough_0::test_sub_item_under_undecided_item_is_not_returned_separately",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "word_wrap__sonnet_quick_0::test_long_word_alone_on_line",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "vague_words__sonnet_thorough_1::test_empty_text",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "money_round__haiku_quick_0::test_above_high_is_clamped_to_high",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "page_slice__haiku_thorough_0::test_total_one_page_past_end",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "backlog_close__sonnet_quick_1::test_no_file_returns_empty",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "rate_limit__sonnet_thorough_0::test_request_just_inside_window_counted",
+          "kind": "near the boundary its clause names, not on it"
+        },
+        {
+          "key": "word_wrap__haiku_thorough_0::test_empty_text_gives_no_lines",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "merge_intervals__sonnet_thorough_1::test_adjacent_integers_not_overlapping_stay_apart",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "money_round__haiku_quick_0::test_below_low_is_clamped_to_low",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "rate_limit__haiku_thorough_1::test_future_requests_do_not_fill_the_limit",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "reserved_path__sonnet_quick_0::test_symlink_to_claude_folder",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "semver_compare__sonnet_thorough_0::test_major_numeric_not_lexicographic",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "vague_words__haiku_quick_0::test_vague_word_is_case_insensitive",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "merge_intervals__haiku_thorough_1::test_single_interval_is_returned_unchanged",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "backlog_close__haiku_quick_0::test_no_backlog_file_returns_empty",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "dedupe_ordered__haiku_thorough_1::test_two_items_different_returns_both",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "page_slice__sonnet_quick_0::test_page_past_end",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "rate_limit__sonnet_thorough_0::test_limit_one_with_none",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "merge_intervals__haiku_quick_0::test_point_intervals_touching_are_merged",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "parse_duration__sonnet_thorough_0::test_multi_digit_number",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "slugify__haiku_thorough_1::test_digits_are_kept",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "page_slice__sonnet_quick_0::test_zero_total_later_page",
+          "kind": "empty or trivial input"
+        }
+      ]
     },
     "cost": {
       "writers": {
@@ -4196,7 +4298,661 @@
       },
       "cost_usd": 43.3224
     },
-    "no_verdict_calls": 0
+    "no_verdict_calls": 0,
+    "files": [
+      {
+        "id": "backlog_close__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__haiku_quick_0",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__haiku_quick_1",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__haiku_thorough_1",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__sonnet_quick_0",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__sonnet_quick_0",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__sonnet_quick_1",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__sonnet_thorough_0",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__sonnet_thorough_1",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      }
+    ],
+    "file_totals": {
+      "weak_files": 0,
+      "good_files": 112,
+      "unreviewable_files": 8,
+      "inconclusive": true,
+      "per_writer_prompt": {
+        "haiku/quick": {
+          "files": 30,
+          "good_files": 28,
+          "weak_files": 0,
+          "unreviewable_files": 2,
+          "weak_file_rate": 0.0,
+          "weak_file_rate_ci": [
+            0.0,
+            0.1206
+          ]
+        },
+        "haiku/thorough": {
+          "files": 30,
+          "good_files": 29,
+          "weak_files": 0,
+          "unreviewable_files": 1,
+          "weak_file_rate": 0.0,
+          "weak_file_rate_ci": [
+            0.0,
+            0.117
+          ]
+        },
+        "sonnet/quick": {
+          "files": 30,
+          "good_files": 27,
+          "weak_files": 0,
+          "unreviewable_files": 3,
+          "weak_file_rate": 0.0,
+          "weak_file_rate_ci": [
+            0.0,
+            0.1246
+          ]
+        },
+        "sonnet/thorough": {
+          "files": 30,
+          "good_files": 28,
+          "weak_files": 0,
+          "unreviewable_files": 2,
+          "weak_file_rate": 0.0,
+          "weak_file_rate_ci": [
+            0.0,
+            0.1206
+          ]
+        }
+      }
+    }
   },
   "claude_version": "2.1.352 (Claude Code)",
   "calls": {
@@ -4223,10 +4979,13 @@
         0.0294
       ],
       "inconclusive": false,
-      "weak_total": 1768
+      "weak_total": 1768,
+      "weak_files": 0,
+      "good_files": 112
     },
     "e6": null,
     "verdict": "drop",
+    "verdict_mechanical": "drop",
     "verdict_e1_e3": "drop",
     "extension": {
       "status": "pending",
@@ -4235,6 +4994,13 @@
         "e6"
       ],
       "failed": []
-    }
+    },
+    "amended": {
+      "failed": [],
+      "notes": []
+    },
+    "e1_e3_failed": [
+      "no E1 configuration within 10% false alarms on the synthetic corpus"
+    ]
   }
 }

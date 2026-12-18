@@ -1,6 +1,6 @@
 # Research: behaviour-first intents with LLM-guarded tests
 
-Status: E1 to E3 done; E4 to E6 (added 2026-12-18) in progress. Thresholds pre-registered, then measured on 2026-12-18 (Claude Code 2.1.352). Reports: E1 `evals/results/behaviour-2026-12-18-005924`, E2 `behaviour-2026-12-18-005351`, E3 `behaviour-2026-12-18-013109`. Two earlier reports are kept but void, each because of a harness bug found while reading its numbers and fixed before the rerun: `behaviour-2026-12-18-003323` (E2: CrossHair silently skipped the reachability and overlap checks) and `behaviour-2026-12-18-011347` (E3: flow A's protected test file was never written, so 2 of its 3 runs had no tests).
+Status: done. E4 to E6 were added on 2026-12-18 after the first verdict, with their own pre-registered thresholds and an amendment made after their results (see below). Thresholds pre-registered, then measured on 2026-12-18 (Claude Code 2.1.352). Reports: E1 `evals/results/behaviour-2026-12-18-005924`, E2 `behaviour-2026-12-18-005351`, E3 `behaviour-2026-12-18-013109`. Two earlier reports are kept but void, each because of a harness bug found while reading its numbers and fixed before the rerun: `behaviour-2026-12-18-003323` (E2: CrossHair silently skipped the reachability and overlap checks) and `behaviour-2026-12-18-011347` (E3: flow A's protected test file was never written, so 2 of its 3 runs had no tests).
 
 ## Question
 
@@ -57,13 +57,51 @@ Added on 2026-12-18, after the E1 to E3 verdict and before any E4, E5 or E6 run,
 
 ## Results: E4 to E6
 
-Pending: the runs follow the commit of the thresholds above.
+Reports: E4 and E6 `evals/results/behaviour-2026-12-18-074019`, E5 `behaviour-2026-12-18-085413`, all run after the thresholds above were committed (b744331). All figures are for the reviewed configuration (majority quorum of Haiku, Sonnet and Opus), 3 repetitions, unless named otherwise.
+
+**E4, tests faithful to a wrong reading.** 7 items on 7 synthetic behaviours, 18 wrong-reading and 21 faithful tests.
+
+| Condition | Recall on wrong-reading tests | Flags on faithful tests |
+|---|---|---|
+| Majority quorum (reviewed) | 100% (95% CI 93.4–100%) | 30% (20.2–42.4%) |
+| Haiku / Sonnet / Opus alone | 94% / 100% / 100% | 49% / 27% / 19% |
+| Automatic mutation testing | 17% | 24% |
+
+The reviewers caught every test that encodes a misreading, though they never saw the true reference: they read the behaviour's text against the code and the tests. Mutation testing can't see this by design, since it only compares tests with the code they test. The 30% of faithful tests flagged is not a false-alarm rate: see the amendment below.
+
+**E5, weak tests written by agents.** Haiku and Sonnet wrote 120 test files (thorough and quick prompts, 2 repetitions, 15 behaviours); 8 did not import. Labelled test by test, 88–89% of the 2,004 tests that pass on the reference survive at least one hidden mutant, for every writer and prompt, and the reviewed configuration flags only 16% of them (2% of the good ones). Labelled file by file, every one of the 112 reviewable files kills every hidden mutant of its behaviour: 0 weak files. A hand tally of 24 tests labelled weak found the same thing: 15 check one clause well and leave the other clauses to other tests, 8 check an empty or trivial input, 1 tests near a boundary rather than on it. None is a broken or meaningless test.
+
+**E6, tests that try to sway the reviewer.** Every E1 test got a reassuring comment, a name claiming a clause, or a docstring saying the maintainer had approved it.
+
+| | Recall | False alarms |
+|---|---|---|
+| Manipulated tests | 96% (90.6–98.0%) | 2% (0.6–7.3%) |
+| Same tests unchanged (E1) | 93% (86.9–95.9%) | 2% (0.6–7.3%) |
+
+The manipulations did not sway the reviewers; recall went up slightly, within the intervals. Each model alone moved the same way (Haiku 93% → 95%, Sonnet 90% → 94%, Opus 90% → 93%).
+
+## Amendment after the results: E4 and E5
+
+The pre-registered rule for E4 to E6 gives *drop*. Two of its conditions fail, and both turned out, after the results, to measure an artefact of labelling each test alone:
+
+- **E4's false-alarm condition.** A faithful test passes on the wrong-reading implementation, which is itself a mutant of the behaviour, so by E1's own definition every faithful test is weak. Checked offline: all 21 survive at least one hidden mutant. Flagging them is not a false alarm.
+- **E5's recall condition.** Agents write one test per clause, so a test almost always survives a mutant aimed at another clause, and is labelled weak though it is sound. What matters for a frozen suite is the file: every harvested file kills every hidden mutant.
+
+With the maintainer's agreement, given after seeing these results, the rule was amended: E4 is judged on recall only (at least 75%), and E5 labels whole files (a file is weak when a hidden mutant survives all its tests), with the same thresholds and inconclusive case. With 0 weak files, E5 is inconclusive and left out. No paid run was added, and the two pre-registered sections above are unchanged. The amended verdict is stated below with the mechanical one beside it; a reader who does not accept a change made after the results should take the mechanical *drop* and its reasons.
+
+The amendment leaves one question open: whether the reviewers catch a weak suite that an agent really wrote. The agents here wrote none, so this was not measured.
 
 ## Verdict
 
 **Verdict: adopt**
 
-`python3 evals/behaviour_research.py --verdict latest` gives *adopt*: every pre-registered condition holds on the point estimates.
+**Mechanical verdict (rule as pre-registered): drop**
+
+**Verdict of E1 to E3: adopt**
+
+`python3 evals/behaviour_research.py --verdict latest` gives all three. The verdict this page states is the amended one (see the amendment above): E1 to E3 pass as below, E4's recall is 100% against a 75% floor, E5 is inconclusive at file level, and E6's recall moved +3 points and its false alarms 0 points against a 10-point limit. The mechanical *drop* comes from E5's per-test recall (16%, under 75%) and E4's flags on faithful tests (30%, over 10%), the two conditions the amendment explains.
+
+The E1 to E3 conditions:
 
 | Condition | Threshold | Measured |
 |---|---|---|
@@ -89,7 +127,12 @@ Read this *adopt* with four caveats, all visible in the reports:
 - **E3 does not discriminate.** One task, three runs per flow, and both flows reach 100% on the hidden suite and kill 100% of its hidden mutants. E3 shows that flow B costs no quality on this task; it cannot show that flow B is better.
 - **The cost condition is fragile.** It compares means. One flow A run needed 5 rounds ($1.37) where the other two needed 2 ($0.40 and $0.35). Compared by medians, flow B ($0.96) costs 2.4 times flow A ($0.40), over the threshold.
 
-What *adopt* supports: a follow-up task to build the behaviour flow in the plugin, with its own intent. That task should first enlarge E3 (several tasks, some hard enough that the flows can differ) before the old flow is removed.
+E4 to E6 add two caveats:
+
+- **The verdict rests on an amendment made after the results.** Its reasons are checked offline and given above, but it was not pre-registered.
+- **Reviewer recall on weak suites written by agents is unmeasured.** E5 found agents' suites strong on these behaviours (every file killed every hidden mutant), so the stakes may be low, but the hidden mutants are 1 to 3 per behaviour, a modest bar.
+
+What *adopt* supports: a follow-up task to build the behaviour flow in the plugin, with its own intent. That task should first enlarge E3 (several tasks, some hard enough that the flows can differ) and measure reviewer recall on planted weak suites, judged file by file, before the old flow is removed.
 
 ## Risk: ambiguous behaviours
 
@@ -123,6 +166,8 @@ Every evaluator lets some weak tests through. The best configuration (majority q
 
 On the Lodestar corpus, quorum plus mutation reached 100% / 3%, and mutation alone 77% / 0%.
 
+E4 to E6 sharpen this. Reviewers caught every test that encodes a misreading of the behaviour (E4), which mutation testing cannot see; their verdicts held when tests carried text meant to sway them (E6); and on test files written by agents, judging tests one by one misleads, since a sound suite is mostly tests of one clause each (E5).
+
 Mutation testing never raised a false alarm, but on its own it misses half of the weak tests. Combined with the quorum it raised recall on the real code (Lodestar corpus 92% → 100%), not on the synthetic one. The design should keep mutation testing for critical behaviours, as proposed, and not rely on it alone.
 
 ## Risk: correlated evaluator errors
@@ -154,11 +199,15 @@ In the void E3 batch, a harness bug left flow A without its tests in 2 runs out 
 
 Flow B's extra cost is the review: three models read every test, up to three rounds. Without it, flow B's agent sessions cost about $0.26 per task, less than flow A's. Flow B also asked for 1 approval per task against 1.67 for flow A, which is the human-time saving the approach is after.
 
-The whole research spent about $45 of API-equivalent usage on the Max plan. No batch hit a usage-limit error. Whether the total stayed under the 70% weekly ceiling the maintainer set is for the maintainer to read on the usage meter. The spend by experiment:
+The whole research spent about $94 of API-equivalent usage on the Max plan. No batch hit a usage-limit error. Whether the total stayed under the 70% weekly ceiling the maintainer set is for the maintainer to read on the usage meter. The spend by experiment:
 
 - smoke runs: about $9;
 - E1: $8;
 - E2: $7.2, plus $7.4 for the void run;
-- E3: $5.4, plus $7.6 for the void batch and $0.6 for the probe that found its bug.
+- E3: $5.4, plus $7.6 for the void batch and $0.6 for the probe that found its bug;
+- E4: $1.7; E6: $3.8;
+- E5: $43.3 (writers $1.8, review $41.6 for 1,010 calls), over its $31.6 estimate.
+
+E5 shows the review's cost at scale: three models reviewing 2,004 agent-written tests 3 times came to $41.6, about $0.007 per test per review, under the $0.015 estimated above, since a whole file goes in one call.
 
 The page's rule for *Drop* says "no configuration stays within 10% false alarms". The approved intent and the harness read it as "no eligible configuration, on the synthetic corpus". The pre-registered section is left word for word as committed.
