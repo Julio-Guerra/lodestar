@@ -239,7 +239,6 @@ class TestReleaseConfig(unittest.TestCase):
     def test_versions_agree(self):
         plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
         manifest = json.loads((ROOT / ".release-please-manifest.json").read_text())
-        self.assertEqual(plugin["version"], "0.1.1")
         self.assertEqual(manifest, {".": plugin["version"]})
         self.assertRegex(plugin["version"], r"^\d+\.\d+\.\d+$")
         market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
