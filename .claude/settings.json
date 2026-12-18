@@ -1,4 +1,5 @@
 {
+  "enabledPlugins": { "lodestar@lodestar": false },
   "hooks": {
     "SessionStart": [
       { "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/intent-mode/intent.py\" session-start" }] }
