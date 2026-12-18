@@ -33,22 +33,26 @@ Usage:
   python3 evals/behaviour_research.py --setup              # research virtualenv in $TMPDIR
   python3 evals/behaviour_research.py --dry-run            # builds E1 to E6; calls no model
   python3 evals/behaviour_research.py [--only e1,...,e6] [--reps 3] [--models haiku,sonnet,opus]
+                                     [--contract-model sonnet]
   python3 evals/behaviour_research.py --check-report <json|latest> [--experiments e1,e2,e3]
   python3 evals/behaviour_research.py --verdict <json|latest>
   python3 evals/behaviour_research.py --check-page docs/research/behaviour-intents.md
   python3 evals/behaviour_research.py --hand-check <report.json> <verdicts.json>
   python3 evals/behaviour_research.py --hand-tally <report.json> <tally.json>   # E5 weak-test kinds
-  python3 evals/behaviour_research.py --compare <old.json> <new.json|latest>   # two runs side by side
+  python3 evals/behaviour_research.py --compare <old> <new>   # two runs side by side; each side: a report,
+                                     # a comma-separated list of reports, or latest (merged per experiment)
 
 --models is the panel, 1 to 5 model names or IDs Claude Code accepts (default haiku,sonnet,opus): each member
 is a single-model condition (single_<name>, characters outside [A-Za-z0-9._-] written _), the quorums vote
 over the panel (majority: more than half), the angle prompts go to its members in order (fail, wrong
 implementation, example mapping; a fourth and fifth member get the first and second again), and the
-correlated-error figures pair its members. CrossHair contracts are written by sonnet, only when the panel
-holds it; E2 is judged by opus whatever the panel. Every report records, per requested name, the exact model IDs that answered (model_ids).
+correlated-error figures pair its members. The CrossHair contracts (E1's crosshair condition, E2's contracts
+variant) are written by --contract-model (default sonnet), and E2 is judged by opus, both whatever the panel, so
+every panel gets the CrossHair condition. Every report records, per requested name, the exact model IDs that answered (model_ids).
 
 `latest` merges, per experiment, the newest complete (non-partial) evals/results/behaviour-*.json that holds
-it, so batches run on different days make one result.
+it, so batches run on different days make one result. --compare merges each side the same way (a list of
+reports, or latest) and recomputes its verdicts from the merged sections, never from a file's stored summary.
 
 Reports: $BR_RESULTS_DIR or evals/results/behaviour-<stamp>.json and .md, through scrub().
 """
@@ -82,6 +86,8 @@ sys.path.insert(0, str(EVALS))
 from run import clean_env, scrub  # noqa: E402  (same isolation and scrubbing as evals/run.py)
 
 MODELS = ("haiku", "sonnet", "opus")          # the default panel (--models)
+CONTRACT_MODEL = "sonnet"     # writes the CrossHair contracts (--contract-model), whatever the panel
+JUDGE_MODEL = "opus"          # judges E2's Example Mapping outputs, whatever the panel
 MAX_PANEL = 5
 # The angle prompts, given to the panel's members in this order (cycling past the third member).
 ANGLE_PROMPTS = ("e1_angle_fail", "e1_angle_wrong_impl", "e1_angle_then_map")
@@ -131,6 +137,14 @@ def parse_panel(text):
     if dups:
         raise ValueError(f"--models lists a model twice: {', '.join(dups)}")
     return models
+
+
+def contract_model(args):
+    """The model that writes the CrossHair contracts (E1's crosshair condition, E2's contracts variant). It is
+    independent of the panel, so every panel gets the CrossHair condition C8 requires; args built by hand (tests,
+    older callers) without a --contract-model string get the default."""
+    m = getattr(args, "contract_model", None)
+    return m if isinstance(m, str) and m.strip() else CONTRACT_MODEL
 
 
 def panel_of(section):
@@ -1042,6 +1056,7 @@ def run_e1(args, behaviours, caller, state):
     bs = [b for b in behaviours if b.corpus in ("synthetic", "lodestar")]
     models = args.models
     angles = panel_angles(models)
+    cm = contract_model(args)
     jobs = []
     for rep in range(args.reps):
         for b in bs:
@@ -1049,10 +1064,10 @@ def run_e1(args, behaviours, caller, state):
                 jobs.append((("base", m, b.id, rep), e1_prompt(b, "e1_base", rep), m, parse_test_verdicts))
             for m in models:
                 jobs.append((("angle", m, b.id, rep), e1_prompt(b, angles[m], rep), m, parse_test_verdicts))
-            if b.corpus == "synthetic" and "sonnet" in models:
+            if b.corpus == "synthetic":
                 prompt = fill(read_prompt("e1_contract"), BEHAVIOUR=b.behaviour_text().strip(),
                               CODE=b.reference_source().strip())
-                jobs.append((("contract", "sonnet", b.id, rep), prompt, "sonnet", parse_python_module))
+                jobs.append((("contract", cm, b.id, rep), prompt, cm, parse_python_module))
     state["planned_calls"] = len(jobs)
     state["records"] = {}
     try:
@@ -1090,12 +1105,12 @@ def e1_offline(args, bs, records):
 
 
 def e1_crosshair(args, b, records, muts, killed_by_any, test_kills, have_ch):
-    """Per repetition: the contract Sonnet wrote, checked on the reference, on the automatic mutants (only
+    """Per repetition: the contract the contract model (Sonnet by default) wrote, checked on the reference, on the automatic mutants (only
     non-equivalent ones, capped) and on the hidden mutants."""
     reps = {}
     pool = [(mid, src) for mid, src in muts if mid in killed_by_any][:MAX_CROSSHAIR_MUTANTS]
     for rep in range(args.reps):
-        rec = records.get(("contract", "sonnet", b.id, rep))
+        rec = records.get(("contract", contract_model(args), b.id, rep))
         if not rec or not rec.get("ok") or not have_ch:
             reps[rep] = {"status": ("unavailable" if not have_ch else "no_contract"), "flags": None}
             continue
@@ -1194,9 +1209,10 @@ def e1_metrics(args, bs, state):
     cost = {"single_" + condition_name(m): spent("base", [m]) for m in args.models}
     cost["quorum"] = spent("base", args.models)
     cost["angles"] = spent("angle", args.models)
-    cost["contracts_sonnet"] = spent("contract", ["sonnet"])
+    contracts_key = "contracts_" + condition_name(contract_model(args))    # contracts_sonnet by default
+    cost[contracts_key] = spent("contract", [contract_model(args)])
     cost["mutation"] = {"cost_usd": 0.0, "duration_s": round(sum(o["mutation_seconds"] for o in offline.values()), 1)}
-    cost["crosshair"] = {"cost_usd": cost["contracts_sonnet"]["cost_usd"],
+    cost["crosshair"] = {"cost_usd": cost[contracts_key]["cost_usd"],
                          "duration_s": round(sum(r.get("seconds", 0) for o in offline.values()
                                                  for r in o.get("crosshair", {}).values()), 1)}
     n_tests = sum(len(b.tests) for b in bs) * args.reps
@@ -1311,19 +1327,20 @@ def run_e2(args, sets, caller, state):
             for m in args.models:
                 jobs.append((("map", m, s["id"], rep), fill(read_prompt("e2_example_mapping"), BEHAVIOURS=s["text"].strip()),
                              m, parse_example_mapping))
-            if s.get("signature") and "sonnet" in args.models:
+            if s.get("signature"):
                 ids = behaviour_ids(s["text"]) or ["B1"]
                 _, params, _ = parse_signature(s["signature"])
                 prompt = fill(read_prompt("e2_contracts"), BEHAVIOURS=s["text"].strip(), SIGNATURE=s["signature"].strip(),
                               IDS=", ".join(ids), PARAMS=", ".join(p for p, _ in params))
-                jobs.append((("contract", "sonnet", s["id"], rep), prompt, "sonnet", parse_python_module))
+                jobs.append((("contract", contract_model(args), s["id"], rep), prompt, contract_model(args),
+                             parse_python_module))
     planted = [s for s in sets if not s["control"]]
     state["planned_calls"] = len(jobs) + len([1 for s in planted for _ in args.models for _ in range(args.reps)]) \
         + len([1 for s in planted if s.get("signature")]) * args.reps
     state["records"], state["judge"], state["contracts"] = {}, {}, {}
     if caller.dry:
         caller.run(jobs)
-        caller.planned += [(None, "opus")] * (state["planned_calls"] - len(jobs))
+        caller.planned += [(None, JUDGE_MODEL)] * (state["planned_calls"] - len(jobs))
         return state
     caller.run(jobs, state["records"])
     by_id = {s["id"]: s for s in sets}
@@ -1359,7 +1376,7 @@ def run_e2(args, sets, caller, state):
         else:
             continue
         jjobs.append(((kind, m, sid, rep), fill(read_prompt("e2_judge"), BEHAVIOURS=s["text"].strip(), ISSUES=issues,
-                                                OUTPUT=out), "opus", parse_judge(ids)))
+                                                OUTPUT=out), JUDGE_MODEL, parse_judge(ids)))
     caller.run(jjobs, state["judge"])
     state["result"] = e2_metrics(args, sets, state)
     return state
@@ -2719,15 +2736,19 @@ def report_files():
     return sorted(results_dir().glob("behaviour-*.json"))
 
 
-def resolve_report(arg):
-    """A report dict: the file given, or for `latest` the newest complete section of each experiment."""
-    if arg != "latest":
-        return json.loads(Path(arg).read_text())
+def merge_reports(files, strict=False):
+    """One report from several: per experiment, the section of the newest file (by name, so by the stamp in
+    behaviour-<stamp>.json) that holds it complete, a partial run's stopped experiment being left out. Batches run
+    on different days thus make one result. Returns (merged, {experiment: path}). An unreadable file is skipped,
+    or with `strict` (files the user named) raises ValueError, so a typo never silently drops a batch."""
     merged = {"partial": False, "stopped_by": None, "sources": {}}
-    for f in reversed(report_files()):
+    paths = {}
+    for f in sorted((Path(x) for x in files), key=lambda x: x.name, reverse=True):
         try:
             r = json.loads(f.read_text())
-        except ValueError:
+        except (OSError, ValueError) as e:
+            if strict:
+                raise ValueError(f"{f}: not a readable report ({e})")
             continue
         for exp in ALL_EXPERIMENTS:
             if exp in merged or not r.get(exp):
@@ -2736,6 +2757,15 @@ def resolve_report(arg):
                 continue
             merged[exp] = r[exp]
             merged["sources"][exp] = f.name
+            paths[exp] = f
+    return merged, paths
+
+
+def resolve_report(arg):
+    """A report dict: the file given, or for `latest` the newest complete section of each experiment."""
+    if arg != "latest":
+        return json.loads(Path(arg).read_text())
+    merged, _ = merge_reports(report_files())
     if not merged["sources"]:
         raise FileNotFoundError(f"no behaviour report in {results_dir()}")
     merged["summary"] = summarise(merged)
@@ -2858,26 +2888,51 @@ def fmt_model_ids(ids):
 
 
 # ---------------------------------------------------------------- comparing two runs
+def compare_files(arg):
+    """The report files one side of --compare names: `latest` (every report in the results folder), one path,
+    or a comma-separated list of paths (a study whose experiments ran in several batches)."""
+    if arg.strip() == "latest":
+        return report_files()
+    files = [Path(x.strip()) for x in arg.split(",") if x.strip()]
+    if not files:
+        raise ValueError(f"--compare: no report named in {arg!r}")
+    return files
+
+
 def load_for_compare(arg):
-    """A report for --compare. For `latest` (the newest complete section of each experiment) the Claude Code
-    versions and model IDs come from the files the sections were taken from."""
-    report = resolve_report(arg)
-    if arg == "latest":
-        versions, ids = set(), {}
-        for name in sorted(set(report.get("sources", {}).values())):
-            try:
-                src = json.loads((results_dir() / name).read_text())
-            except (OSError, ValueError):
-                continue
-            if src.get("claude_version"):
-                versions.add(src["claude_version"])
-            for k, v in (src.get("model_ids") or {}).items():
-                ids.setdefault(k, set()).update(v)
-        if versions:
-            report["claude_version"] = " / ".join(sorted(versions))
-        if ids:
-            report["model_ids"] = {k: sorted(v) for k, v in ids.items()}
+    """One side of --compare: its files merged the way `latest` merges them (newest file wins per experiment),
+    the verdicts recomputed by summarise from the merged sections (a file's stored summary is the verdict of
+    that file alone, wrong for a study spread over several files), and the Claude Code versions and model IDs
+    taken as the set over the files the sections came from. `experiments` lists the experiments the side holds,
+    so a side missing some is shown as incomplete rather than with a verdict its missing experiments decide."""
+    files = compare_files(arg)
+    report, paths = merge_reports(files, strict=arg.strip() != "latest")
+    if not paths:
+        raise FileNotFoundError(f"--compare: no behaviour report section in {arg}")
+    versions, ids = set(), {}
+    for f in sorted(set(paths.values())):
+        src = json.loads(Path(f).read_text())
+        if src.get("claude_version"):
+            versions.add(src["claude_version"])
+        for k, v in (src.get("model_ids") or {}).items():
+            ids.setdefault(k, set()).update(v)
+    if versions:
+        report["claude_version"] = " / ".join(sorted(versions))
+    if ids:
+        report["model_ids"] = {k: sorted(v) for k, v in ids.items()}
+    report["experiments"] = [exp for exp in ALL_EXPERIMENTS if exp in paths]
+    report["summary"] = summarise(report)
+    if not has_verdict_input(report["summary"]) and len(files) == 1:
+        # A hand-made fragment: none of its sections holds what the verdict reads (no E1 best configuration,
+        # E2 recall, E3 flows or E4 to E6 reviewed figures), so summarise has nothing to recompute from.
+        report["summary"] = json.loads(Path(files[0]).read_text()).get("summary") or {}
+        report["experiments"] = list(ALL_EXPERIMENTS)
     return report
+
+
+def has_verdict_input(summary):
+    """Whether a summary was computed from at least one figure the verdict rule reads."""
+    return any(summary.get(k) is not None for k in ("e1", "e2_recall", "e3") + EXTENSION)
 
 
 def condition_rows(exp, section):
@@ -2909,7 +2964,7 @@ def points(old, new):
 
 
 def report_summary(report):
-    """A report's summary: the one it carries, else computed; {} when it can't be (a hand-made fragment)."""
+    """A report's summary: the one load_for_compare computed, else computed here; {} when it can't be."""
     if report.get("summary"):
         return report["summary"]
     try:
@@ -2918,18 +2973,32 @@ def report_summary(report):
         return {}
 
 
+def side_verdict(report, summary, key, needs):
+    """One side's verdict for --compare, or `incomplete (no e2, e3)` when the side lacks an experiment the verdict
+    needs: the rule would then answer drop for want of figures, which is no result to compare."""
+    held = report.get("experiments")
+    held = list(ALL_EXPERIMENTS) if held is None else held
+    missing = [exp for exp in needs if exp not in held]
+    if missing:
+        return f"incomplete (no {', '.join(missing)})", False
+    return summary.get(key) or "-", True
+
+
 def compare_reports(old, new):
-    """Two runs side by side (--compare): versions and model IDs, the verdicts with CHANGED where they differ,
-    then per experiment each condition's recall and false alarms with the change in points."""
+    """Two runs side by side (--compare): versions and model IDs, the verdicts with CHANGED where they differ
+    (not compared when a side lacks experiments), then per experiment each condition's recall and false alarms
+    with the change in points."""
     lines = ["Comparing OLD and NEW behaviour reports", "",
              f"Claude Code: OLD {old.get('claude_version') or '-'} | NEW {new.get('claude_version') or '-'}",
              f"Model IDs:   OLD {fmt_model_ids(old.get('model_ids'))} | NEW {fmt_model_ids(new.get('model_ids'))}", "",
              "Verdicts:"]
     so, sn = report_summary(old), report_summary(new)
-    for key, label in (("verdict", "amended (the page's)"), ("verdict_mechanical", "mechanical (as pre-registered)"),
-                       ("verdict_e1_e3", "E1 to E3")):
-        a, b = so.get(key) or "-", sn.get(key) or "-"
-        lines.append(f"- {label}: OLD {a} | NEW {b}" + ("   CHANGED" if a != b else ""))
+    for key, label, needs in (("verdict", "amended (the page's)", ALL_EXPERIMENTS),
+                              ("verdict_mechanical", "mechanical (as pre-registered)", ALL_EXPERIMENTS),
+                              ("verdict_e1_e3", "E1 to E3", ("e1", "e2", "e3"))):
+        (a, a_ok), (b, b_ok) = side_verdict(old, so, key, needs), side_verdict(new, sn, key, needs)
+        mark = ("   CHANGED" if a != b else "") if a_ok and b_ok else "   (not compared: a side is incomplete)"
+        lines.append(f"- {label}: OLD {a} | NEW {b}" + mark)
     for exp in ALL_EXPERIMENTS:
         ro, rn = condition_rows(exp, old.get(exp)), condition_rows(exp, new.get(exp))
         if not ro and not rn:
@@ -3178,8 +3247,12 @@ def main(argv=None):
                     help=f"the panel: 1 to {MAX_PANEL} comma-separated model names or IDs Claude Code accepts; each "
                          "is a single-model condition, the quorums vote over them, and the angle prompts go to them in "
                          "order (fail, wrong implementation, example mapping; cycling past the third)")
+    ap.add_argument("--contract-model", default=CONTRACT_MODEL,
+                    help="model that writes the CrossHair contracts (E1 crosshair, E2 contracts variant), "
+                         "whether or not it is in the panel")
     ap.add_argument("--compare", nargs=2, metavar=("OLD", "NEW"),
-                    help="two report JSON files (NEW may be `latest`): figures, verdicts, model IDs side by side")
+                    help="two runs side by side (figures, verdicts, model IDs); each side is a report JSON, a "
+                         "comma-separated list of them (merged, newest file per experiment), or `latest`")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="parallel offline work")
     ap.add_argument("--parallel", type=int, default=4, help="model calls in flight")
     ap.add_argument("--agent-model", default="sonnet", help="model of the E3 agent sessions")
@@ -3246,7 +3319,11 @@ def main(argv=None):
     if args.hand_check:
         return hand_check(*args.hand_check)
     if args.compare:
-        print(compare_reports(*(load_for_compare(a) for a in args.compare)))
+        try:
+            sides = [load_for_compare(a) for a in args.compare]
+        except (OSError, ValueError) as e:
+            sys.exit(f"--compare: {e}")
+        print(compare_reports(*sides))
         return 0
 
     try:

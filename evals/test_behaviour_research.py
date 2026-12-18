@@ -1022,8 +1022,19 @@ class TestRerunWithNewModels(unittest.TestCase):
         p = self.harness("--dry-run", "--models", "claude-x-1,m2")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         plan = self.plan(p.stdout)
-        # E1: 15 behaviours x 3 reps x (2 base + 2 angle prompts), no contract (sonnet is not in the panel).
-        self.assertEqual(plan["E1"], 15 * 3 * 4, p.stdout)
+        corpus = br.load_corpus()
+        n_e1 = sum(1 for b in corpus if b.corpus in ("synthetic", "lodestar"))
+        n_syn = sum(1 for b in corpus if b.corpus == "synthetic")
+        sets = br.load_ambiguity_set()
+        planted = [s for s in sets if not s["control"]]
+        n_sig = sum(1 for s in sets if s.get("signature"))
+        # E1: 15 behaviours x 3 reps x (2 base + 2 angle prompts), plus the contract writer (sonnet, though not in
+        # the panel) once per synthetic behaviour and rep: the CrossHair condition exists whatever the panel.
+        self.assertEqual(n_e1, 15)
+        self.assertEqual(plan["E1"], n_e1 * 3 * 4 + n_syn * 3, p.stdout)
+        # E2: each set mapped by both members, the contracts variant on the sets with a signature, the judge.
+        self.assertEqual(plan["E2"], len(sets) * 3 * 2 + n_sig * 3 + len(planted) * 2 * 3
+                         + sum(1 for s in planted if s.get("signature")) * 3, p.stdout)
         self.assertEqual(plan["E4"], 7 * 3 * 2, p.stdout)
 
     def test_c26_e1_conditions_quorum_and_correlated_errors_follow_the_panel(self):
@@ -1099,6 +1110,171 @@ class TestRerunWithNewModels(unittest.TestCase):
         self.assertIn("OLD 1.0.0 | NEW 2.0.0", out)
         self.assertIn("OLD - | NEW haiku: claude-haiku-9", out)
         self.assertRegex(out, r"synthetic/single_haiku\s+80%\s+85%\s+\+5\.0 pts\s+5%\s+5%\s+\+0\.0 pts")
+
+    # The study's results are spread over several report files, one or two experiments each.
+    STUDY = ["behaviour-2026-12-18-005924.json", "behaviour-2026-12-18-005351.json",
+             "behaviour-2026-12-18-013109.json", "behaviour-2026-12-18-074019.json",
+             "behaviour-2026-12-18-085413.json"]
+
+    def compare_in_results(self, old, new):
+        """--compare run on the committed reports (BR_RESULTS_DIR pointed at evals/results)."""
+        env = self.env()
+        env["BR_RESULTS_DIR"] = str(ROOT / "evals" / "results")
+        return subprocess.run([sys.executable, str(ROOT / "evals" / "behaviour_research.py"), "--compare", old, new],
+                              cwd=ROOT, capture_output=True, text=True, env=env, timeout=300)
+
+    def study(self):
+        return ",".join(str(ROOT / "evals" / "results" / f) for f in self.STUDY)
+
+    def test_c27_compare_the_study_merged_from_its_files_with_latest(self):
+        p = self.compare_in_results(self.study(), "latest")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        out = p.stdout
+        self.assertNotIn("CHANGED", out)
+        self.assertNotIn("incomplete", out)
+        self.assertRegex(out, r"amended \(the page's\): OLD adopt \| NEW adopt\n")
+        self.assertRegex(out, r"mechanical \(as pre-registered\): OLD drop \| NEW drop\n")
+        self.assertRegex(out, r"E1 to E3: OLD adopt \| NEW adopt\n")
+        for exp in ("E1:", "E2:", "E3:", "E4:", "E5:", "E6:"):
+            self.assertIn("\n" + exp + "\n", out)
+        self.assertIn("OLD 2.1.352 (Claude Code) | NEW 2.1.352 (Claude Code)", out)
+
+    def test_c27_one_partial_file_is_not_taken_for_the_study(self):
+        e5_only = str(ROOT / "evals" / "results" / "behaviour-2026-12-18-085413.json")
+        stored = json.loads(Path(e5_only).read_text())["summary"]
+        self.assertEqual(stored["verdict"], "drop", "the file's own summary: the verdict of E5 alone")
+        p = self.compare_in_results(e5_only, self.study())
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        out = p.stdout
+        self.assertNotIn("CHANGED", out)
+        self.assertNotIn("OLD drop", out, "the file's stale per-file summary is not reported as a verdict")
+        self.assertRegex(out, r"amended \(the page's\): OLD incomplete \(no e1, e2, e3, e4, e6\) \| NEW adopt"
+                              r"\s+\(not compared: a side is incomplete\)")
+        self.assertRegex(out, r"E1 to E3: OLD incomplete \(no e1, e2, e3\) \| NEW adopt")
+        # Its own figures are still compared: E5 is the same section on both sides.
+        self.assertRegex(out, r"\nE5:\n")
+        e5_rows = out.split("\nE5:\n")[1].split("\n\n")[0].splitlines()[1:]
+        self.assertTrue(e5_rows and all(re.search(r"\+0\.0 pts", r) for r in e5_rows), e5_rows)
+
+    def test_c27_a_list_merges_with_the_newest_file_winning(self):
+        older = self.small_report(0.50, "adopt", "1.0.0")
+        newer = self.small_report(0.90, "adopt", "2.0.0", {"haiku": ["claude-haiku-9"]})
+        a, b = self.dir / "behaviour-2027-01-01-000000.json", self.dir / "behaviour-2027-01-02-000000.json"
+        a.write_text(json.dumps(older))
+        b.write_text(json.dumps(newer))
+        side = br.load_for_compare(f"{b},{a}")
+        self.assertEqual(side["e1"]["conditions"]["synthetic"]["single_haiku"]["recall"], 0.90)
+        self.assertEqual(side["claude_version"], "2.0.0", "versions over the files the sections came from")
+        p = self.harness("--compare", f"{a},{self.dir / 'missing.json'}", str(b))
+        self.assertNotEqual(p.returncode, 0, "a named file that can't be read is an error, not a dropped batch")
+        self.assertIn("missing.json", p.stderr)
+
+
+# A fake claude for the contract writer: E1 and E2 contract prompts get a contract module, Example Mapping a
+# questions list, the judge a verdict per planted id, review prompts FAKE_REVIEWER's answer. Each call's model and
+# prompt kind go to calls.log beside it.
+FAKE_ALL = r'''import json, re, sys
+from pathlib import Path
+a = sys.argv[1:]
+if "--version" in a:
+    print("9.9.9 (Claude Code)")
+    sys.exit(0)
+prompt, model = a[a.index("-p") + 1], a[a.index("--model") + 1]
+if prompt.startswith("You write executable contracts for a symbolic checker (CrossHair, analysis"):
+    kind, out = "e1_contract", "```python\nimport impl\n\ndef contract_f() -> None:\n    assert True\n```"
+elif prompt.startswith("You write executable contracts"):
+    ids = sorted(set(re.findall(r"\b(B\d+)\b", prompt))) or ["B1"]
+    body = "".join(f"def pre_{i}(*a):\n    return True\n\ndef post_{i}(*a):\n    return True\n\n" for i in ids)
+    kind, out = "e2_contract", "```python\n" + body + "```"
+elif prompt.startswith("You run an Example Mapping"):
+    kind, out = "map", json.dumps({"rules": [], "examples": [], "questions": []})
+elif prompt.startswith("You grade whether"):
+    ids = re.findall(r"^- `([^`]+)`:", prompt, re.M)
+    kind, out = "judge", json.dumps({i: {"raised": False, "evidence": ""} for i in ids})
+else:
+    names = sorted(set(re.findall(r"^### (test\w*)\s*$", prompt, re.M)))
+    kind, out = "review", json.dumps({n: {"verdict": "tests_behaviour", "summary": "x"} for n in names})
+with open(Path(sys.argv[0]).parent / "calls.log", "a") as f:
+    f.write(f"{model} {kind}\n")
+print(json.dumps({"type": "result", "is_error": False, "result": out, "total_cost_usd": 0.0,
+                  "modelUsage": {model + "-20270101": {"inputTokens": 1}}}))
+'''
+
+
+class TestContractModel(unittest.TestCase):
+    """C26/C8: the CrossHair contract writer does not depend on the panel."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="br-contract-")
+        self.dir = Path(self.tmp.name)
+        br.MODEL_IDS.clear()
+
+    def tearDown(self):
+        br.MODEL_IDS.clear()
+        self.tmp.cleanup()
+
+    def calls(self):
+        log = self.dir / "calls.log"
+        return log.read_text().split("\n") if log.exists() else []
+
+    def run_with_fake(self, fn):
+        # CrossHair itself is stubbed ("none": nothing found), so the test checks the wiring, not the solver.
+        with unittest.mock.patch.dict(os.environ, {"PATH": fake_claude(self.dir, FAKE_ALL)}), \
+                unittest.mock.patch.object(br, "crosshair", lambda *a, **k: "none"), \
+                unittest.mock.patch.object(br, "crosshair_available", lambda: True):
+            return fn()
+
+    def test_panel_without_sonnet_scores_the_e1_crosshair_condition(self):
+        b = next(x for x in br.load_corpus() if x.corpus == "synthetic")
+        args = unittest.mock.Mock(models=["claude-x-1", "m2"], reps=1, jobs=2, contract_model="sonnet")
+        state = self.run_with_fake(lambda: br.run_e1(args, [b], br.Caller(parallel=2), {}))
+        self.assertIn("sonnet e1_contract", self.calls())
+        self.assertFalse([c for c in self.calls() if c.startswith("sonnet ") and "contract" not in c],
+                         "sonnet writes the contracts only; it is not added to the panel")
+        self.assertIn(("contract", "sonnet", b.id, 0), state["records"])
+        conds = state["result"]["conditions"]["synthetic"]
+        self.assertIn("crosshair", conds, "the CrossHair condition C8 requires is scored")
+        self.assertIn("single_claude-x-1", conds)
+        self.assertNotIn("single_sonnet", conds)
+        self.assertIn("contracts_sonnet", state["result"]["cost"])
+
+    def test_contract_model_option_names_the_writer(self):
+        b = next(x for x in br.load_corpus() if x.corpus == "synthetic")
+        args = unittest.mock.Mock(models=["m2"], reps=1, jobs=2, contract_model="claude-c-9")
+        state = self.run_with_fake(lambda: br.run_e1(args, [b], br.Caller(parallel=2), {}))
+        self.assertIn("claude-c-9 e1_contract", self.calls())
+        self.assertIn("crosshair", state["result"]["conditions"]["synthetic"])
+        self.assertIn("contracts_claude-c-9", state["result"]["cost"])
+
+    def test_panel_without_sonnet_runs_the_e2_contracts_variant(self):
+        s = next(x for x in br.load_ambiguity_set() if x.get("signature") and not x["control"])
+        args = unittest.mock.Mock(models=["claude-x-1", "m2"], reps=1, contract_model="sonnet")
+        state = self.run_with_fake(lambda: br.run_e2(args, [s], br.Caller(parallel=2), {}))
+        calls = self.calls()
+        self.assertIn("sonnet e2_contract", calls)
+        self.assertIn("opus judge", calls, "the judge stays opus whatever the panel")
+        self.assertEqual(state["contracts"][(s["id"], 0)]["status"], "ok")
+        cv = state["result"]["contracts_variant"]
+        self.assertEqual(cv["sets"], 1)
+        self.assertEqual(cv["status"], {f"{s['id']}:0": "ok"})
+        judged = [v for v in state["result"]["judge_verdicts"] if v["variant"] == "contract"]
+        self.assertTrue(judged and all(v["model"] == "sonnet" for v in judged), state["result"]["judge_verdicts"])
+
+    def test_dry_run_counts_the_contract_writer_and_keeps_the_default_plan(self):
+        env = dict(os.environ, PATH=fake_claude(self.dir, FAKE_ALL),
+                   BR_RESULTS_DIR=str(self.dir / "results"))
+
+        def plan(*argv):
+            p = subprocess.run([sys.executable, str(ROOT / "evals" / "behaviour_research.py"), "--dry-run",
+                                "--only", "e1,e2"] + list(argv), cwd=ROOT, capture_output=True, text=True,
+                               env=env, timeout=600)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            return {m.group(1): int(m.group(2)) for m in re.finditer(r"(?m)^(E\d): (\d+) model calls", p.stdout)}
+        self.assertEqual(plan(), {"E1": DEFAULT_PLAN["E1"], "E2": DEFAULT_PLAN["E2"]})
+        self.assertEqual(plan("--contract-model", "claude-c-9"), {"E1": DEFAULT_PLAN["E1"], "E2": DEFAULT_PLAN["E2"]},
+                         "another writer makes the same number of calls")
+        self.assertEqual(plan("--models", "m2"), plan("--models", "m2", "--contract-model", "sonnet"))
+        self.assertFalse(self.calls(), "the dry run calls no model")
 
 
 if __name__ == "__main__":
