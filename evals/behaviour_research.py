@@ -1668,6 +1668,12 @@ def latest_e1_best():
         return None
 
 
+def e3_base():
+    """A new temp folder for E3's repositories, resolved: on macOS $TMPDIR sits under /var, a symlink to
+    /private/var, and the paths the agent reports use the resolved spelling, so relative_to() needs it too."""
+    return Path(tempfile.mkdtemp(prefix="br-e3-")).resolve()
+
+
 def run_e3(args, behaviours, caller, state):
     tasks = [b for b in behaviours if b.corpus == "e3"]
     config = args.e3_config or latest_e1_best() or "quorum_majority"
@@ -1680,7 +1686,7 @@ def run_e3(args, behaviours, caller, state):
         return state
     task = tasks[0]
     module = task.meta.get("module", "impl")
-    base = Path(tempfile.mkdtemp(prefix="br-e3-")).resolve()   # /var -> /private/var on macOS
+    base = e3_base()
     state["runs"] = []
     try:
         for i in range(args.reps):

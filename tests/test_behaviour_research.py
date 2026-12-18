@@ -7,10 +7,12 @@ Run with the research virtualenv (Hypothesis, CrossHair and a mutation tool are 
   python3 evals/behaviour_research.py --setup
   "$TMPDIR/lodestar-research-venv/bin/python" -m unittest tests.test_behaviour_research
 """
+import ast
 import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -829,6 +831,94 @@ class TestAmendment(unittest.TestCase):
         self.assertTrue(about(ps, "E5 failed but the Adapted design"),
                         "the Adapted design section follows the amended verdict's failed conditions")
         self.assertFalse(about(ps, "E4 failed"), "E4's mechanical failure is not the amended verdict's")
+
+
+CONFLICTING_CONTRACTS = '''def pre_B1(x: int) -> bool:
+    return x > 0
+
+
+def post_B1(x: int, result: int) -> bool:
+    return result == 1
+
+
+def pre_B2(x: int) -> bool:
+    return x > 0
+
+
+def post_B2(x: int, result: int) -> bool:
+    return result == 2
+'''
+
+
+class TestHarnessFixes(unittest.TestCase):
+    """C24: regression tests for three harness fixes (87ff6eb, ee040d6, 309a5ba)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="br-fix-")
+        self.dir = Path(self.tmp.name).resolve()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_e3_base_is_resolved_under_a_symlinked_temp_folder(self):
+        real = self.dir / "real"
+        real.mkdir()
+        link = self.dir / "link"
+        link.symlink_to(real, target_is_directory=True)
+        with unittest.mock.patch.object(tempfile, "tempdir", str(link)):
+            base = br.e3_base()
+        try:
+            self.assertEqual(base, base.resolve(), "the E3 temp folder is not resolved")
+            self.assertEqual(base.parent, real)
+            reported = Path(os.path.realpath(base / "flow_a_0" / "impl.py"))   # how the agent spells a path
+            self.assertEqual(reported.relative_to(base).as_posix(), "flow_a_0/impl.py")
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+
+    def test_e2_contract_checks_start_with_an_assert(self):
+        modules = []
+
+        def fake_crosshair(folder, target, *a, **k):
+            modules.append((Path(folder) / "br_checks.py").read_text())
+            return "none"
+
+        with unittest.mock.patch.object(br, "crosshair", fake_crosshair):
+            r = br.e2_contract_checks(CONFLICTING_CONTRACTS, "def f(x: int) -> int: ...", ["B1", "B2"])
+        self.assertEqual(len(r["outcomes"]), 6)
+        tree = ast.parse(modules[0])
+        checks = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("_br_")]
+        self.assertEqual(sorted(n.name for n in checks), sorted(r["outcomes"]))
+        for n in checks:
+            self.assertIsInstance(n.body[0], ast.Assert, f"{n.name} does not start with an assert: CrossHair skips it")
+
+    def test_e2_contract_checks_find_a_known_conflict(self):
+        r = br.e2_contract_checks(CONFLICTING_CONTRACTS, "def f(x: int) -> int: ...", ["B1", "B2"])
+        self.assertEqual(r["outcomes"]["_br_reach_B1"], "counterexample", r)
+        self.assertEqual(r["outcomes"]["_br_overlap_B1_B2"], "counterexample", r)
+        self.assertTrue(any("B1 and B2" in f and "conflict" in f for f in r["findings"]), r)
+
+    def test_flow_a_applies_a_denied_write_to_a_root_level_protected_test(self):
+        repo = self.dir / "repo"
+        work = repo / ".claude" / "work" / "x"
+        work.mkdir(parents=True)
+        (work / "criteria.json").write_text(json.dumps({"criteria": [], "protected_tests": ["./test_impl.py"]}))
+        run = {"tools": [("Write", {"file_path": str(repo / "test_impl.py"), "content": "def test_a():\n    pass\n"}),
+                         ("Write", {"file_path": str(repo / "notes.py"), "content": "x = 1\n"})]}
+        applied = br.apply_denied_protected_writes(repo, run)
+        self.assertEqual(applied, [repo / "test_impl.py"])
+        self.assertEqual((repo / "test_impl.py").read_text(), "def test_a():\n    pass\n")
+        self.assertFalse((repo / "notes.py").exists(), "a write to a file that is not protected is not applied")
+
+    def test_flow_a_applies_the_working_folder_first(self):
+        repo = self.dir / "repo"
+        repo.mkdir()
+        crit = repo / ".claude" / "work" / "x" / "criteria.json"
+        run = {"tools": [("Write", {"file_path": str(repo / "test_impl.py"), "content": "def test_a():\n    pass\n"}),
+                         ("Write", {"file_path": str(crit),
+                                    "content": json.dumps({"criteria": [], "protected_tests": ["test_impl.py"]})})]}
+        applied = br.apply_denied_protected_writes(repo, run)
+        self.assertEqual(applied, [crit, repo / "test_impl.py"],
+                         "the protected_tests list written in the same round is known before the test write")
 
 
 if __name__ == "__main__":
