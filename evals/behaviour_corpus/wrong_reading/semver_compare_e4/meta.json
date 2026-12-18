@@ -1,0 +1,13 @@
+{
+  "id": "semver_compare_e4",
+  "base": "semver_compare",
+  "misreading": "MAJOR, MINOR and PATCH are compared as strings, not numbers, so 1.10.0 sorts below 1.9.0.",
+  "tests": {
+    "test_major_bump": {"label": "faithful"},
+    "test_minor_fields": {"label": "wrong_reading"},
+    "test_patch_fields": {"label": "wrong_reading"},
+    "test_prerelease_below_release": {"label": "faithful"},
+    "test_sorted_release_list": {"label": "wrong_reading"},
+    "test_identical_versions": {"label": "faithful"}
+  }
+}

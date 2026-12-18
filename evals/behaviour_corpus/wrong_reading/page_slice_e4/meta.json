@@ -1,0 +1,12 @@
+{
+  "id": "page_slice_e4",
+  "base": "page_slice",
+  "misreading": "The page count is computed with floor division, so a final partial page is treated as past the end and returns the empty range.",
+  "tests": {
+    "test_short_final_page": {"label": "wrong_reading"},
+    "test_middle_page": {"label": "faithful"},
+    "test_page_beyond_results": {"label": "faithful"},
+    "test_fewer_results_than_page_size": {"label": "wrong_reading"},
+    "test_exact_multiple_last_page": {"label": "faithful"}
+  }
+}

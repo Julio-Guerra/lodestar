@@ -1,0 +1,13 @@
+{
+  "id": "slugify_e4",
+  "base": "slugify",
+  "misreading": "The length limit is applied to the title before it is slugified, not to the slug, so separator runs use up the limit.",
+  "tests": {
+    "test_punctuation_near_limit": {"label": "wrong_reading"},
+    "test_short_title": {"label": "faithful"},
+    "test_exact_length": {"label": "faithful"},
+    "test_limit_with_symbols": {"label": "wrong_reading"},
+    "test_spaced_title": {"label": "wrong_reading"},
+    "test_cut_on_separator": {"label": "faithful"}
+  }
+}

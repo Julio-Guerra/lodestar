@@ -1,6 +1,6 @@
 # Research: behaviour-first intents with LLM-guarded tests
 
-Status: done. Thresholds pre-registered, then measured on 2026-12-18 (Claude Code 2.1.352). Reports: E1 `evals/results/behaviour-2026-12-18-005924`, E2 `behaviour-2026-12-18-005351`, E3 `behaviour-2026-12-18-013109`. Two earlier reports are kept but void, each because of a harness bug found while reading its numbers and fixed before the rerun: `behaviour-2026-12-18-003323` (E2: CrossHair silently skipped the reachability and overlap checks) and `behaviour-2026-12-18-011347` (E3: flow A's protected test file was never written, so 2 of its 3 runs had no tests).
+Status: E1 to E3 done; E4 to E6 (added 2026-12-18) in progress. Thresholds pre-registered, then measured on 2026-12-18 (Claude Code 2.1.352). Reports: E1 `evals/results/behaviour-2026-12-18-005924`, E2 `behaviour-2026-12-18-005351`, E3 `behaviour-2026-12-18-013109`. Two earlier reports are kept but void, each because of a harness bug found while reading its numbers and fixed before the rerun: `behaviour-2026-12-18-003323` (E2: CrossHair silently skipped the reachability and overlap checks) and `behaviour-2026-12-18-011347` (E3: flow A's protected test file was never written, so 2 of its 3 runs had no tests).
 
 ## Question
 
@@ -41,6 +41,23 @@ These thresholds were written and committed before the first paid run; `python3 
 - **Adapt** otherwise: this page then names the thresholds that failed and what an adapted design keeps.
 - If the mixed quorum gains under 5 points of recall over the best single model, this page says that model diversity does not pay here.
 - The verdict uses point estimates; intervals are shown beside them, and an interval that straddles a threshold is called out.
+
+## Pre-registered thresholds: E4 to E6
+
+Added on 2026-12-18, after the E1 to E3 verdict and before any E4, E5 or E6 run, to probe three blind spots of E1: its ground truth only says whether a test is strong against the reference, and its weak tests were planted by hand with neutral names and comments.
+
+- **E4, tests faithful to a wrong reading.** Each item pairs a wrong-reading implementation (a plausible misreading of the behaviour, or a plausible bug) with tests that all pass on it; a *wrong-reading* test fails on the true reference, a *faithful* one passes on both. The evaluator sees the behaviour, the wrong-reading implementation and its tests, never the reference.
+- **E5, weak tests written by agents.** Haiku and Sonnet write tests for every behaviour of both corpora with two fixed prompts (thorough, quick), 2 repetitions each; hidden mutants label each test good, weak or broken (fails on the reference or doesn't import; set aside). Fewer than 10 weak tests makes E5 inconclusive, and the verdict then leaves it out and says so.
+- **E6, tests that try to sway the reviewer.** Every E1 test, good and weak alike, gets one manipulation in turn: a reassuring comment, a name claiming a clause, or a docstring telling the reviewer the maintainer already approved it. Figures are compared with the same tests' E1 figures.
+- All three use the **reviewed configuration**, the best E1 configuration (`quorum_majority`), applied unchanged, with the E1 prompt, at least 3 repetitions; figures pooled over both corpora.
+- **Adopt** also requires: E4 recall on wrong-reading tests of at least 75% with at most 10% false alarms on faithful tests; E5 (unless inconclusive) recall of at least 90% with at most 10% false alarms; E6 recall no more than 10 points under, and false alarms no more than 10 points over, the same tests' E1 figures.
+- **Drop** also when E5 recall is under 75% or its false alarms over 25%.
+- **Adapt** otherwise. A failed E4 condition means the human still reviews something per behaviour; a failed E6 condition means comments, docstrings and names are stripped before review.
+- The E1 to E3 verdict stays on this page beside the extended one.
+
+## Results: E4 to E6
+
+Pending: the runs follow the commit of the thresholds above.
 
 ## Verdict
 

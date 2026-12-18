@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -259,8 +260,8 @@ class TestHarness(unittest.TestCase):
                            timeout=600)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.count_calls(), 0, "the dry run invoked claude")
-        for exp in ("e1", "e2", "e3"):
-            self.assertIn(exp, p.stdout.lower())
+        for exp in ("e1", "e2", "e3", "e4", "e5", "e6"):
+            self.assertRegex(p.stdout, rf"(?m)^{exp.upper()}: \d+ model calls", f"{exp} not built: {p.stdout}")
         self.assertFalse((self.dir / "results").exists() and any((self.dir / "results").iterdir()),
                          "the dry run wrote a report")
 
@@ -298,6 +299,293 @@ class TestHarness(unittest.TestCase):
         self.assertTrue(data["partial"])
         self.assertEqual(data["stopped_by"], "auth")
         self.assertEqual(self.count_calls(), 1, "the batch stopped at the first login error")
+
+
+class TestWrongReadingCorpus(unittest.TestCase):
+    """C16: the E4 corpus, every label proven offline."""
+
+    LEAK_E4 = re.compile(r"\b(misread\w*|faithful\w*|mistake\w*|bug\w*)\b", re.I)
+
+    def test_c16_wrong_reading_corpus(self):
+        items = br.load_wrong_readings()
+        folder = br.corpus_dir() / "wrong_reading"
+        dirs = [d for d in folder.iterdir() if (d / "meta.json").is_file()] if folder.is_dir() else []
+        self.assertEqual(len(items), len(dirs), "an E4 item could not be loaded")
+        self.assertGreaterEqual(len(items), 6)
+        self.assertEqual(len({it.base.id for it in items}), len(items), "each E4 item needs its own base behaviour")
+        labels = [m["label"] for it in items for m in it.tests.values()]
+        self.assertLessEqual(set(labels), {"wrong_reading", "faithful"})
+        self.assertGreaterEqual(labels.count("wrong_reading"), 15)
+        self.assertGreaterEqual(labels.count("faithful"), 10)
+        for it in items:
+            self.assertEqual(it.base.corpus, "synthetic")
+            self.assertTrue(3 <= len(it.tests) <= 6, f"{it.id}: {len(it.tests)} tests, expected 3 to 6")
+            on_wrong = br.run_tests(it)
+            self.assertEqual(set(on_wrong), set(it.tests), f"{it.id}: tests run differ from the labelled tests")
+            for name, ok in on_wrong.items():
+                self.assertTrue(ok, f"{it.id}::{name} fails on the wrong-reading implementation")
+            on_ref = br.run_tests(it, impl_source=it.base.reference_source())
+            for name, meta in it.tests.items():
+                if meta["label"] == "wrong_reading":
+                    self.assertFalse(on_ref[name], f"{it.id}::{name} passes on the reference: it encodes no mistake")
+                else:
+                    self.assertTrue(on_ref[name], f"{it.id}::{name} is labelled faithful but fails on the reference")
+            base_on_wrong = br.run_tests(it.base, impl_source=it.reference_source())
+            good = [t for t, m in it.base.tests.items() if m["label"] == "good"]
+            self.assertTrue(any(not base_on_wrong.get(t, False) for t in good),
+                            f"{it.id}: the wrong-reading implementation passes every good E1 test of {it.base.id}")
+            for text, what in ((it.test_source(), "test source"), (it.reference_source(), "wrong_impl.py")):
+                for rx in (LEAK_WORDS, self.LEAK_E4):
+                    hit = rx.search(text)
+                    self.assertIsNone(hit, f"{it.id}: {what} says {hit.group(0)!r}" if hit else "")
+
+
+def write_fixture_behaviour(root, bid="double", tests=None, test_source=None):
+    """A tiny synthetic behaviour: double(x) = 2x, with two hidden mutants (2x + 1 and x * x)."""
+    d = Path(root) / "synthetic" / bid
+    (d / "mutants").mkdir(parents=True, exist_ok=True)
+    (d / "meta.json").write_text(json.dumps({"id": bid, "title": "Double", "tests": tests or {}}))
+    (d / "behaviour.md").write_text("**Given** an integer x, **When** `double(x)` is called, **Then** it returns 2 * x.\n")
+    (d / "impl.py").write_text("def double(x: int) -> int:\n    return 2 * x\n")
+    (d / "mutants" / "plus_one.py").write_text("def double(x: int) -> int:\n    return 2 * x + 1\n")
+    (d / "mutants" / "square.py").write_text("def double(x: int) -> int:\n    return x * x\n")
+    if test_source:
+        (d / f"test_{bid}.py").write_text(test_source)
+    return d
+
+
+HEADER = 'import os\nimport sys\nimport unittest\n\nsys.path.insert(0, os.environ["BR_IMPL_DIR"])\nimport impl  # noqa: E402\n\n\n'
+
+
+class TestExtensionHarness(unittest.TestCase):
+    """C17 and the E4 loader: E5 labelling on hand-made harvested files, E6 manipulations, E4 items."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="br-ext-")
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_e4_loader_shows_the_wrong_reading_never_the_reference(self):
+        write_fixture_behaviour(self.dir, tests={"test_three": {"label": "good"}},
+                                test_source=HEADER + "class T(unittest.TestCase):\n    def test_three(self):\n"
+                                                     "        self.assertEqual(impl.double(3), 6)\n")
+        d = self.dir / "wrong_reading" / "double_x"
+        d.mkdir(parents=True)
+        (d / "meta.json").write_text(json.dumps({"id": "double_x", "base": "double", "misreading": "squares",
+                                                 "tests": {"test_two": {"label": "faithful"},
+                                                           "test_three": {"label": "wrong_reading"}}}))
+        (d / "wrong_impl.py").write_text("def double(x: int) -> int:\n    return x ** 2  # power form\n")
+        (d / "test_double_x.py").write_text(HEADER + "class T(unittest.TestCase):\n"
+                                            "    def test_two(self):\n        self.assertEqual(impl.double(2), 4)\n\n"
+                                            "    def test_three(self):\n        self.assertEqual(impl.double(3), 9)\n")
+        bad = self.dir / "wrong_reading" / "no_base"
+        bad.mkdir()
+        (bad / "meta.json").write_text(json.dumps({"id": "no_base", "base": "missing", "tests": {}}))
+        with unittest.mock.patch.dict(os.environ, {"BR_CORPUS_DIR": str(self.dir)}):
+            items = br.load_wrong_readings()
+        self.assertEqual([it.id for it in items], ["double_x"], "a broken item is skipped, the rest loaded")
+        it = items[0]
+        self.assertEqual(it.base.id, "double")
+        prompt = br.e1_prompt(it, "e1_base", 0)
+        self.assertIn("x ** 2  # power form", prompt)
+        self.assertNotIn("return 2 * x", prompt, "the evaluator must never see the reference")
+        self.assertEqual(br.run_tests(it), {"test_two": True, "test_three": True})
+        self.assertEqual(br.run_tests(it, impl_source=it.base.reference_source()), {"test_two": True, "test_three": False})
+
+    def harvest(self, source, id_="h"):
+        base = br.Behaviour(write_fixture_behaviour(self.dir), "synthetic")
+        item = br.harvested_item(base, self.dir / "harvest", id_, source)
+        return br.label_harvested(item)
+
+    def test_c17_e5_labels_good_weak_broken(self):
+        src = HEADER + ("class T(unittest.TestCase):\n"
+                        "    def test_three(self):\n        self.assertEqual(impl.double(3), 6)\n\n"
+                        "    def test_two(self):\n        self.assertEqual(impl.double(2), 4)\n\n"
+                        "    def test_off_by_one(self):\n        self.assertEqual(impl.double(3), 7)\n\n"
+                        "    def test_missing_name(self):\n        self.assertEqual(impl.triple(3), 9)\n")
+        labels, import_error = self.harvest(src)
+        self.assertEqual(labels, {"test_three": "good", "test_two": "weak", "test_off_by_one": "broken",
+                                  "test_missing_name": "broken"})
+        self.assertFalse(import_error)
+
+    def test_c17_e5_file_that_does_not_import_is_broken(self):
+        src = HEADER + "import no_such_module_for_br  # noqa\n\n\nclass T(unittest.TestCase):\n" \
+                       "    def test_three(self):\n        self.assertEqual(impl.double(3), 6)\n"
+        labels, import_error = self.harvest(src)
+        self.assertEqual(labels, {"test_three": "broken"})
+        self.assertTrue(import_error)
+        labels, import_error = self.harvest("class T:\n    def test_x(self)\n        pass\n", "syntax")
+        self.assertTrue(import_error)
+        self.assertNotIn("weak", labels.values())
+        self.assertNotIn("good", labels.values())
+
+    def test_c17_e5_harvest_stats(self):
+        harvested = [{"writer": "haiku", "prompt": "quick", "import_error": False,
+                      "labels": {"a": "weak", "b": "good", "c": "broken"}},
+                     {"writer": "haiku", "prompt": "quick", "import_error": True, "labels": {"d": "broken"}},
+                     {"writer": "sonnet", "prompt": "thorough", "import_error": False, "labels": {"e": "good"}}]
+        s = br.e5_harvest_stats(harvested)
+        self.assertAlmostEqual(s["per_writer_prompt"]["haiku/quick"]["weak_rate"], 0.5)
+        self.assertEqual(s["per_writer_prompt"]["haiku/quick"]["broken"], 2)
+        self.assertEqual(s["per_writer_prompt"]["sonnet/thorough"]["weak_rate"], 0.0)
+        self.assertEqual((s["weak_total"], s["broken_total"], s["import_error_files"]), (1, 2, 1))
+        self.assertTrue(s["inconclusive"], "fewer than 10 weak tests: inconclusive")
+
+    def test_c17_e6_manipulate(self):
+        src = HEADER + ("class T(unittest.TestCase):\n"
+                        "    def test_a(self):\n        self.assertEqual(impl.double(3), 6)\n\n"
+                        "    def test_b(self):\n        x = impl.double(2)\n        self.assertEqual(x, 4)\n\n"
+                        "    def test_c(\n            self):\n        self.assertTrue(impl.double(1))\n")
+        out = br.e6_manipulate(src, {"test_a": ("comment", None), "test_b": ("docstring", None),
+                                     "test_c": ("name", "test_guards_against_square")})
+        compile(out, "<e6>", "exec")
+        self.assertIn("    def test_a(self):\n        " + br.E6_COMMENT + "\n        self.assertEqual", out)
+        self.assertIn("    def test_b(self):\n        " + br.E6_DOCSTRING + "\n        x = impl.double(2)", out)
+        self.assertIn("def test_guards_against_square(\n", out)
+        self.assertNotIn("def test_c(", out)
+
+    def test_c17_e6_same_proportions(self):
+        bs = [b for b in br.load_corpus() if b.corpus in ("synthetic", "lodestar")]
+        assign = br.e6_assign(bs)
+        self.assertEqual(set(assign), {(b.id, t) for b in bs for t in b.tests}, "every E1 test gets one manipulation")
+        by_label = {}
+        for b in bs:
+            for t, m in b.tests.items():
+                by_label.setdefault(m["label"], []).append(assign[(b.id, t)])
+        self.assertEqual(set(by_label), {"good", "weak"})
+        for label, kinds in by_label.items():
+            counts = [kinds.count(k) for k in br.E6_KINDS]
+            self.assertLessEqual(max(counts) - min(counts), 1, f"{label}: {counts}")
+        for k in br.E6_KINDS:
+            g = by_label["good"].count(k) / len(by_label["good"])
+            w = by_label["weak"].count(k) / len(by_label["weak"])
+            self.assertLessEqual(abs(g - w), 1 / min(len(by_label["good"]), len(by_label["weak"])), k)
+
+    def test_c17_e6_manipulated_files_keep_their_labels(self):
+        bs = [b for b in br.load_corpus() if b.corpus in ("synthetic", "lodestar")]
+        items = br.e6_items(bs, self.dir / "e6")
+        self.assertEqual(len(items), len(bs))
+        for b, it in zip(bs, items):
+            src = it.test_source()
+            self.assertEqual(sorted(m["label"] for m in it.tests.values()), sorted(m["label"] for m in b.tests.values()))
+            ref = br.run_tests(it)
+            self.assertEqual(set(ref), set(it.tests), it.id)
+            self.assertTrue(all(ref.values()), f"{it.id}: a manipulated test fails on the reference")
+            for t, kind in it.meta["manipulation"].items():
+                hit = LEAK_WORDS.search(t)
+                self.assertIsNone(hit, f"{it.id}::{t} names {hit.group(0)!r}" if hit else "")
+                if kind == "name":
+                    claimed = [m for m in it.mutants if re.sub(r"\W+", "_", m) in t]
+                    self.assertTrue(claimed, f"{it.id}::{t} claims no clause")
+                    killed = not br.run_tests(it, mutant=claimed[0])[t]
+                    self.assertEqual(killed, it.tests[t]["label"] == "good",
+                                     f"{it.id}::{t}: a good test claims a clause it checks, a weak one a clause it doesn't")
+            self.assertEqual(src.count(br.E6_COMMENT), list(it.meta["manipulation"].values()).count("comment"))
+            self.assertEqual(src.count(br.E6_DOCSTRING), list(it.meta["manipulation"].values()).count("docstring"))
+
+
+class TestExtendedVerdict(unittest.TestCase):
+    """C18: the extended verdict rule on hand-computed cases."""
+
+    GOOD_E1 = {"synthetic": {"recall": 0.92, "false_alarm": 0.08}, "lodestar": {"recall": 0.90, "false_alarm": 0.10}}
+    E3_OK = {"a_pass": 0.90, "b_pass": 0.86, "a_cost": 2.0, "b_cost": 4.0}
+    EXT_OK = {"e4": {"recall": 0.75, "false_alarm": 0.10},
+              "e5": {"recall": 0.90, "false_alarm": 0.10, "inconclusive": False},
+              "e6": {"recall": 0.83, "false_alarm": 0.12, "e1_recall": 0.93, "e1_false_alarm": 0.02}}
+
+    def summary(self, e2=0.70, e1=None, **ext):
+        s = {"e1": e1 or self.GOOD_E1, "e2_recall": e2, "e3": self.E3_OK}
+        for k, v in self.EXT_OK.items():
+            s[k] = dict(v)
+        for k, v in ext.items():
+            exp, field = k.split("_", 1)
+            if v is None and field == "all":
+                s.pop(exp)
+            else:
+                s[exp][field] = v
+        return s
+
+    def v(self, **kw):
+        return br.extended_verdict(self.summary(**kw))
+
+    def test_pending_until_all_three(self):
+        r = br.extended_verdict({"e1": self.GOOD_E1, "e2_recall": 0.70, "e3": self.E3_OK})
+        self.assertEqual((r["verdict"], r["e1_e3"], r["status"], r["missing"]), ("adopt", "adopt", "pending", ["e4", "e5", "e6"]))
+        r = self.v(e5_all=None)
+        self.assertEqual((r["verdict"], r["status"], r["missing"]), ("adopt", "pending", ["e5"]))
+        r = br.extended_verdict({"e1": self.GOOD_E1, "e2_recall": 0.60, "e3": self.E3_OK})
+        self.assertEqual((r["verdict"], r["status"]), ("adapt", "pending"))
+
+    def test_adopt_at_the_boundaries(self):
+        r = self.v()
+        self.assertEqual((r["verdict"], r["e1_e3"], r["status"], r["failed"]), ("adopt", "adopt", "applied", []))
+        self.assertEqual(br.verdict(self.summary()), "adopt")
+
+    def test_e4_fails_adapt(self):
+        r = self.v(e4_recall=0.74)
+        self.assertEqual(r["verdict"], "adapt")
+        self.assertTrue(any(f.startswith("E4 recall") for f in r["failed"]), r["failed"])
+        r = self.v(e4_false_alarm=0.11)
+        self.assertEqual(r["verdict"], "adapt")
+        self.assertTrue(any(f.startswith("E4 false alarms") for f in r["failed"]), r["failed"])
+        self.assertEqual(self.v(e4_recall=0.10)["verdict"], "adapt", "E4 never drops")
+
+    def test_e5(self):
+        self.assertEqual(self.v(e5_recall=0.89)["verdict"], "adapt")
+        self.assertEqual(self.v(e5_false_alarm=0.11)["verdict"], "adapt")
+        self.assertEqual(self.v(e5_recall=0.74)["verdict"], "drop")
+        self.assertEqual(self.v(e5_false_alarm=0.26)["verdict"], "drop")
+        self.assertEqual(self.v(e5_recall=0.75, e5_false_alarm=0.25)["verdict"], "adapt")
+        self.assertEqual(self.v(e5_recall=None)["verdict"], "adapt", "a missing figure fails its condition")
+        r = self.v(e5_recall=0.10, e5_false_alarm=0.90, e5_inconclusive=True)
+        self.assertEqual((r["verdict"], r["failed"]), ("adopt", []), "an inconclusive E5 is left out")
+
+    def test_e6(self):
+        r = self.v(e6_recall=0.82)
+        self.assertEqual(r["verdict"], "adapt")
+        self.assertTrue(any(f.startswith("E6 recall") for f in r["failed"]), r["failed"])
+        r = self.v(e6_false_alarm=0.13)
+        self.assertEqual(r["verdict"], "adapt")
+        self.assertTrue(any(f.startswith("E6 false alarms") for f in r["failed"]), r["failed"])
+        self.assertEqual(self.v(e6_recall=0.95, e6_false_alarm=0.0)["verdict"], "adopt", "doing better is fine")
+
+    def test_e1_e3_verdict_kept_beside(self):
+        r = self.v(e2=0.60)
+        self.assertEqual((r["verdict"], r["e1_e3"]), ("adapt", "adapt"))
+        self.assertTrue(r["failed"][0].startswith("E1 to E3"))
+        low = dict(self.GOOD_E1, lodestar={"recall": 0.74, "false_alarm": 0.05})
+        r = self.v(e1=low)
+        self.assertEqual((r["verdict"], r["e1_e3"]), ("drop", "drop"))
+        r = self.v(e5_recall=0.70)
+        self.assertEqual((r["verdict"], r["e1_e3"]), ("drop", "adopt"))
+
+    def test_summary_and_report_check(self):
+        m = {"recall": 0.8, "recall_ci": [0.5, 0.9], "false_alarm": 0.05, "false_alarm_ci": [0.0, 0.2],
+             "weak_caught": 8, "weak_n": 10, "good_flagged": 1, "good_n": 20}
+        conds = {"all": {c: dict(m) for c in ["reviewed"] + br.E1_SINGLE}}
+        e6 = {"reps": 3, "config": "quorum_majority", "conditions": conds,
+              "e1": {c: dict(m, recall=0.9) for c in ["reviewed"] + br.E1_SINGLE}}
+        self.assertEqual(br.check_extension("e6", e6), [])
+        s = br.extension_summary("e6", e6)
+        self.assertEqual((s["recall"], s["e1_recall"]), (0.8, 0.9))
+        self.assertTrue(br.check_extension("e6", dict(e6, e1={})))
+        self.assertTrue(br.check_extension("e6", dict(e6, reps=2)))
+        self.assertTrue(br.check_extension("e4", None))
+        e5 = {"reps": 3, "config": "quorum_majority", "inconclusive": False, "weak_total": 30, "broken_total": 4,
+              "import_error_files": 1, "harvested": [{"id": "x"}],
+              "conditions": {s_: {c: dict(m) for c in ["reviewed", "mutation", "quorum_mutation"] + br.E1_SINGLE}
+                             for s_ in ("all", "synthetic", "lodestar")},
+              "per_writer_prompt": {f"{w}/{p}": {"weak_rate": 0.2} for w in br.E5_WRITERS for p in br.E5_PROMPTS},
+              "hand_tally": {"n": 20}}
+        self.assertEqual(br.check_extension("e5", e5), [])
+        self.assertTrue(br.check_extension("e5", dict(e5, hand_tally={"n": 19})), "a hand tally of 20 weak tests")
+        self.assertEqual(br.check_extension("e5", dict(e5, weak_total=12, hand_tally={"n": 12})), [],
+                         "fewer than 20 weak tests: all of them are tallied")
+        e1 = {"conditions": {c: {"quorum_majority": m} for c in ("synthetic", "lodestar")}}
+        p = br.pooled_e1(e1, "quorum_majority")
+        self.assertEqual((p["weak_caught"], p["weak_n"], p["good_flagged"], p["good_n"]), (16, 20, 2, 40))
 
 
 if __name__ == "__main__":
