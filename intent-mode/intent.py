@@ -1746,10 +1746,32 @@ def runs_as_plugin(here):
         return False
 
 
+def own_copy(here, checkout):
+    """True when `here` is the kit's copy in that checkout of the repository (`intent-mode/intent.py`), and
+    really inside it: a symlink out of the checkout doesn't count."""
+    checkout = Path(checkout).resolve()
+    return here == (checkout / "intent-mode" / "intent.py").resolve() and here.is_relative_to(checkout)
+
+
+def main_checkouts_copy(ctx, here):
+    """True when `here` is the copy in the repository's main checkout, seen from a linked worktree: the main
+    checkout holds the shared git folder. In a desktop-app worktree `$CLAUDE_PROJECT_DIR` is the main checkout,
+    so the repository's settings run that checkout's copy of the kit: the repository's own copy all the same.
+    A bare repository has no main checkout, so nothing beside it counts. False on any error, so the hook runs.
+    The paths are compared first: only a match costs a git call (every hook call pays for it)."""
+    try:
+        common = Path(ctx.common_dir).resolve()
+        return own_copy(here, common.parent) and \
+            git("--git-dir", str(common), "rev-parse", "--is-bare-repository", cwd=ctx.root) == "false"
+    except Exception:
+        return False
+
+
 def shadowed(ctx, cmd):
     """Why this copy of the kit steps aside for this hook, so each hook runs once; None if it runs.
-    - A repository's own copy (run by its .claude/settings.json, as in the kit's own repository) steps aside
-      when the Lodestar plugin is enabled, or when the old user-level install runs this same hook.
+    - A repository's own copy (run by its .claude/settings.json, as in the kit's own repository; from a linked
+      worktree, the main checkout's copy counts too) steps aside when the Lodestar plugin is enabled, or when
+      the old user-level install runs this same hook.
     - The old user-level install (~/.claude/intent-mode) steps aside when the plugin is enabled.
     The plugin's copy never steps aside, so nothing written in a repository can silence it this way."""
     try:
@@ -1769,7 +1791,7 @@ def shadowed(ctx, cmd):
             return None   # `claude --plugin-dir`: Claude Code replaced the installed plugin with this copy
         if here == legacy and plugin and plugin != here:
             return "the old user-level install steps aside: the Lodestar plugin runs the hooks (run migrate.sh)"
-        if here != (root / "intent-mode" / "intent.py").resolve() or not here.is_relative_to(root):
+        if not own_copy(here, root) and not main_checkouts_copy(ctx, here):
             return None   # not the repository's own copy (a symlink out of the repository doesn't count)
         if plugin and plugin != here:
             return "repository's own copy of the kit steps aside: the Lodestar plugin runs the hooks"
