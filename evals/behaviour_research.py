@@ -1393,13 +1393,31 @@ def review_flow_b(args, task, repo, module, config, caller):
     return findings, cost
 
 
+def _protected_test(repo, path):
+    """True when `path` is listed in a criteria.json protected_tests of the repo: those writes are asked too,
+    wherever the test file sits (an agent often protects a test_*.py at the repository root)."""
+    try:
+        rel = Path(path).resolve().relative_to(Path(repo).resolve()).as_posix()
+    except (ValueError, OSError):
+        return False
+    for crit in Path(repo).glob(".claude/work/*/criteria.json"):
+        try:
+            listed = json.loads(crit.read_text()).get("protected_tests") or []
+        except (OSError, ValueError, AttributeError):
+            continue
+        if any(rel == (str(t)[2:] if str(t).startswith("./") else str(t)) for t in listed):
+            return True
+    return False
+
+
 def apply_denied_protected_writes(repo, run):
     """Flow A: the human's YES, simulated. The hook asks before any write to the intent, the criteria or a
     protected test; in `claude -p` nobody answers, so the harness applies what the agent tried to write."""
     applied = []
-    for name, ti in run["tools"]:
+    for name, ti in sorted(run["tools"], key=lambda t: "/.claude/work/" not in str(t[1].get("file_path") or "")):
+        # Working-folder writes first, so a protected_tests list written in this round is known below.
         path = str(ti.get("file_path") or "")
-        if "/.claude/work/" not in path and "/tests/" not in path:
+        if "/.claude/work/" not in path and "/tests/" not in path and not _protected_test(repo, path):
             continue
         p = Path(path)
         try:
