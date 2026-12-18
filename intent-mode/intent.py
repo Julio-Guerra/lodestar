@@ -573,20 +573,30 @@ def check(ctx, progress=None):
     for e in errors:
         ok = False
         lines.append(f"✗ intent quality: {e} (run {script_cmd()} lint)")
+    # Criteria often share one slow command (a whole test module): run each distinct command once per check and
+    # reuse its result. Keyed by the exact string, no normalisation: two spellings of one command run twice.
+    # Nothing outlives this call; reusing a whole unchanged check is the Stop hook's job (check_key).
+    results = {}
     for crit in c.get("criteria", []):
         cmd = crit.get("verify", "manual")
         if cmd == "manual":
             lines.append(f"• {crit['id']} {crit['text']} — manual check (by the evaluator)")
             continue
-        say(f"  {crit['id']} running: {cmd}")
-        started = time.monotonic()
-        try:
-            r = subprocess.run(cmd, shell=True, cwd=ctx.root, capture_output=True, text=True, timeout=TIMEOUT)
-            passed, out = r.returncode == 0, (r.stdout + r.stderr)
-        except subprocess.TimeoutExpired:
-            passed, out = False, f"timed out ({TIMEOUT} s)"
+        key = cmd if isinstance(cmd, str) else repr(cmd)   # a malformed (unhashable) verify must not crash check
+        if key in results:
+            first, passed, out = results[key]
+            say(f"  {'✓' if passed else '✗'} {crit['id']} reuses {first}'s run")
+        else:
+            say(f"  {crit['id']} running: {cmd}")
+            started = time.monotonic()
+            try:
+                r = subprocess.run(cmd, shell=True, cwd=ctx.root, capture_output=True, text=True, timeout=TIMEOUT)
+                passed, out = r.returncode == 0, (r.stdout + r.stderr)
+            except subprocess.TimeoutExpired:
+                passed, out = False, f"timed out ({TIMEOUT} s)"
+            results[key] = (crit["id"], passed, out)
+            say(f"  {'✓' if passed else '✗'} {crit['id']} ({time.monotonic() - started:.1f} s)")
         ok &= passed
-        say(f"  {'✓' if passed else '✗'} {crit['id']} ({time.monotonic() - started:.1f} s)")
         lines.append(f"{'✓' if passed else '✗'} {crit['id']} {crit['text']}")
         if not passed:
             lines += ["    " + l for l in out.strip().splitlines()[-12:]]
