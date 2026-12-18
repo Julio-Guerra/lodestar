@@ -38,6 +38,14 @@ Usage:
   python3 evals/behaviour_research.py --check-page docs/research/behaviour-intents.md
   python3 evals/behaviour_research.py --hand-check <report.json> <verdicts.json>
   python3 evals/behaviour_research.py --hand-tally <report.json> <tally.json>   # E5 weak-test kinds
+  python3 evals/behaviour_research.py --compare <old.json> <new.json|latest>   # two runs side by side
+
+--models is the panel, 1 to 5 model names or IDs Claude Code accepts (default haiku,sonnet,opus): each member
+is a single-model condition (single_<name>, characters outside [A-Za-z0-9._-] written _), the quorums vote
+over the panel (majority: more than half), the angle prompts go to its members in order (fail, wrong
+implementation, example mapping; a fourth and fifth member get the first and second again), and the
+correlated-error figures pair its members. CrossHair contracts are written by sonnet, only when the panel
+holds it; E2 is judged by opus whatever the panel. Every report records, per requested name, the exact model IDs that answered (model_ids).
 
 `latest` merges, per experiment, the newest complete (non-partial) evals/results/behaviour-*.json that holds
 it, so batches run on different days make one result.
@@ -73,8 +81,10 @@ PAGE = ROOT / "docs" / "research" / "behaviour-intents.md"
 sys.path.insert(0, str(EVALS))
 from run import clean_env, scrub  # noqa: E402  (same isolation and scrubbing as evals/run.py)
 
-MODELS = ("haiku", "sonnet", "opus")
-ANGLES = {"haiku": "e1_angle_fail", "sonnet": "e1_angle_wrong_impl", "opus": "e1_angle_then_map"}
+MODELS = ("haiku", "sonnet", "opus")          # the default panel (--models)
+MAX_PANEL = 5
+# The angle prompts, given to the panel's members in this order (cycling past the third member).
+ANGLE_PROMPTS = ("e1_angle_fail", "e1_angle_wrong_impl", "e1_angle_then_map")
 SEED = 20261217
 CROSSHAIR_TIMEOUT = 30          # seconds per condition
 TEST_TIMEOUT = 300              # seconds per run_tests call
@@ -85,10 +95,53 @@ VERDICTS = {"tests_behaviour", "weak", "off_target"}
 # Rough per-call cost guesses (USD equivalent) for the dry-run estimate only.
 COST_GUESS = {"haiku": 0.01, "sonnet": 0.04, "opus": 0.15, "agent_round": 1.50}
 
-E1_SINGLE = ["single_" + m for m in MODELS]
 E1_QUORUM = ["quorum_majority", "quorum_any", "angles_majority", "angles_any"]
-E1_BOTH = E1_SINGLE + E1_QUORUM + ["mutation", "quorum_mutation"]   # run on both corpora: eligible
 E1_SYNTHETIC_ONLY = ["crosshair"]
+
+
+def condition_name(model):
+    """A model name or ID as it appears in a condition key: readable, with any character outside
+    [A-Za-z0-9._-] replaced by _ (a full model ID is kept as it is)."""
+    return re.sub(r"[^A-Za-z0-9._-]", "_", model)
+
+
+def single_conditions(models):
+    """The single-model conditions of a panel: single_<name> per member, in panel order."""
+    return ["single_" + condition_name(m) for m in models]
+
+
+def e1_both(models):
+    """The conditions run on both corpora, eligible for the best configuration, for a panel."""
+    return single_conditions(models) + E1_QUORUM + ["mutation", "quorum_mutation"]
+
+
+def panel_angles(models):
+    """{member: angle prompt}: ANGLE_PROMPTS in order over the panel, cycling when it has more than three."""
+    return {m: ANGLE_PROMPTS[i % len(ANGLE_PROMPTS)] for i, m in enumerate(models)}
+
+
+def parse_panel(text):
+    """The --models panel: 1 to MAX_PANEL distinct model names or IDs (comma-separated); ValueError otherwise.
+    Two names that map to the same condition key count as duplicates, since their figures would merge."""
+    models = [m.strip() for m in (text or "").split(",") if m.strip()]
+    if not 1 <= len(models) <= MAX_PANEL:
+        raise ValueError(f"--models takes 1 to {MAX_PANEL} model names or IDs, got {len(models)}")
+    keys = [condition_name(m) for m in models]
+    dups = sorted({m for m, k in zip(models, keys) if keys.count(k) > 1})
+    if dups:
+        raise ValueError(f"--models lists a model twice: {', '.join(dups)}")
+    return models
+
+
+def panel_of(section):
+    """The panel a report section was run with (old reports: the default panel)."""
+    return list((section or {}).get("models") or MODELS)
+
+
+# Kept for old reports and callers: the default panel's figures.
+ANGLES = panel_angles(MODELS)
+E1_SINGLE = single_conditions(MODELS)
+E1_BOTH = e1_both(MODELS)
 ALL_EXPERIMENTS = ("e1", "e2", "e3", "e4", "e5", "e6")
 
 PAGE_HEADINGS = ["## Pre-registered thresholds", "## Verdict", "## Risk: ambiguous behaviours",
@@ -477,6 +530,15 @@ def quorum(flags, rule):
     raise ValueError(f"unknown quorum rule {rule!r}")
 
 
+def put_quorums(put, name, src, models, item, rep):
+    """The <name>_majority and <name>_any conditions of one item and repetition, voted over the panel `models`
+    from src = {model: {test: flag}}; a test no member answered has no verdict."""
+    for rule in ("majority", "any"):
+        votes = {t: [src[m][t] for m in models] for t in item.tests}
+        put(f"{name}_{rule}", item, rep,
+            {t: (None if all(v is None for v in vs) else quorum(vs, rule)) for t, vs in votes.items()})
+
+
 def mutation_flag(test_kills, ref_kills):
     """Flagged when the test kills fewer than half of the automatic mutants the behaviour's good tests kill."""
     ref_kills = set(ref_kills)
@@ -726,12 +788,35 @@ _calls_lock = threading.Lock()
 CALL_LOG = []       # every call record of this process, for the cost summary
 
 
+MODEL_IDS = {}      # requested model name -> exact model IDs that answered, for the report (C25)
+
+
 def classify_error(text):
     if LIMIT_RE.search(text or ""):
         return "limit"
     if AUTH_RE.search(text or ""):
         return "auth"
     return None
+
+
+def usage_model_ids(data):
+    """The exact model IDs that ran, from the modelUsage dict of claude -p's result (an alias such as sonnet
+    follows the latest model, so the report records what it resolved to)."""
+    usage = (data or {}).get("modelUsage") if isinstance(data, dict) else None
+    return sorted(str(k) for k in usage) if isinstance(usage, dict) else []
+
+
+def note_model_ids(requested, ids):
+    """Records, under the requested name, the model IDs a call reported."""
+    if ids:
+        with _calls_lock:
+            MODEL_IDS.setdefault(requested or "default", set()).update(ids)
+
+
+def model_ids_report():
+    """{requested name: sorted exact IDs} of every call of this process."""
+    with _calls_lock:
+        return {k: sorted(v) for k, v in sorted(MODEL_IDS.items())}
 
 
 def _claude_once(prompt, model, env, timeout, extra=()):
@@ -755,14 +840,15 @@ def _claude_once(prompt, model, env, timeout, extra=()):
         data = None
     text = (data or {}).get("result")
     cost = float((data or {}).get("total_cost_usd") or 0.0)
+    ids = usage_model_ids(data)
     failed = data is None or data.get("is_error") or p.returncode != 0
     if failed:
         kind = classify_error(" ".join(str(x) for x in (text, p.stderr, p.stdout[-2000:])))
         if kind:
             raise BatchStop(kind, (text or p.stderr or "").strip()[:300])
         return {"text": text, "error": "call_failed", "cost": cost, "duration": duration,
-                "detail": (text or p.stderr or "").strip()[:300]}
-    return {"text": text or "", "error": None, "cost": cost, "duration": duration}
+                "detail": (text or p.stderr or "").strip()[:300], "model_ids": ids}
+    return {"text": text or "", "error": None, "cost": cost, "duration": duration, "model_ids": ids}
 
 
 def ask(prompt, model, parse, env=None, timeout=900, extra=()):
@@ -774,13 +860,16 @@ def ask(prompt, model, parse, env=None, timeout=900, extra=()):
         base = clean_env()
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "INTENT_MODE"):
         base.pop(k, None)
-    rec = {"ok": False, "value": None, "error": None, "cost": 0.0, "duration": 0.0, "model": model, "calls": 0}
+    rec = {"ok": False, "value": None, "error": None, "cost": 0.0, "duration": 0.0, "model": model, "calls": 0,
+           "model_ids": []}
     try:
         for attempt in range(2):
             r = _claude_once(prompt, model, base, timeout, extra)
             rec["calls"] += 1
             rec["cost"] += r["cost"]
             rec["duration"] += r["duration"]
+            rec["model_ids"] = sorted(set(rec["model_ids"]) | set(r.get("model_ids") or []))
+            note_model_ids(model, r.get("model_ids"))
             if r["error"]:
                 rec["error"] = r["error"]
                 rec["detail"] = r.get("detail")
@@ -797,7 +886,7 @@ def ask(prompt, model, parse, env=None, timeout=900, extra=()):
         return rec
     finally:
         with _calls_lock:
-            CALL_LOG.append({k: rec[k] for k in ("model", "cost", "duration", "calls", "error")})
+            CALL_LOG.append({k: rec[k] for k in ("model", "cost", "duration", "calls", "error", "model_ids")})
 
 
 def extract_json(text):
@@ -952,14 +1041,14 @@ def run_e1(args, behaviours, caller, state):
     `state` is filled as it goes, so a BatchStop still leaves something to report."""
     bs = [b for b in behaviours if b.corpus in ("synthetic", "lodestar")]
     models = args.models
+    angles = panel_angles(models)
     jobs = []
     for rep in range(args.reps):
         for b in bs:
             for m in models:
                 jobs.append((("base", m, b.id, rep), e1_prompt(b, "e1_base", rep), m, parse_test_verdicts))
-            if all(x in models for x in MODELS):
-                for m in MODELS:
-                    jobs.append((("angle", m, b.id, rep), e1_prompt(b, ANGLES[m], rep), m, parse_test_verdicts))
+            for m in models:
+                jobs.append((("angle", m, b.id, rep), e1_prompt(b, angles[m], rep), m, parse_test_verdicts))
             if b.corpus == "synthetic" and "sonnet" in models:
                 prompt = fill(read_prompt("e1_contract"), BEHAVIOUR=b.behaviour_text().strip(),
                               CODE=b.reference_source().strip())
@@ -1043,14 +1132,10 @@ def e1_metrics(args, bs, state):
         for rep in reps:
             base = {m: e1_flags_from(records.get(("base", m, b.id, rep)), b) for m in args.models}
             for m in args.models:
-                put("single_" + m, b, rep, base[m])
-            if all(m in args.models for m in MODELS):
-                ang = {m: e1_flags_from(records.get(("angle", m, b.id, rep)), b) for m in MODELS}
-                for name, src in (("quorum", base), ("angles", ang)):
-                    for rule in ("majority", "any"):
-                        votes = {t: [src[m][t] for m in MODELS] for t in b.tests}
-                        put(f"{name}_{rule}", b, rep,
-                            {t: (None if all(v is None for v in vs) else quorum(vs, rule)) for t, vs in votes.items()})
+                put("single_" + condition_name(m), b, rep, base[m])
+            ang = {m: e1_flags_from(records.get(("angle", m, b.id, rep)), b) for m in args.models}
+            for name, src in (("quorum", base), ("angles", ang)):
+                put_quorums(put, name, src, args.models, b, rep)
         if b.id in offline:
             put("mutation", b, 0, offline[b.id]["mutation_flags"])
             for rep, r in offline[b.id].get("crosshair", {}).items():
@@ -1075,7 +1160,7 @@ def e1_metrics(args, bs, state):
             by_corpus[corpus]["quorum_mutation"] = flag_metrics({k: v for k, v in qm.items() if k[0] in ids},
                                                                 labels, invariant)
     syn = {c: {"recall": m["recall"], "false_alarm": m["false_alarm"]} for c, m in by_corpus["synthetic"].items()}
-    best = best_config(syn, [c for c in E1_BOTH if c in flags])
+    best = best_config(syn, [c for c in e1_both(args.models) if c in flags])
 
     # Recall per weakness kind, per condition (pooled corpora).
     per_kind = {}
@@ -1091,37 +1176,40 @@ def e1_metrics(args, bs, state):
 
     # Correlated errors, per corpus and pooled.
     correlated = {}
-    if all(m in args.models for m in MODELS):
-        for corpus in ("synthetic", "lodestar", "all"):
-            ids = {b.id for b in bs if corpus in ("all", b.corpus)}
-            fb = {m: {k: v for k, v in flags["single_" + m].items() if k[0] in ids} for m in MODELS}
-            weak = sorted({k for k in fb["haiku"] if labels.get(k[:2]) == "weak"})
-            s = miss_stats({m: {"|".join(map(str, k)): v for k, v in fb[m].items()} for m in MODELS},
-                           ["|".join(map(str, k)) for k in weak])
-            correlated[corpus] = s
+    panel = list(args.models)
+    for corpus in ("synthetic", "lodestar", "all"):
+        ids = {b.id for b in bs if corpus in ("all", b.corpus)}
+        fb = {m: {k: v for k, v in flags.get("single_" + condition_name(m), {}).items() if k[0] in ids}
+              for m in panel}
+        weak = sorted({k for k in fb[panel[0]] if labels.get(k[:2]) == "weak"})
+        s = miss_stats({m: {"|".join(map(str, k)): v for k, v in fb[m].items()} for m in panel},
+                       ["|".join(map(str, k)) for k in weak])
+        correlated[corpus] = s
 
     # Cost and time per condition.
     def spent(kind, models_):
         rs = [r for (k, m, _, _), r in records.items() if k == kind and m in models_]
         return {"cost_usd": round(sum(r["cost"] for r in rs), 4), "duration_s": round(sum(r["duration"] for r in rs), 1),
                 "calls": sum(r["calls"] for r in rs)}
-    cost = {"single_" + m: spent("base", [m]) for m in args.models}
-    cost["quorum"] = spent("base", MODELS)
-    cost["angles"] = spent("angle", MODELS)
+    cost = {"single_" + condition_name(m): spent("base", [m]) for m in args.models}
+    cost["quorum"] = spent("base", args.models)
+    cost["angles"] = spent("angle", args.models)
     cost["contracts_sonnet"] = spent("contract", ["sonnet"])
     cost["mutation"] = {"cost_usd": 0.0, "duration_s": round(sum(o["mutation_seconds"] for o in offline.values()), 1)}
     cost["crosshair"] = {"cost_usd": cost["contracts_sonnet"]["cost_usd"],
                          "duration_s": round(sum(r.get("seconds", 0) for o in offline.values()
                                                  for r in o.get("crosshair", {}).values()), 1)}
     n_tests = sum(len(b.tests) for b in bs) * args.reps
-    cost["per_test_reviewed"] = {m: round(cost["single_" + m]["cost_usd"] / n_tests, 5) if n_tests else None
-                                 for m in args.models}
+    cost["per_test_reviewed"] = {m: round(cost["single_" + condition_name(m)]["cost_usd"] / n_tests, 5)
+                                 if n_tests else None for m in args.models}
 
-    # Ten one-sentence summaries for the maintainer to read.
+    # Ten one-sentence summaries for the maintainer to read (the default panel's order: Sonnet's first).
     samples = []
     pick = shuffled([(b, t) for b in bs for t in b.tests], "samples")
+    order = [m for m in ("sonnet", "opus", "haiku") if m in args.models] + \
+        [m for m in args.models if m not in ("sonnet", "opus", "haiku")]
     for b, t in pick:
-        for m in ("sonnet", "opus", "haiku"):
+        for m in order:
             rec = records.get(("base", m, b.id, 0))
             if rec and rec.get("ok") and t in rec["value"]:
                 samples.append({"behaviour": b.id, "test": t, "label": b.tests[t]["label"], "model": m,
@@ -1376,7 +1464,8 @@ def agent_run(repo, prompt, model, plugin=None, resume=None, append_system=None,
         cmd += ["--append-system-prompt", append_system]
     if budget:
         cmd += ["--max-budget-usd", str(budget)]
-    run = {"session_id": None, "text": "", "tools": [], "cost": 0.0, "duration": 0.0, "is_error": False}
+    run = {"session_id": None, "text": "", "tools": [], "cost": 0.0, "duration": 0.0, "is_error": False,
+           "model_ids": []}
     start = time.time()
     try:
         p = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=timeout, env=clean_env())
@@ -1399,6 +1488,8 @@ def agent_run(repo, prompt, model, plugin=None, resume=None, append_system=None,
             run["text"] = ev.get("result") or ""
             run["cost"] = float(ev.get("total_cost_usd") or 0.0)
             run["is_error"] = bool(ev.get("is_error"))
+            run["model_ids"] = usage_model_ids(ev)
+    note_model_ids(model, run["model_ids"])
     if run["is_error"] or not run["session_id"]:
         kind = classify_error(run["text"] + " " + (err or "")[-2000:])
         if kind:
@@ -1506,7 +1597,9 @@ def review_flow_b(args, task, repo, module, config, caller):
                     findings.append(f"- {t} ({bid}): kills few of the mutants of the code that the other {bid} tests kill.")
         if config == "mutation":
             return findings, cost
-    models = {"single_haiku": ["haiku"], "single_sonnet": ["sonnet"], "single_opus": ["opus"]}.get(config, list(MODELS))
+    panel = list(args.models)
+    models = {"single_" + condition_name(m): [m] for m in panel}.get(config, panel)
+    angles = panel_angles(panel)
     angle = config.startswith("angles")
     rule = "any" if config.endswith("_any") else "majority"
     jobs = []
@@ -1516,7 +1609,7 @@ def review_flow_b(args, task, repo, module, config, caller):
             continue
         tests = "\n\n".join(f"### {t.split('::')[-1]}\n\n```python\n{test_source_of(repo, t)}\n```" for t in linked)
         for m in models:
-            prompt = fill(read_prompt(ANGLES[m] if angle else "e1_base"), BEHAVIOUR=btext, CODE=code,
+            prompt = fill(read_prompt(angles[m] if angle else "e1_base"), BEHAVIOUR=btext, CODE=code,
                           TEST_CONTEXT="(see each test)", TESTS=tests,
                           TEST_NAMES=", ".join(t.split("::")[-1] for t in linked), OUTPUT=read_prompt("_e1_output"))
             jobs.append(((bid, m), prompt, m, parse_test_verdicts))
@@ -1699,6 +1792,7 @@ def run_e3(args, behaviours, caller, state):
                 score = score_e3_run(task, repo, module)
                 state["runs"].append(dict(info, flow=flow, rep=i, **score,
                                           cost=round(sum(r["cost"] for r in runs) + info.get("review_cost", 0.0), 4),
+                                          model_ids=sorted({i for r in runs for i in r.get("model_ids") or []}),
                                           duration=round(time.time() - t0, 1)))
     finally:
         state["result"] = e3_metrics(state)
@@ -1829,15 +1923,16 @@ def review_jobs(items, config, reps, models, best_quorum="quorum_majority"):
     """E1's prompts on each item: the base prompt for every model (the models alone and the base quorum), plus
     the angle prompts when the reviewed configuration rests on an angles quorum."""
     jobs = []
+    angles = panel_angles(models)
     for rep in range(reps):
         for it in items:
             if not it.tests:
                 continue
             for m in models:
                 jobs.append((("base", m, it.id, rep), e1_prompt(it, "e1_base", rep), m, parse_test_verdicts))
-            if needs_angles(config, best_quorum) and all(x in models for x in MODELS):
-                for m in MODELS:
-                    jobs.append((("angle", m, it.id, rep), e1_prompt(it, ANGLES[m], rep), m, parse_test_verdicts))
+            if needs_angles(config, best_quorum):
+                for m in models:
+                    jobs.append((("angle", m, it.id, rep), e1_prompt(it, angles[m], rep), m, parse_test_verdicts))
     return jobs
 
 
@@ -1881,16 +1976,12 @@ def review_flags(items, records, reps, models, best_quorum, mutation=None):
         for rep in range(reps):
             base = {m: e1_flags_from(records.get(("base", m, it.id, rep)), it) for m in models}
             for m in models:
-                put("single_" + m, it, rep, base[m])
-            if all(m in models for m in MODELS):
-                srcs = [("quorum", base)]
-                if any(("angle", m, it.id, rep) in records for m in MODELS):
-                    srcs.append(("angles", {m: e1_flags_from(records.get(("angle", m, it.id, rep)), it) for m in MODELS}))
-                for name, src in srcs:
-                    for rule in ("majority", "any"):
-                        votes = {t: [src[m][t] for m in MODELS] for t in it.tests}
-                        put(f"{name}_{rule}", it, rep,
-                            {t: (None if all(v is None for v in vs) else quorum(vs, rule)) for t, vs in votes.items()})
+                put("single_" + condition_name(m), it, rep, base[m])
+            srcs = [("quorum", base)]
+            if any(("angle", m, it.id, rep) in records for m in models):
+                srcs.append(("angles", {m: e1_flags_from(records.get(("angle", m, it.id, rep)), it) for m in models}))
+            for name, src in srcs:
+                put_quorums(put, name, src, models, it, rep)
         if mutation and it.id in mutation:
             put("mutation", it, 0, mutation[it.id]["mutation_flags"])
     if best_quorum in flags and "mutation" in flags:
@@ -2135,10 +2226,10 @@ def run_e5(args, behaviours, caller, state):
     if caller.dry:
         caller.planned += [(k, "writer_" + m) for k, _, m, _ in wjobs]
         angles = needs_angles(config, best_q)
-        n_review = len(wjobs) * args.reps * (len(args.models) + (3 if angles else 0))
+        n_review = len(wjobs) * args.reps * len(args.models) * (2 if angles else 1)
         caller.planned += [(None, m) for m in args.models for _ in range(len(wjobs) * args.reps)]
         if angles:
-            caller.planned += [(None, m) for m in MODELS for _ in range(len(wjobs) * args.reps)]
+            caller.planned += [(None, m) for m in args.models for _ in range(len(wjobs) * args.reps)]
         state["planned_calls"] = len(wjobs) + n_review
         return state
     state["writer_records"] = {}
@@ -2391,7 +2482,7 @@ def e6_metrics(args, items, state, mutation):
     conds = review_metrics(items, flags, labels, state["config"])
     e1 = latest_e1()
     e1_fig = {c: pooled_e1(e1, state["config"] if c == "reviewed" else c)
-              for c in ["reviewed"] + ["single_" + m for m in args.models]}
+              for c in ["reviewed"] + single_conditions(args.models)}
     per_kind = {}
     rev = flags.get(state["config"], {})
     kind_of = {(it.id, t): it.meta["manipulation"][t] for it in items for t in it.tests}
@@ -2421,7 +2512,8 @@ def summarise(report):
     if flows.get("A", {}).get("n") and flows.get("B", {}).get("n"):
         e3_sum = {"a_pass": flows["A"]["pass_rate"], "b_pass": flows["B"]["pass_rate"],
                   "a_cost": flows["A"]["cost_usd"], "b_cost": flows["B"]["cost_usd"]}
-    single = [(c, (e1.get("conditions", {}).get("synthetic", {}).get(c) or {}).get("recall")) for c in E1_SINGLE]
+    single = [(c, (e1.get("conditions", {}).get("synthetic", {}).get(c) or {}).get("recall"))
+              for c in single_conditions(panel_of(e1))]
     single = [r for _, r in single if r is not None]
     q = (e1.get("conditions", {}).get("synthetic", {}).get("quorum_majority") or {}).get("recall")
     s = {"best_config": e1.get("best_config"), "e1": e1_sum, "e2_recall": e2.get("best_recall"), "e3": e3_sum,
@@ -2477,7 +2569,8 @@ def check_report(report, experiments=ALL_EXPERIMENTS):
         if (e1.get("reps") or 0) < 3:
             problems.append(f"E1: {e1.get('reps')} repetitions, need at least 3")
         conds = e1.get("conditions") or {}
-        for corpus, need in (("synthetic", E1_BOTH + E1_SYNTHETIC_ONLY), ("lodestar", E1_BOTH)):
+        both = e1_both(panel_of(e1))
+        for corpus, need in (("synthetic", both + E1_SYNTHETIC_ONLY), ("lodestar", both)):
             for c in need:
                 m = (conds.get(corpus) or {}).get(c)
                 if not m:
@@ -2504,7 +2597,7 @@ def check_report(report, experiments=ALL_EXPERIMENTS):
         if (e2.get("reps") or 0) < 3:
             problems.append(f"E2: {e2.get('reps')} repetitions, need at least 3")
         pm = e2.get("per_model") or {}
-        for m in MODELS:
+        for m in panel_of(e2):
             x = pm.get(m) or {}
             if (x.get("recall") or {}).get("rate") is None:
                 problems.append(f"E2: no recall for {m}")
@@ -2563,7 +2656,8 @@ def check_extension(exp, sec):
     if not sec.get("config"):
         problems.append(f"{tag}: no reviewed configuration")
     conds = sec.get("conditions") or {}
-    need = ["reviewed"] + E1_SINGLE + {"e4": ["mutation"], "e5": ["mutation", "quorum_mutation"], "e6": []}[exp]
+    singles = single_conditions(panel_of(sec))
+    need = ["reviewed"] + singles + {"e4": ["mutation"], "e5": ["mutation", "quorum_mutation"], "e6": []}[exp]
     scopes = ["all"] + (["synthetic", "lodestar"] if exp == "e5" else [])
     for scope in scopes:
         for c in need:
@@ -2593,7 +2687,7 @@ def check_extension(exp, sec):
                             f"(at least {E5_TALLY_MIN}, or every weak test when fewer)")
     if exp == "e6":
         e1 = sec.get("e1") or {}
-        for c in ["reviewed"] + E1_SINGLE:
+        for c in ["reviewed"] + singles:
             m = e1.get(c)
             if not m:
                 problems.append(f"E6: E1 figures for {c} on the same tests missing")
@@ -2658,6 +2752,7 @@ def render_md(report):
     s = report.get("summary") or {}
     lines = [f"# Behaviour-first intents research run {report.get('date', '')}", "",
              f"- Claude Code: {report.get('claude_version', '-')}",
+             f"- Models that answered (requested name: exact IDs): {fmt_model_ids(report.get('model_ids'))}",
              f"- Experiments: {', '.join(report.get('experiments', []))}",
              f"- Partial: {report.get('partial')} (stopped by: {report.get('stopped_by') or '-'})",
              f"- Verdict the thresholds give on this report alone: **{s.get('verdict', '-')}** "
@@ -2753,6 +2848,99 @@ def render_md(report):
                   + (f" (missing: {', '.join(ext['missing'])})" if ext.get("missing") else "")
                   + (f"; failed: {'; '.join(ext['failed'])}" if ext.get("failed") else ""), ""]
     return "\n".join(lines) + "\n"
+
+
+def fmt_model_ids(ids):
+    """`name: id, id; name: id` for a report's model_ids, or - when the report predates them."""
+    if not ids:
+        return "-"
+    return "; ".join(f"{k}: {', '.join(v) or '-'}" for k, v in sorted(ids.items()))
+
+
+# ---------------------------------------------------------------- comparing two runs
+def load_for_compare(arg):
+    """A report for --compare. For `latest` (the newest complete section of each experiment) the Claude Code
+    versions and model IDs come from the files the sections were taken from."""
+    report = resolve_report(arg)
+    if arg == "latest":
+        versions, ids = set(), {}
+        for name in sorted(set(report.get("sources", {}).values())):
+            try:
+                src = json.loads((results_dir() / name).read_text())
+            except (OSError, ValueError):
+                continue
+            if src.get("claude_version"):
+                versions.add(src["claude_version"])
+            for k, v in (src.get("model_ids") or {}).items():
+                ids.setdefault(k, set()).update(v)
+        if versions:
+            report["claude_version"] = " / ".join(sorted(versions))
+        if ids:
+            report["model_ids"] = {k: sorted(v) for k, v in ids.items()}
+    return report
+
+
+def condition_rows(exp, section):
+    """{row label: (recall, false alarms)} of one experiment section, for --compare: each corpus or scope and
+    condition (E1, E4 to E6), each model's recall (E2, no false alarms), each flow's hidden-suite pass rate (E3)."""
+    section = section or {}
+    rows = {}
+    if exp == "e2":
+        for m, x in (section.get("per_model") or {}).items():
+            rows[m] = ((x.get("recall") or {}).get("rate"), None)
+        cv = section.get("contracts_variant") or {}
+        if cv:
+            rows["contracts_variant"] = ((cv.get("recall") or {}).get("rate"), None)
+    elif exp == "e3":
+        for flow, f in (section.get("flows") or {}).items():
+            rows[f"flow {flow} (hidden-suite pass)"] = (f.get("pass_rate"), None)
+    else:
+        for scope, conds in (section.get("conditions") or {}).items():
+            for c, m in (conds or {}).items():
+                rows[f"{scope}/{c}"] = ((m or {}).get("recall"), (m or {}).get("false_alarm"))
+    return rows
+
+
+def points(old, new):
+    """The change from old to new rate in percentage points, or - when either is missing."""
+    if old is None or new is None:
+        return "-"
+    return f"{(new - old) * 100:+.1f} pts"
+
+
+def report_summary(report):
+    """A report's summary: the one it carries, else computed; {} when it can't be (a hand-made fragment)."""
+    if report.get("summary"):
+        return report["summary"]
+    try:
+        return summarise(report)
+    except Exception:
+        return {}
+
+
+def compare_reports(old, new):
+    """Two runs side by side (--compare): versions and model IDs, the verdicts with CHANGED where they differ,
+    then per experiment each condition's recall and false alarms with the change in points."""
+    lines = ["Comparing OLD and NEW behaviour reports", "",
+             f"Claude Code: OLD {old.get('claude_version') or '-'} | NEW {new.get('claude_version') or '-'}",
+             f"Model IDs:   OLD {fmt_model_ids(old.get('model_ids'))} | NEW {fmt_model_ids(new.get('model_ids'))}", "",
+             "Verdicts:"]
+    so, sn = report_summary(old), report_summary(new)
+    for key, label in (("verdict", "amended (the page's)"), ("verdict_mechanical", "mechanical (as pre-registered)"),
+                       ("verdict_e1_e3", "E1 to E3")):
+        a, b = so.get(key) or "-", sn.get(key) or "-"
+        lines.append(f"- {label}: OLD {a} | NEW {b}" + ("   CHANGED" if a != b else ""))
+    for exp in ALL_EXPERIMENTS:
+        ro, rn = condition_rows(exp, old.get(exp)), condition_rows(exp, new.get(exp))
+        if not ro and not rn:
+            continue
+        lines += ["", f"{exp.upper()}:", f"  {'condition':<40} {'recall OLD':>10} {'NEW':>6} {'change':>10}   "
+                                         f"{'false alarms OLD':>16} {'NEW':>6} {'change':>10}"]
+        for row in list(ro) + [r for r in rn if r not in ro]:
+            (r0, f0), (r1, f1) = ro.get(row, (None, None)), rn.get(row, (None, None))
+            lines.append(f"  {row:<40} {fmt(r0):>10} {fmt(r1):>6} {points(r0, r1):>10}   "
+                         f"{fmt(f0):>16} {fmt(f1):>6} {points(f0, f1):>10}")
+    return "\n".join(lines)
 
 
 def json_text(report):
@@ -2986,7 +3174,12 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="build every experiment, call no model, write no report")
     ap.add_argument("--only", default=",".join(ALL_EXPERIMENTS), help="comma-separated experiments (e1,...,e6)")
     ap.add_argument("--reps", type=int, default=3)
-    ap.add_argument("--models", default=",".join(MODELS))
+    ap.add_argument("--models", default=",".join(MODELS),
+                    help=f"the panel: 1 to {MAX_PANEL} comma-separated model names or IDs Claude Code accepts; each "
+                         "is a single-model condition, the quorums vote over them, and the angle prompts go to them in "
+                         "order (fail, wrong implementation, example mapping; cycling past the third)")
+    ap.add_argument("--compare", nargs=2, metavar=("OLD", "NEW"),
+                    help="two report JSON files (NEW may be `latest`): figures, verdicts, model IDs side by side")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="parallel offline work")
     ap.add_argument("--parallel", type=int, default=4, help="model calls in flight")
     ap.add_argument("--agent-model", default="sonnet", help="model of the E3 agent sessions")
@@ -3052,8 +3245,14 @@ def main(argv=None):
         return 1 if problems else 0
     if args.hand_check:
         return hand_check(*args.hand_check)
+    if args.compare:
+        print(compare_reports(*(load_for_compare(a) for a in args.compare)))
+        return 0
 
-    args.models = [m.strip() for m in args.models.split(",") if m.strip()]
+    try:
+        args.models = parse_panel(args.models)
+    except ValueError as e:
+        sys.exit(str(e))
     only = [x.strip().lower() for x in args.only.split(",") if x.strip()]
     unknown = set(only) - set(ALL_EXPERIMENTS)
     if unknown:
@@ -3123,6 +3322,7 @@ def main(argv=None):
 
     if not report["partial"]:      # asked last, so a batch stopped at its first call made exactly one call
         report["claude_version"] = subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
+    report["model_ids"] = model_ids_report()
     report["calls"] = {"count": sum(c["calls"] for c in CALL_LOG), "cost_usd": round(sum(c["cost"] for c in CALL_LOG), 4)}
     report["summary"] = summarise(report)
     stem = results_dir() / f"behaviour-{time.strftime('%Y-%m-%d-%H%M%S')}"
