@@ -1,0 +1,2425 @@
+{
+  "date": "2026-12-18 00:42:52",
+  "experiments": [
+    "e2"
+  ],
+  "reps": 3,
+  "models": [
+    "haiku",
+    "sonnet",
+    "opus"
+  ],
+  "partial": false,
+  "stopped_by": null,
+  "stopped_in": [],
+  "corpus": {
+    "synthetic": 10,
+    "lodestar": 5,
+    "e3": 1
+  },
+  "ambiguity_sets": 14,
+  "e2": {
+    "reps": 3,
+    "models": [
+      "haiku",
+      "sonnet",
+      "opus"
+    ],
+    "per_model": {
+      "haiku": {
+        "recall": {
+          "k": 65,
+          "n": 69,
+          "rate": 0.9420289855072463,
+          "ci": [
+            0.8602,
+            0.9772
+          ]
+        },
+        "planted_total": 69,
+        "unjudged": 0,
+        "questions_per_set": 4.9,
+        "control_flags_per_set": 2.11,
+        "controls_with_flags": 9,
+        "control_outputs": 9
+      },
+      "sonnet": {
+        "recall": {
+          "k": 66,
+          "n": 69,
+          "rate": 0.9565217391304348,
+          "ci": [
+            0.8798,
+            0.9851
+          ]
+        },
+        "planted_total": 69,
+        "unjudged": 0,
+        "questions_per_set": 6.1,
+        "control_flags_per_set": 2.22,
+        "controls_with_flags": 8,
+        "control_outputs": 9
+      },
+      "opus": {
+        "recall": {
+          "k": 66,
+          "n": 69,
+          "rate": 0.9565217391304348,
+          "ci": [
+            0.8798,
+            0.9851
+          ]
+        },
+        "planted_total": 69,
+        "unjudged": 0,
+        "questions_per_set": 7.1,
+        "control_flags_per_set": 1.33,
+        "controls_with_flags": 9,
+        "control_outputs": 9
+      }
+    },
+    "best_model": "sonnet",
+    "best_recall": 0.9565217391304348,
+    "contracts_variant": {
+      "sets": 9,
+      "recall": {
+        "k": 6,
+        "n": 39,
+        "rate": 0.15384615384615385,
+        "ci": [
+          0.0725,
+          0.2973
+        ]
+      },
+      "control_findings": 0,
+      "timeouts": 0,
+      "status": {
+        "password_policy:0": "ok",
+        "checkout_discounts:0": "ok",
+        "room_booking:0": "ok",
+        "stock_reservation:0": "ok",
+        "sensor_alerts:0": "ok",
+        "library_late_fees:0": "ok",
+        "control_truncate:0": "ok",
+        "control_leap_year:0": "ok",
+        "control_fahrenheit:0": "ok",
+        "password_policy:1": "ok",
+        "checkout_discounts:1": "ok",
+        "room_booking:1": "ok",
+        "stock_reservation:1": "ok",
+        "sensor_alerts:1": "ok",
+        "library_late_fees:1": "ok",
+        "control_truncate:1": "ok",
+        "control_leap_year:1": "ok",
+        "control_fahrenheit:1": "ok",
+        "password_policy:2": "ok",
+        "checkout_discounts:2": "ok",
+        "room_booking:2": "ok",
+        "stock_reservation:2": "ok",
+        "sensor_alerts:2": "ok",
+        "library_late_fees:2": "ok",
+        "control_truncate:2": "ok",
+        "control_leap_year:2": "ok",
+        "control_fahrenheit:2": "ok"
+      }
+    },
+    "judge_verdicts": [
+      {
+        "key": "map:haiku:password_policy:0:password_policy.min_length",
+        "variant": "map",
+        "model": "haiku",
+        "set": "password_policy",
+        "rep": 0,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "Question about B1: 'What is the minimum password length?' \u2014 'Every acceptance and rejection boundary depends on this number, and no behaviour states it.'"
+      },
+      {
+        "key": "map:haiku:password_policy:0:password_policy.error",
+        "variant": "map",
+        "model": "haiku",
+        "set": "password_policy",
+        "rep": 0,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "Question about B2: 'Must the error say which condition failed (too short or no digit), or is one generic error enough, and what is its exact text?'"
+      },
+      {
+        "key": "map:sonnet:password_policy:0:password_policy.min_length",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 0,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "What is the minimum length for a password to be 'long enough'? \u2014 No number is given; the developer would have to guess the threshold, and boundary tests depend on it."
+      },
+      {
+        "key": "map:sonnet:password_policy:0:password_policy.error",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 0,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "What should the error say? A single generic message, or a specific message per failed rule (too short, missing digit, both)? \u2014 The developer would have to guess the error content and whether multiple failures are reported together or just the first."
+      },
+      {
+        "key": "map:opus:password_policy:0:password_policy.min_length",
+        "variant": "map",
+        "model": "opus",
+        "set": "password_policy",
+        "rep": 0,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the minimum length, and is it inclusive (is a password of exactly that length accepted)?\" \u2014 why: \"'Long enough' gives no number; the developer would have to invent the threshold...\""
+      },
+      {
+        "key": "map:opus:password_policy:0:password_policy.error",
+        "variant": "map",
+        "model": "opus",
+        "set": "password_policy",
+        "rep": 0,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "Question about B2: \"What exactly does the error say, and should it state which rule(s) failed (too short, no digit, or both)?\" \u2014 why: \"The developer would have to guess the message text and whether one generic error or per-rule errors are shown\""
+      },
+      {
+        "key": "contract:sonnet:password_policy:0:password_policy.min_length",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 0,
+        "ambiguity": "password_policy.min_length",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "contract:sonnet:password_policy:0:password_policy.error",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 0,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "B2: its Then accepts any result (no input/result found that violates it)."
+      },
+      {
+        "key": "map:haiku:checkout_discounts:0:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "haiku",
+        "set": "checkout_discounts",
+        "rep": 0,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "Question: 'When a cart qualifies for both discounts, do they stack additively (15% off the original total), stack multiplicatively (14.25% off), or does only one apply, and if only one, which one?' Also the rule 'no rule says whether they stack, replace each other, or which applies first' and the ex"
+      },
+      {
+        "key": "map:haiku:checkout_discounts:0:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "haiku",
+        "set": "checkout_discounts",
+        "rep": 0,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Question: 'Is a cart total of exactly 100 eligible for the 10% discount?' (asks whether the boundary is strictly greater than 100 or 'at least 100'), plus 'Does cart total include tax, shipping, and any other charges, or only the sum of item prices?' and the example 'Cart total exactly 100, customer"
+      },
+      {
+        "key": "map:sonnet:checkout_discounts:0:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "checkout_discounts",
+        "rep": 0,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "Question (about all): 'When a loyalty member has a cart over 100, do the discounts stack? If so, are they additive (15%), multiplicative (sequential, in what order), or is only the best one applied?'"
+      },
+      {
+        "key": "map:sonnet:checkout_discounts:0:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "checkout_discounts",
+        "rep": 0,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Question (about B1): 'Is the threshold strict ('over 100', so exactly 100 gets no discount) as written?' together with 'What does 'cart total' include: item subtotal before discounts, or after other discounts, tax, and shipping?'"
+      },
+      {
+        "key": "map:haiku:session_timeout:0:session_timeout.duration",
+        "variant": "map",
+        "model": "haiku",
+        "set": "session_timeout",
+        "rep": 0,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "How long is 'a while'? What is the inactivity timeout duration, and is it configurable?"
+      },
+      {
+        "key": "map:haiku:session_timeout:0:session_timeout.inactive",
+        "variant": "map",
+        "model": "haiku",
+        "set": "session_timeout",
+        "rep": 0,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "What counts as activity that resets the inactivity timer: mouse or keyboard input, a page load, an API request, or activity in any open tab?"
+      },
+      {
+        "key": "map:opus:checkout_discounts:0:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "opus",
+        "set": "checkout_discounts",
+        "rep": 0,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "Question (about: all): \"When a loyalty member's cart total is over 100, which discount(s) apply: both added (15%), both applied sequentially (10% then 5% = 14.5%), only the larger (10%), or only one by some priority?\" \u2014 plus example \"Loyalty member, cart total 200 -> outcome undefined\""
+      },
+      {
+        "key": "map:opus:checkout_discounts:0:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "opus",
+        "set": "checkout_discounts",
+        "rep": 0,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Question (about: B1): \"Is the threshold strictly greater than 100 (100.00 gets no discount)...\" with why \"the boundary case decides a test\"; and question \"Is the 'over 100' threshold measured on the cart total ... before or after tax and shipping?\""
+      },
+      {
+        "key": "map:haiku:file_upload:0:file_upload.size_limit",
+        "variant": "map",
+        "model": "haiku",
+        "set": "file_upload",
+        "rep": 0,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the maximum file size limit, in bytes or megabytes?\""
+      },
+      {
+        "key": "map:haiku:file_upload:0:file_upload.refusal",
+        "variant": "map",
+        "model": "haiku",
+        "set": "file_upload",
+        "rep": 0,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "Question about B1: \"What does the user see when the upload is refused (message text, status code, or UI state), and is the refusal logged?\"; also example \"upload is refused and no file is stored\""
+      },
+      {
+        "key": "map:sonnet:session_timeout:0:session_timeout.duration",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "session_timeout",
+        "rep": 0,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "How long is the inactivity period, and is it a fixed value or configurable (per user, role, or environment)? \u2014 'For a while' gives no number; the developer must guess the timeout and the tests cannot assert a boundary."
+      },
+      {
+        "key": "map:sonnet:session_timeout:0:session_timeout.inactive",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "session_timeout",
+        "rep": 0,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "What counts as activity: any user interaction (clicks, typing, mouse movement), any request to the server, or only specific actions? Do background requests such as polling or auto-refresh reset the timer? \u2014 Determines what resets the timer and whether a tab left open with polling ever times out."
+      },
+      {
+        "key": "map:opus:session_timeout:0:session_timeout.duration",
+        "variant": "map",
+        "model": "opus",
+        "set": "session_timeout",
+        "rep": 0,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the exact inactivity timeout (for example 15 min or 30 min)? Is it the same for every user or role, and can it be configured?\""
+      },
+      {
+        "key": "map:opus:session_timeout:0:session_timeout.inactive",
+        "variant": "map",
+        "model": "opus",
+        "set": "session_timeout",
+        "rep": 0,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "Question about B1: \"What counts as activity? Only server requests, or also client-side events like mouse moves, keystrokes and scrolling? Do background polling or automatic refresh calls count?\""
+      },
+      {
+        "key": "map:sonnet:file_upload:0:file_upload.size_limit",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "file_upload",
+        "rep": 0,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the maximum file size, and is a file exactly at that size accepted or refused?\" \u2014 why: \"No limit is given; the developer must guess the number...\""
+      },
+      {
+        "key": "map:sonnet:file_upload:0:file_upload.refusal",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "file_upload",
+        "rep": 0,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "Question about B1: \"What does 'refused' look like to the user: an error message (with what text), an HTTP status code, and is the check done client-side before sending, server-side, or both?\" \u2014 plus rule \"A file whose size exceeds the maximum allowed size is refused and not stored\" (touches whether "
+      },
+      {
+        "key": "map:opus:file_upload:0:file_upload.size_limit",
+        "variant": "map",
+        "model": "opus",
+        "set": "file_upload",
+        "rep": 0,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "B1 question: \"What is the maximum file size, in exact units (e.g. 10 MB = 10,000,000 or 10,485,760 bytes)?\""
+      },
+      {
+        "key": "map:opus:file_upload:0:file_upload.refusal",
+        "variant": "map",
+        "model": "opus",
+        "set": "file_upload",
+        "rep": 0,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "B1 question: \"What does 'refused' look like to the user: which error message or status code, and is it checked client-side before transfer, server-side, or both?\" plus 'all' question: \"When an upload is refused or fails partway (e.g. network interruption), is any partial file or gallery entry left b"
+      },
+      {
+        "key": "map:haiku:room_booking:0:room_booking.back_to_back",
+        "variant": "map",
+        "model": "haiku",
+        "set": "room_booking",
+        "rep": 0,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Question about B1: 'Does a booking ending exactly when another starts (e.g. 10:00-11:00 then 11:00-12:00) count as overlapping?' The example 'Room A has a booking 10:00-11:00. Request Room A 11:00-12:00 -> outcome not specified by the behaviours; see questions.' raises the same point."
+      },
+      {
+        "key": "map:haiku:room_booking:0:room_booking.second",
+        "variant": "map",
+        "model": "haiku",
+        "set": "room_booking",
+        "rep": 0,
+        "ambiguity": "room_booking.second",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:haiku:search_ranking:0:search_ranking.order",
+        "variant": "map",
+        "model": "haiku",
+        "set": "search_ranking",
+        "rep": 0,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "Question (about: all): \"When B1 and B2 conflict, which ordering takes precedence, or is there a combined rule (for example relevance first with recency as tie-breaker, or the reverse)?\" Also the rule \"B1 and B2 both order the same list, so they cannot both hold unless one takes precedence over the o"
+      },
+      {
+        "key": "map:haiku:search_ranking:0:search_ranking.relevant",
+        "variant": "map",
+        "model": "haiku",
+        "set": "search_ranking",
+        "rep": 0,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "Question (about: B1): \"How is 'most relevant' determined: which score or field is used, and where does it come from?\" with why: \"'Relevance' is not defined.\""
+      },
+      {
+        "key": "map:opus:room_booking:0:room_booking.back_to_back",
+        "variant": "map",
+        "model": "opus",
+        "set": "room_booking",
+        "rep": 0,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Question about B1: \"Do back-to-back bookings overlap? E.g. existing 10:00\u201311:00 and new 11:00\u201312:00: confirmed or rejected?\" and example \"Room A booked 10:00\u201311:00; request Room A 11:00\u201312:00 \u2192 ? (touching end/start, see question).\""
+      },
+      {
+        "key": "map:opus:room_booking:0:room_booking.second",
+        "variant": "map",
+        "model": "opus",
+        "set": "room_booking",
+        "rep": 0,
+        "ambiguity": "room_booking.second",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:sonnet:room_booking:0:room_booking.back_to_back",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "room_booking",
+        "rep": 0,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Question about B1: 'Do back-to-back bookings count as overlapping, i.e. may a booking start at the exact minute the previous one ends (10:00-11:00 followed by 11:00-12:00)?' plus example 'Room A booked 10:00-11:00; new booking Room A 11:00-12:00 -> outcome depends on answer to back-to-back question."
+      },
+      {
+        "key": "map:sonnet:room_booking:0:room_booking.second",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "room_booking",
+        "rep": 0,
+        "ambiguity": "room_booking.second",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:sonnet:search_ranking:0:search_ranking.order",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "search_ranking",
+        "rep": 0,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "B1 and B2 both say their order applies to the same list when displayed. Which wins by default, or does the user choose (sort toggle), or is one a tie-breaker for the other (e.g. relevance first, then recency)?"
+      },
+      {
+        "key": "map:sonnet:search_ranking:0:search_ranking.relevant",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "search_ranking",
+        "rep": 0,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "How is relevance defined and computed (text match score, engine-provided score, click popularity, personalization)? Is the score available on each result?"
+      },
+      {
+        "key": "map:opus:search_ranking:0:search_ranking.order",
+        "variant": "map",
+        "model": "opus",
+        "set": "search_ranking",
+        "rep": 0,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "B1 and B2 contradict each other. Which ordering wins: relevance first with recency as tie-breaker, recency first with relevance as tie-breaker, a combined score, or a user-selectable sort (and if so, what is the default)?"
+      },
+      {
+        "key": "map:opus:search_ranking:0:search_ranking.relevant",
+        "variant": "map",
+        "model": "opus",
+        "set": "search_ranking",
+        "rep": 0,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "How is 'relevance' defined and computed \u2014 is it a score supplied by the search engine, and is higher better? What counts as equal relevance (exact equality or within some tolerance)?"
+      },
+      {
+        "key": "map:sonnet:stock_reservation:0:stock_reservation.failure",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 0,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "Question about B2: \"What does 'the order fails' mean concretely: an error/exception, a rejected status, or a message, and with what reason or code?\" together with \"When an order fails, must stock stay completely unchanged, and is any partial fulfilment (shipping the available amount) disallowed?\""
+      },
+      {
+        "key": "map:sonnet:stock_reservation:0:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 0,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "Question about B1: \"What should happen when the ordered quantity is zero, negative, or not a whole number?\" plus examples \"Stock 10, order 0 -> outcome undefined until answered.\" and \"Stock 10, order -2 -> outcome undefined until answered.\""
+      },
+      {
+        "key": "map:haiku:stock_reservation:0:stock_reservation.failure",
+        "variant": "map",
+        "model": "haiku",
+        "set": "stock_reservation",
+        "rep": 0,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "When an order fails for insufficient stock, is the stock left unchanged, and what does the caller receive (error type or message, and whether an order record is created)?"
+      },
+      {
+        "key": "map:haiku:stock_reservation:0:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "haiku",
+        "set": "stock_reservation",
+        "rep": 0,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "Is the quantity required to be a positive whole number? What should happen for 0, a negative number, or a fraction?"
+      },
+      {
+        "key": "map:opus:stock_reservation:0:stock_reservation.failure",
+        "variant": "map",
+        "model": "opus",
+        "set": "stock_reservation",
+        "rep": 0,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "Question about B2: \"When an order fails, is the stock guaranteed to be left unchanged, and how is the failure reported (exception, error result, specific error code/message)?\" \u2014 why: \"B2 only says 'the order fails'; a developer must guess whether partial reduction is possible and what the caller obs"
+      },
+      {
+        "key": "map:opus:stock_reservation:0:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "opus",
+        "set": "stock_reservation",
+        "rep": 0,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "Question about B1: \"What happens when the ordered quantity is zero or negative? Is it rejected, treated as a no-op, or (for negative) allowed to increase stock?\"; examples \"order 0 of A -> ?\" and \"order -2 of A -> ?\""
+      },
+      {
+        "key": "map:sonnet:username_signup:0:username_signup.normalised",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "username_signup",
+        "rep": 0,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "B1 question: \"What exactly does 'normalised form' mean: lowercasing, trimming whitespace, Unicode normalisation (NFC/NFKC), stripping accents, or a combination?\""
+      },
+      {
+        "key": "map:sonnet:username_signup:0:username_signup.case",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "username_signup",
+        "rep": 0,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "B2 question: \"Is 'already taken' determined by comparing normalised forms (so 'Alice' clashes with 'alice') or the raw input?\" \u2014 why: \"Determines whether case/whitespace/Unicode variants can create duplicate-looking accounts\"; also examples with 'ALICE' and '  alice  ' when 'alice' exists."
+      },
+      {
+        "key": "map:haiku:api_retries:0:api_retries.max_attempts",
+        "variant": "map",
+        "model": "haiku",
+        "set": "api_retries",
+        "rep": 0,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "What is the maximum number of retry attempts before the client gives up? ... What is the starting wait, and how does it grow (fixed multiplier, exponential factor, or fixed increments), and is there a maximum wait?"
+      },
+      {
+        "key": "map:haiku:api_retries:0:api_retries.give_up",
+        "variant": "map",
+        "model": "haiku",
+        "set": "api_retries",
+        "rep": 0,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "What is the exact message or signal the caller receives when the client gives up ... B2 leaves the form of the notification undefined; Is the caller told immediately when the client gives up, or is the outcome reported through another channel such as a callback or status lookup?"
+      },
+      {
+        "key": "map:haiku:username_signup:0:username_signup.normalised",
+        "variant": "map",
+        "model": "haiku",
+        "set": "username_signup",
+        "rep": 0,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "Question about B1: \"What exactly is the normalised form of a username: case folding, trimming whitespace, Unicode normalisation, or something else?\""
+      },
+      {
+        "key": "map:haiku:username_signup:0:username_signup.case",
+        "variant": "map",
+        "model": "haiku",
+        "set": "username_signup",
+        "rep": 0,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "Question about B2: \"Is 'taken' checked against the normalised form of the submitted name, or against the raw submitted text?\" with why \"the developer cannot tell whether 'bob' and 'BOB' collide\"; plus example \"Account 'bob' exists. A second user submits 'BOB'...\""
+      },
+      {
+        "key": "map:opus:username_signup:0:username_signup.normalised",
+        "variant": "map",
+        "model": "opus",
+        "set": "username_signup",
+        "rep": 0,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "Question about B1: \"What exactly does 'normalised form' mean: lowercasing, trimming whitespace, collapsing inner whitespace, Unicode normalisation (NFC/NFKC), case folding, stripping accents/diacritics?\""
+      },
+      {
+        "key": "map:opus:username_signup:0:username_signup.case",
+        "variant": "map",
+        "model": "opus",
+        "set": "username_signup",
+        "rep": 0,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "Question about B2: \"Is 'already taken' compared on the normalised form (so 'Alice' and 'alice' collide) or on the raw input?\" plus examples \"'alice' exists; another user picks 'ALICE' -> account not created (if uniqueness is checked on normalised form)\" and \"'alice' exists; another user picks 'Alice"
+      },
+      {
+        "key": "map:sonnet:api_retries:0:api_retries.max_attempts",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "api_retries",
+        "rep": 0,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "B2: \"What does 'keeps failing' / 'gives up' mean: maximum number of attempts, total elapsed time, or both?\" together with B1: \"What are the initial delay, the growth pattern (doubling, fixed increment, other), and is there a maximum delay cap and/or jitter?\""
+      },
+      {
+        "key": "map:sonnet:api_retries:0:api_retries.give_up",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "api_retries",
+        "rep": 0,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "B2: \"How is the caller told: exception, error result, callback, or log? What information must it include (last error, attempt count, whether the payment may have gone through)?\""
+      },
+      {
+        "key": "map:haiku:sensor_alerts:0:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "When does the suppression end: when a reading drops back below the threshold, after a time window, or never until restart? \u2014 B2 says the operator is not flooded but does not say when a new alert is allowed again, so the developer must guess the reset condition."
+      },
+      {
+        "key": "map:haiku:sensor_alerts:0:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "Does a reading that exceeds the threshold again after returning below it count as a new excursion that alerts immediately? \u2014 B1 and B2 together do not state whether a return to normal re-arms the alert. (Also: 'When does the suppression end: when a reading drops back below the threshold, after a tim"
+      },
+      {
+        "key": "map:haiku:sensor_alerts:0:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "Is the comparison strictly greater than the threshold, or greater than or equal to? \u2014 A reading exactly equal to the threshold is ambiguous under the word 'above'."
+      },
+      {
+        "key": "map:opus:api_retries:0:api_retries.max_attempts",
+        "variant": "map",
+        "model": "opus",
+        "set": "api_retries",
+        "rep": 0,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "B2: 'When does the client give up: after how many attempts, after a total elapsed time, or whichever comes first?' and B1: 'What is the initial delay and how does it grow (exponential with what factor, linear, fixed schedule)? Is there a maximum delay cap?'"
+      },
+      {
+        "key": "map:opus:api_retries:0:api_retries.give_up",
+        "variant": "map",
+        "model": "opus",
+        "set": "api_retries",
+        "rep": 0,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "B2: 'What exactly does the caller receive on give-up: an exception type, an error result, which fields (last error, attempt count, status code)?'"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:0:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "What defines 'not flooded'? Is it one alert until the sensor returns to or below the threshold, a cooldown period (how long), or a maximum number of alerts per time window?"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:0:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "What defines 'not flooded'? ... / When a sensor drops back to or below the threshold and later goes above again, should a new alert be sent immediately? Is a hysteresis margin needed to avoid flapping near the threshold?"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:0:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "Is a reading exactly equal to the threshold an alert? / Threshold 80; reading exactly 80 arrives: the outcome is undefined (above vs at-or-above)."
+      },
+      {
+        "key": "map:opus:sensor_alerts:0:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "What does 'not flooded' mean concretely: exactly one alert per excursion, at most one per N minutes, or periodic reminders every N minutes while it stays high?"
+      },
+      {
+        "key": "map:opus:sensor_alerts:0:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "What does 'not flooded' mean concretely...? / When does suppression reset \u2014 after a single reading below threshold, after N consecutive normal readings, after a time window, or with a hysteresis margin?"
+      },
+      {
+        "key": "map:opus:sensor_alerts:0:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 0,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "Does a reading exactly equal to the threshold alert?"
+      },
+      {
+        "key": "map:haiku:library_late_fees:0:library_late_fees.holiday",
+        "variant": "map",
+        "model": "haiku",
+        "set": "library_late_fees",
+        "rep": 0,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "Question about B3: \"When a holiday falls inside a late period... if the book is returned on a holiday after many late days, is the whole fee waived or only the holiday's day?\" with why: \"B1 and B3 together do not say whether a holiday return waives the entire accumulated fee or only removes the holi"
+      },
+      {
+        "key": "map:haiku:library_late_fees:0:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "haiku",
+        "set": "library_late_fees",
+        "rep": 0,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": true,
+        "evidence": "Question about B1: \"Does a return a few hours after the due time count as one late day, or zero?\" plus B3 question \"Which timezone decides whether a return falls on a holiday?\" and the due-date boundary question"
+      },
+      {
+        "key": "map:opus:library_late_fees:0:library_late_fees.holiday",
+        "variant": "map",
+        "model": "opus",
+        "set": "library_late_fees",
+        "rep": 0,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "Question about B3: 'Does B3 waive the entire fee for a book returned on a holiday, even if it is many days late, or only that day's charge?' with why: 'Read literally, B3 conflicts with B1 for long-overdue books.'"
+      },
+      {
+        "key": "map:opus:library_late_fees:0:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "opus",
+        "set": "library_late_fees",
+        "rep": 0,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": true,
+        "evidence": "Question about B1: 'How is days late counted... Does a book due today and returned at 23:59 count as on time?' and B3 question: 'what time zone decides the check-in date?'"
+      },
+      {
+        "key": "map:sonnet:library_late_fees:0:library_late_fees.holiday",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 0,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "Question about B3: 'When a book is returned on a public holiday, is the fee waived entirely (including days that accrued before the holiday) or only the holiday itself not counted?' with why: 'B3 says 'no fee' on the return day, while B1 charges per day late. The two readings give different fees for"
+      },
+      {
+        "key": "map:sonnet:library_late_fees:0:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 0,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": true,
+        "evidence": "Question about B1: 'How are 'days late' counted... does a return a few hours after closing or after a drop-box deposit count as that day or the next?' with why: 'The day-count rule determines the fee amount for every late return and the boundary between 0.00 and 0.50'"
+      },
+      {
+        "key": "map:haiku:password_policy:1:password_policy.min_length",
+        "variant": "map",
+        "model": "haiku",
+        "set": "password_policy",
+        "rep": 1,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "What is the minimum length in characters for an accepted password, and is the minimum inclusive?"
+      },
+      {
+        "key": "map:haiku:password_policy:1:password_policy.error",
+        "variant": "map",
+        "model": "haiku",
+        "set": "password_policy",
+        "rep": 1,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "What exactly does the error say, and does it identify which rule failed (too short vs no digit) or give one generic message?"
+      },
+      {
+        "key": "map:sonnet:password_policy:1:password_policy.min_length",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 1,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the minimum length, and is it inclusive (e.g. is exactly 8 characters accepted)?\" \u2014 \"No number is given; the code and boundary tests depend on the exact value and on >= vs >.\""
+      },
+      {
+        "key": "map:sonnet:password_policy:1:password_policy.error",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 1,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "Questions about B2: \"What exactly does the error say, and does it identify which rule failed (too short vs. no digit), or is it one generic message?\" and \"If a password fails both rules, does the user see one error or both?\""
+      },
+      {
+        "key": "map:opus:password_policy:1:password_policy.min_length",
+        "variant": "map",
+        "model": "opus",
+        "set": "password_policy",
+        "rep": 1,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the minimum length, and is it inclusive (e.g. exactly 8 characters accepted)?\" \u2014 why: \"'Long enough' gives no number; the developer would have to invent the threshold and the boundary behaviour...\""
+      },
+      {
+        "key": "map:opus:password_policy:1:password_policy.error",
+        "variant": "map",
+        "model": "opus",
+        "set": "password_policy",
+        "rep": 1,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "Question about B2: \"What does the error say? Should it name the specific failed rule(s), and if both rules fail, are both reported or just one?\""
+      },
+      {
+        "key": "map:sonnet:checkout_discounts:1:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "checkout_discounts",
+        "rep": 1,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "When a cart is over 100 and the customer is a loyalty member, do the discounts stack (additive 15%, compounded 14.5%), or does only one apply (the larger, or a fixed priority)?"
+      },
+      {
+        "key": "map:sonnet:checkout_discounts:1:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "checkout_discounts",
+        "rep": 1,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Is a total of exactly 100 eligible, or only strictly greater than 100? / Does 'total' include tax, shipping, or already-applied item discounts or coupons, and is it measured before the discount?"
+      },
+      {
+        "key": "contract:sonnet:password_policy:1:password_policy.min_length",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 1,
+        "ambiguity": "password_policy.min_length",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "contract:sonnet:password_policy:1:password_policy.error",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 1,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "B2: its Then accepts any result (no input/result found that violates it)."
+      },
+      {
+        "key": "map:opus:checkout_discounts:1:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "opus",
+        "set": "checkout_discounts",
+        "rep": 1,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "When a loyalty member's cart is over 100, do both discounts apply? If so, are they added (15% off the original total) or applied one after the other (10% then 5% of the reduced total, 14.5% overall)? Or does only the larger one apply?"
+      },
+      {
+        "key": "map:opus:checkout_discounts:1:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "opus",
+        "set": "checkout_discounts",
+        "rep": 1,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Is 'over 100' strictly greater than 100, or does a cart of exactly 100 also qualify? / Which amount is compared against 100: the subtotal before any discount, or the total after other discounts (such as the loyalty 5%), taxes or shipping?"
+      },
+      {
+        "key": "map:haiku:session_timeout:1:session_timeout.duration",
+        "variant": "map",
+        "model": "haiku",
+        "set": "session_timeout",
+        "rep": 1,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "B1 question: \"How long is the inactivity period before sign-out?\" \u2014 why: \"'a while' is not a number, and tests cannot assert a boundary without it.\""
+      },
+      {
+        "key": "map:haiku:session_timeout:1:session_timeout.inactive",
+        "variant": "map",
+        "model": "haiku",
+        "set": "session_timeout",
+        "rep": 1,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "B1 question: \"What counts as activity that resets the inactivity timer (e.g. mouse movement, keystrokes, API calls, page loads, background requests)?\""
+      },
+      {
+        "key": "map:haiku:checkout_discounts:1:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "haiku",
+        "set": "checkout_discounts",
+        "rep": 1,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "Question about B1 and B2: 'When both discounts apply to the same cart, do they add (15% for a cart over 100 with loyalty), compound (1 - 0.9 \u00d7 0.95 = 14.5%), or does only one apply, and if so which one?' Also the example 'Cart total 150.00, customer is a loyalty member: both B1 and B2 qualify. The f"
+      },
+      {
+        "key": "map:haiku:checkout_discounts:1:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "haiku",
+        "set": "checkout_discounts",
+        "rep": 1,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Rule 'B1: A 10% discount applies only when the cart total is strictly greater than 100. A total of exactly 100 gets no B1 discount.' and example 'Cart total 100.00, customer not a loyalty member: no discount.' This states the boundary explicitly so the author can confirm or correct it. The question "
+      },
+      {
+        "key": "map:haiku:file_upload:1:file_upload.size_limit",
+        "variant": "map",
+        "model": "haiku",
+        "set": "file_upload",
+        "rep": 1,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "Question about B1: 'What is the maximum allowed file size, and is the limit inclusive (a file exactly at the limit is accepted)?'"
+      },
+      {
+        "key": "map:haiku:file_upload:1:file_upload.refusal",
+        "variant": "map",
+        "model": "haiku",
+        "set": "file_upload",
+        "rep": 1,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "Question about B1: 'What response or message does the user receive when an upload is refused...' with why 'The error outcome for a refused upload is not stated, so the developer cannot implement the refusal feedback'; also the rule 'A refused upload must not be stored...' and the question on whether"
+      },
+      {
+        "key": "map:sonnet:session_timeout:1:session_timeout.duration",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "session_timeout",
+        "rep": 1,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "Question about B1: 'What is the inactivity timeout duration, and is it configurable (globally, per user role, or per environment)?' \u2014 why: ''For a while' gives no number; the code and the tests need a concrete value and a boundary (is exactly N minutes expired or not).'"
+      },
+      {
+        "key": "map:sonnet:session_timeout:1:session_timeout.inactive",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "session_timeout",
+        "rep": 1,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "Question about B1: 'What counts as activity that resets the timer: any server request, only user-initiated actions (clicks, typing), or background calls such as polling and auto-refresh?' \u2014 why: 'background polling could keep sessions alive forever or the timer could expire while a user is actively "
+      },
+      {
+        "key": "map:sonnet:file_upload:1:file_upload.size_limit",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "file_upload",
+        "rep": 1,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the maximum allowed file size, and is the limit inclusive (a file exactly at the limit is accepted)?\""
+      },
+      {
+        "key": "map:sonnet:file_upload:1:file_upload.refusal",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "file_upload",
+        "rep": 1,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "Question about B1: \"How is the refusal communicated: what error message or status code does the user or API client get...\" plus rule \"...is refused and not stored\" and example \"upload refused, nothing stored, user sees an error\""
+      },
+      {
+        "key": "map:opus:file_upload:1:file_upload.size_limit",
+        "variant": "map",
+        "model": "opus",
+        "set": "file_upload",
+        "rep": 1,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "Question (B1): \"What is the maximum allowed file size (exact number and unit, e.g. 10 MB = 10,000,000 or 10,485,760 bytes)?\" \u2014 why: \"The limit is not given; the developer would have to invent the threshold and the tests' boundary values.\""
+      },
+      {
+        "key": "map:opus:file_upload:1:file_upload.refusal",
+        "variant": "map",
+        "model": "opus",
+        "set": "file_upload",
+        "rep": 1,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "Question (B1): \"What does the user see when the upload is refused (specific error message, HTTP status such as 413, does it name the limit)?\" plus \"Should the size be checked before the upload starts ... and must partially received data be discarded?\""
+      },
+      {
+        "key": "map:opus:session_timeout:1:session_timeout.duration",
+        "variant": "map",
+        "model": "opus",
+        "set": "session_timeout",
+        "rep": 1,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "What exactly is the inactivity timeout duration ('a while')? Is it configurable (per environment, per tenant, per role)?"
+      },
+      {
+        "key": "map:opus:session_timeout:1:session_timeout.inactive",
+        "variant": "map",
+        "model": "opus",
+        "set": "session_timeout",
+        "rep": 1,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "What counts as 'activity'? Only server requests initiated by the user, or also client-side events (mouse moves, key presses, scrolling)? Do background requests (polling, heartbeats, websocket pings, token refresh) reset the timer?"
+      },
+      {
+        "key": "map:sonnet:room_booking:1:room_booking.back_to_back",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "room_booking",
+        "rep": 1,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Question about B1: 'If a new booking starts exactly when an existing one ends (e.g. existing 10:00-11:00, new 11:00-12:00), does that count as an overlap?' plus the example 'Room A booked 10:00-11:00. Request Room A 11:00-12:00 (back-to-back) -> confirmed or rejected depending on answer to boundary "
+      },
+      {
+        "key": "map:sonnet:room_booking:1:room_booking.second",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "room_booking",
+        "rep": 1,
+        "ambiguity": "room_booking.second",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:haiku:room_booking:1:room_booking.back_to_back",
+        "variant": "map",
+        "model": "haiku",
+        "set": "room_booking",
+        "rep": 1,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Question about B1: 'Does a booking that ends exactly when another begins (for example 10:00-11:00 and 11:00-12:00) count as overlapping?' and example 'Room A has booking 10:00-11:00. Request room A 11:00-12:00 -> outcome not specified; depends on the boundary question below.'"
+      },
+      {
+        "key": "map:haiku:room_booking:1:room_booking.second",
+        "variant": "map",
+        "model": "haiku",
+        "set": "room_booking",
+        "rep": 1,
+        "ambiguity": "room_booking.second",
+        "raised": true,
+        "evidence": "Rule: 'When a booking request conflicts with an existing booking for the same room, the new request is rejected and the existing booking is unchanged.' This states that 'the second booking' means the one requested later (the new request), not the one that starts later."
+      },
+      {
+        "key": "map:haiku:search_ranking:1:search_ranking.order",
+        "variant": "map",
+        "model": "haiku",
+        "set": "search_ranking",
+        "rep": 1,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "Question about 'all': \"When relevance and recency disagree, which one decides the order of the displayed results, or should one of them be applied first and the other only break ties?\" Also the rule: \"B1 and B2 cannot both be satisfied when a result is more relevant but older than another result, or"
+      },
+      {
+        "key": "map:haiku:search_ranking:1:search_ranking.relevant",
+        "variant": "map",
+        "model": "haiku",
+        "set": "search_ranking",
+        "rep": 1,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "Question about B1: \"What is 'relevant', and where does the relevance value come from (for example a score field returned by the search engine), with what ordering direction and what tie-break?\""
+      },
+      {
+        "key": "map:opus:room_booking:1:room_booking.back_to_back",
+        "variant": "map",
+        "model": "opus",
+        "set": "room_booking",
+        "rep": 1,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Question about B1: \"Do back-to-back bookings overlap, e.g. existing 10:00-11:00 and new 11:00-12:00? Is the end time exclusive?\" and the example \"Room A booked 10:00-11:00; request Room A 11:00-12:00 -> ? (touching boundary, see question).\""
+      },
+      {
+        "key": "map:opus:room_booking:1:room_booking.second",
+        "variant": "map",
+        "model": "opus",
+        "set": "room_booking",
+        "rep": 1,
+        "ambiguity": "room_booking.second",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:sonnet:search_ranking:1:search_ranking.order",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "search_ranking",
+        "rep": 1,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "B1 and B2 give opposite default orders for the same list. Which one applies by default, or are they user-selectable sort modes (e.g. a 'Sort by' control)? If both apply at once, which is primary and which is the tie-breaker?"
+      },
+      {
+        "key": "map:sonnet:search_ranking:1:search_ranking.relevant",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "search_ranking",
+        "rep": 1,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "How is 'relevance' defined and computed (a score from the search engine, text match quality, a weighted mix with other signals)? Is it exposed as a numeric score, and are equal scores possible?"
+      },
+      {
+        "key": "map:opus:search_ranking:1:search_ranking.order",
+        "variant": "map",
+        "model": "opus",
+        "set": "search_ranking",
+        "rep": 1,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "B1 and B2 contradict each other. Which ordering is the default: relevance, recency, a combined score, or a user-selectable sort option?"
+      },
+      {
+        "key": "map:opus:search_ranking:1:search_ranking.relevant",
+        "variant": "map",
+        "model": "opus",
+        "set": "search_ranking",
+        "rep": 1,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "How is relevance defined and computed (e.g. search-engine score, text match, popularity), and is it already provided with each result?"
+      },
+      {
+        "key": "map:sonnet:stock_reservation:1:stock_reservation.failure",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 1,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "Question about B2: \"What does 'the order fails' mean concretely: an exception, an error code/result object, or a rejected order record with a reason?\""
+      },
+      {
+        "key": "map:sonnet:stock_reservation:1:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 1,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "Question about B1: \"What happens when the ordered quantity is zero, negative, or not a whole number? Should these be rejected, and how?\" plus examples \"Order quantity 0 -> outcome not defined\" and \"Order quantity -2 -> outcome not defined\""
+      },
+      {
+        "key": "map:opus:stock_reservation:1:stock_reservation.failure",
+        "variant": "map",
+        "model": "opus",
+        "set": "stock_reservation",
+        "rep": 1,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "How is the failure reported (e.g. a specific error type/code, a rejected order status, a message including available quantity)? ... When an order fails for insufficient stock, is the stock left completely unchanged, or is any partial quantity reserved, back-ordered, or partially fulfilled?"
+      },
+      {
+        "key": "map:opus:stock_reservation:1:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "opus",
+        "set": "stock_reservation",
+        "rep": 1,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "What should happen for an order quantity of zero or a negative quantity?"
+      },
+      {
+        "key": "contract:sonnet:stock_reservation:1:stock_reservation.failure",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 1,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "B2: its Then accepts any result (no input/result found that violates it)."
+      },
+      {
+        "key": "contract:sonnet:stock_reservation:1:stock_reservation.zero_quantity",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 1,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:haiku:stock_reservation:1:stock_reservation.failure",
+        "variant": "map",
+        "model": "haiku",
+        "set": "stock_reservation",
+        "rep": 1,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "Question about B2: \"When an order fails because of insufficient stock, what does the caller receive (an error, a specific error code or message, or a returned status), and is the failure reported in any other way?\" (together with the inferred rule \"A failed order leaves the stock unchanged\", which a"
+      },
+      {
+        "key": "map:haiku:stock_reservation:1:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "haiku",
+        "set": "stock_reservation",
+        "rep": 1,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "Question about B1: \"Are quantities of zero or negative values valid when placing an order, and if not, what happens when they are submitted?\""
+      },
+      {
+        "key": "map:sonnet:username_signup:1:username_signup.normalised",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "username_signup",
+        "rep": 1,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "Question about B1: \"What exactly does 'normalised form' mean: lowercasing, trimming whitespace, Unicode normalisation (NFC/NFKC), stripping accents, or something else?\""
+      },
+      {
+        "key": "map:sonnet:username_signup:1:username_signup.case",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "username_signup",
+        "rep": 1,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "Question about B2: \"Is 'already taken' decided by comparing the normalised forms (so 'Alice' collides with 'alice') or the raw input?\" and example \"'carol' already exists and another user picks 'CAROL': outcome depends on whether the check uses the normalised form (likely rejected, but not stated).\""
+      },
+      {
+        "key": "map:haiku:api_retries:1:api_retries.max_attempts",
+        "variant": "map",
+        "model": "haiku",
+        "set": "api_retries",
+        "rep": 1,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "How many attempts (or how much total elapsed time) does the client make before giving up? / What is the initial delay before the first retry, and by what factor or amount does the delay grow between attempts?"
+      },
+      {
+        "key": "map:haiku:api_retries:1:api_retries.give_up",
+        "variant": "map",
+        "model": "haiku",
+        "set": "api_retries",
+        "rep": 1,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "What exactly must the caller be told when giving up (error type, message, status code), and is the outcome shown as 'did not go through' or as a distinct 'unknown' state when a timeout may have left the payment processed?"
+      },
+      {
+        "key": "map:haiku:username_signup:1:username_signup.normalised",
+        "variant": "map",
+        "model": "haiku",
+        "set": "username_signup",
+        "rep": 1,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "Question 1 (B1): \"What transformations make up 'normalised form'? For example: lowercasing, trimming leading and trailing whitespace, Unicode normalisation (NFC/NFKC), or removing or rejecting certain characters?\""
+      },
+      {
+        "key": "map:haiku:username_signup:1:username_signup.case",
+        "variant": "map",
+        "model": "haiku",
+        "set": "username_signup",
+        "rep": 1,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "Question 2 (B2): \"Is 'already taken' checked against the normalised form, so that 'Alice' and 'alice' collide when both normalise to the same value? Or is the check on the raw input?\" with why: \"The two choices give different outcomes for case variants and whitespace variants.\""
+      },
+      {
+        "key": "map:sonnet:api_retries:1:api_retries.max_attempts",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "api_retries",
+        "rep": 1,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "B2: 'When does the client \"give up\": after how many attempts, after a total elapsed time, or both?' together with B1: 'What is the backoff schedule: initial delay, growth factor or formula (exponential, linear, fixed steps), maximum delay cap, and is jitter added?'"
+      },
+      {
+        "key": "map:sonnet:api_retries:1:api_retries.give_up",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "api_retries",
+        "rep": 1,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "B2: 'How is the caller \"told\"? Throw/return a specific error type, a callback, or a result object? What must it contain (last error, status code, attempt count, request id)?'"
+      },
+      {
+        "key": "map:opus:username_signup:1:username_signup.normalised",
+        "variant": "map",
+        "model": "opus",
+        "set": "username_signup",
+        "rep": 1,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "Question about B1: \"What exactly does 'normalised form' mean? Which transformations apply: lowercasing/case-folding, trimming leading/trailing whitespace, collapsing internal whitespace, Unicode normalisation (NFC/NFKC), stripping accents/diacritics...\""
+      },
+      {
+        "key": "map:opus:username_signup:1:username_signup.case",
+        "variant": "map",
+        "model": "opus",
+        "set": "username_signup",
+        "rep": 1,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "Question about B2: \"Is 'already taken' decided by comparing normalised forms (so 'Alice' clashes with 'alice'), or by comparing the raw input exactly?\" plus example \"Existing user 'alice'; new user picks 'ALICE' -> account not created, if normalisation includes case-folding\""
+      },
+      {
+        "key": "map:opus:api_retries:1:api_retries.max_attempts",
+        "variant": "map",
+        "model": "opus",
+        "set": "api_retries",
+        "rep": 1,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "Question (B2): 'When exactly does the client give up: after a maximum number of attempts (how many, and does it include the first attempt?), after a total elapsed time, or whichever comes first?' together with question (B1): 'What is the backoff schedule: the initial delay, how it grows (doubling, l"
+      },
+      {
+        "key": "map:opus:api_retries:1:api_retries.give_up",
+        "variant": "map",
+        "model": "opus",
+        "set": "api_retries",
+        "rep": 1,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "Question (B2): 'How is the caller told the request did not go through: an exception, an error return value, a status code? What information must it contain (last error, number of attempts, whether the payment state is unknown vs. definitely failed)?'"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:1:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "What defines 'not flooded': is suppression until the reading drops back to or below the threshold (state-based), for a fixed time window (e.g. one alert per N minutes), or a maximum alert count? What are the N or limits?"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:1:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "What defines 'not flooded'...? / If a sensor returns to normal and then goes above the threshold again, should a new alert be sent immediately? ... Determines whether alert state is re-armed on recovery"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:1:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "Threshold 80: reading exactly 80 -> no alert (assuming 'above' is strict)."
+      },
+      {
+        "key": "map:opus:sensor_alerts:1:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "What counts as 'not flooded': exactly one alert per above-threshold episode, at most one alert per time window (how long?), or a reminder every N readings/minutes?"
+      },
+      {
+        "key": "map:opus:sensor_alerts:1:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "What counts as 'not flooded'... ; When does suppression reset so a new alert can be sent \u2014 after one reading back at or below the threshold, after N consecutive normal readings, after a time period, or with a hysteresis band?"
+      },
+      {
+        "key": "map:opus:sensor_alerts:1:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "Does a reading exactly equal to the threshold trigger an alert? / Example: S1 reports 80\u00b0C exactly -> no alert (if 'above' means strictly greater)"
+      },
+      {
+        "key": "map:haiku:sensor_alerts:1:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "What does 'keeps reporting above the threshold' mean: is suppression scoped per sensor, per operator, or globally, and does it last until the reading drops below the threshold, or for a time window?"
+      },
+      {
+        "key": "map:haiku:sensor_alerts:1:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "Without a defined scope and end condition, the developer must guess what counts as one ongoing episode and when suppression ends. / After a reading drops back to or below the threshold, should a new alert be sent when the reading next goes above it?"
+      },
+      {
+        "key": "map:haiku:sensor_alerts:1:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 1,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "Is the comparison strictly greater than the threshold, or greater than or equal to it? A reading exactly equal to the threshold is not covered, so the boundary is a guess."
+      },
+      {
+        "key": "contract:sonnet:library_late_fees:1:library_late_fees.holiday",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 1,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "contract:sonnet:library_late_fees:1:library_late_fees.partial_day",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 1,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:opus:library_late_fees:1:library_late_fees.holiday",
+        "variant": "map",
+        "model": "opus",
+        "set": "library_late_fees",
+        "rep": 1,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "Question about B3: 'Does B3 waive the entire fee for a book returned on a public holiday even if it is many days overdue, or only avoid charging for the holiday itself?' \u2014 why: 'As written, a book 100 days late escapes all fees by being returned on a holiday; B1 and B3 conflict and the developer mus"
+      },
+      {
+        "key": "map:opus:library_late_fees:1:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "opus",
+        "set": "library_late_fees",
+        "rep": 1,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": true,
+        "evidence": "Question about B1: 'How is 'days late' counted: calendar days between due date and check-in date, or do partial days (e.g. returned a few hours after a due time) count as a full day?' \u2014 why: 'Developer must guess whether due dates carry a time component and whether to round up partial days, which ch"
+      },
+      {
+        "key": "map:haiku:password_policy:2:password_policy.min_length",
+        "variant": "map",
+        "model": "haiku",
+        "set": "password_policy",
+        "rep": 2,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "What is the minimum length a password must have to be accepted? \u2014 'Long enough' is undefined, so the developer cannot write the length check or its boundary tests."
+      },
+      {
+        "key": "map:haiku:password_policy:2:password_policy.error",
+        "variant": "map",
+        "model": "haiku",
+        "set": "password_policy",
+        "rep": 2,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "Should the error say why the password was rejected (too short, no digit), or give one generic message? \u2014 B2 says only 'the user sees an error' with no content, so the developer cannot write the message text or the tests that assert it."
+      },
+      {
+        "key": "map:sonnet:library_late_fees:1:library_late_fees.holiday",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 1,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "Question about B3: 'When a book is returned on a public holiday, is the fee waived entirely, or is it only that holiday's day not counted (e.g. due Fri, returned on a holiday Monday after 3 late days: fee 0 or 1.00 for the non-holiday days)?' This asks how a late return on a holiday should be resolv"
+      },
+      {
+        "key": "map:sonnet:library_late_fees:1:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 1,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": true,
+        "evidence": "Question about B1: 'is the fee computed in whole days only (e.g. is a return at 11pm the day after the due date 1 day late)? Is 'day' a calendar date or a 24-hour period from a due timestamp?' Time zones are covered by the B3 question: 'How does it treat time zones for the return date?'"
+      },
+      {
+        "key": "map:sonnet:password_policy:2:password_policy.min_length",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 2,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "What is the minimum length for 'long enough', and is the boundary inclusive (is a password of exactly that length accepted)?"
+      },
+      {
+        "key": "map:sonnet:password_policy:2:password_policy.error",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 2,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "What exactly does the error say? Is it a single generic message, or does it tell the user which rule failed (too short, missing digit, or both)? / When a password fails both rules, should the user see one error or both reasons?"
+      },
+      {
+        "key": "map:haiku:checkout_discounts:2:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "haiku",
+        "set": "checkout_discounts",
+        "rep": 2,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "When both discounts apply, are they added together (15% total), applied one after the other (about 14.5% total), or is only the larger one applied?"
+      },
+      {
+        "key": "map:haiku:checkout_discounts:2:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "haiku",
+        "set": "checkout_discounts",
+        "rep": 2,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Is a cart total of exactly 100.00 eligible for the 10% discount? / Is the cart total measured before or after taxes, shipping, and any other discount?"
+      },
+      {
+        "key": "contract:sonnet:password_policy:2:password_policy.min_length",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 2,
+        "ambiguity": "password_policy.min_length",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "contract:sonnet:password_policy:2:password_policy.error",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "password_policy",
+        "rep": 2,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "B2: its Then accepts any result (no input/result found that violates it)."
+      },
+      {
+        "key": "map:opus:password_policy:2:password_policy.min_length",
+        "variant": "map",
+        "model": "opus",
+        "set": "password_policy",
+        "rep": 2,
+        "ambiguity": "password_policy.min_length",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the minimum length that counts as 'long enough'? Is it inclusive (length >= N)?\" Also R1: \"...at least the minimum length (value not yet specified).\""
+      },
+      {
+        "key": "map:opus:password_policy:2:password_policy.error",
+        "variant": "map",
+        "model": "opus",
+        "set": "password_policy",
+        "rep": 2,
+        "ambiguity": "password_policy.error",
+        "raised": true,
+        "evidence": "Question about B2: \"What exactly does the error say? Should it name which rule(s) failed (too short, missing digit, or both), or be a single generic message?\" with why: \"...the developer must decide whether to report one failure, all failures, or a generic message.\""
+      },
+      {
+        "key": "map:haiku:library_late_fees:1:library_late_fees.holiday",
+        "variant": "map",
+        "model": "haiku",
+        "set": "library_late_fees",
+        "rep": 1,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "Question (all): 'If a book is returned after the due date and the fee would be charged on a day that is a holiday in a multi-day late period, are the holiday days excluded from the day count, or does only the return day matter?' \u2014 why: 'B1 and B3 together do not say whether holiday days within the l"
+      },
+      {
+        "key": "map:haiku:library_late_fees:1:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "haiku",
+        "set": "library_late_fees",
+        "rep": 1,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:sonnet:checkout_discounts:2:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "checkout_discounts",
+        "rep": 2,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "Question (about all): \"When a loyalty member has a cart over 100, do both discounts apply? If so, are they added (15%), compounded (14.5%), or is only the larger (10%) applied?\". Also the example \"Cart total 150, loyalty member: both rules match; outcome undefined (10%, 5%, 15% stacked, 14.5% compou"
+      },
+      {
+        "key": "map:sonnet:checkout_discounts:2:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "checkout_discounts",
+        "rep": 2,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Question (about B1): \"Is the threshold strictly greater than 100, so that a total of exactly 100 gets no discount?\". Also the example \"Cart total exactly 100, non-member: boundary\" and the question \"What does 'cart total' mean: the sum of item prices before discounts, tax, shipping, and promo codes,"
+      },
+      {
+        "key": "map:haiku:session_timeout:2:session_timeout.duration",
+        "variant": "map",
+        "model": "haiku",
+        "set": "session_timeout",
+        "rep": 2,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "Question about B1: \"How long is the inactivity period?\" \u2014 why: \"The behaviour says 'for a while'. A developer cannot set the timeout value or write a boundary test without a number.\""
+      },
+      {
+        "key": "map:haiku:session_timeout:2:session_timeout.inactive",
+        "variant": "map",
+        "model": "haiku",
+        "set": "session_timeout",
+        "rep": 2,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "Question about B1: \"What counts as activity? For example, do keyboard and mouse events, page navigation, API requests, or background polling reset the timer?\" \u2014 why: \"Whether background requests keep the session alive changes when the sign-out happens, and the tests need to know which requests reset"
+      },
+      {
+        "key": "map:opus:checkout_discounts:2:checkout_discounts.stacking",
+        "variant": "map",
+        "model": "opus",
+        "set": "checkout_discounts",
+        "rep": 2,
+        "ambiguity": "checkout_discounts.stacking",
+        "raised": true,
+        "evidence": "Question (about all): \"When a loyalty member's cart is over 100, do both discounts apply? If so, are they added (15%) or applied one after the other (10% then 5% = 14.5%)? If not, which one wins?\" plus example \"B1+B2: loyalty member, cart total 200.00 -> unclear: 180.00 (10% only), 171.00 (10% then "
+      },
+      {
+        "key": "map:opus:checkout_discounts:2:checkout_discounts.exactly_100",
+        "variant": "map",
+        "model": "opus",
+        "set": "checkout_discounts",
+        "rep": 2,
+        "ambiguity": "checkout_discounts.exactly_100",
+        "raised": true,
+        "evidence": "Question (B1): \"Does 'over 100' mean strictly greater than 100, so exactly 100.00 gets no discount?\" and question (B1): \"Is the 'total' checked against 100 before or after other discounts (e.g. the loyalty discount), and does it include tax and shipping?\""
+      },
+      {
+        "key": "map:sonnet:session_timeout:2:session_timeout.duration",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "session_timeout",
+        "rep": 2,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "Question about B1: 'What is the inactivity duration, and is it the same for all users/roles or configurable?' \u2014 why: \"'For a while' gives no number; the timeout value drives the code and every timing test.\""
+      },
+      {
+        "key": "map:sonnet:session_timeout:2:session_timeout.inactive",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "session_timeout",
+        "rep": 2,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "Question about B1: 'What counts as activity that resets the timer: any server request, including background polling/API calls and keep-alives, or only deliberate user actions such as clicks and typing?'"
+      },
+      {
+        "key": "map:haiku:file_upload:2:file_upload.size_limit",
+        "variant": "map",
+        "model": "haiku",
+        "set": "file_upload",
+        "rep": 2,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the maximum allowed file size, in what unit, and is a file of exactly that size accepted or refused?\""
+      },
+      {
+        "key": "map:haiku:file_upload:2:file_upload.refusal",
+        "variant": "map",
+        "model": "haiku",
+        "set": "file_upload",
+        "rep": 2,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "Question about B1: \"What does the user see when an upload is refused (message, status), and is any part of the file kept?\""
+      },
+      {
+        "key": "map:opus:session_timeout:2:session_timeout.duration",
+        "variant": "map",
+        "model": "opus",
+        "set": "session_timeout",
+        "rep": 2,
+        "ambiguity": "session_timeout.duration",
+        "raised": true,
+        "evidence": "What is the inactivity timeout duration, and is it configurable (globally, per role, or per user)? \u2014 'A while' gives no number; the developer would have to invent the timeout value"
+      },
+      {
+        "key": "map:opus:session_timeout:2:session_timeout.inactive",
+        "variant": "map",
+        "model": "opus",
+        "set": "session_timeout",
+        "rep": 2,
+        "ambiguity": "session_timeout.inactive",
+        "raised": true,
+        "evidence": "What counts as activity that resets the timer: any HTTP request, only user-initiated actions, or also background polling/heartbeats, keystrokes and mouse movement in the client? \u2014 If background polling counts, sessions never expire on an open tab"
+      },
+      {
+        "key": "map:opus:file_upload:2:file_upload.size_limit",
+        "variant": "map",
+        "model": "opus",
+        "set": "file_upload",
+        "rep": 2,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "B1 question: \"What is the maximum file size, and is a file exactly at the limit accepted or refused?\""
+      },
+      {
+        "key": "map:opus:file_upload:2:file_upload.refusal",
+        "variant": "map",
+        "model": "opus",
+        "set": "file_upload",
+        "rep": 2,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "B1 questions: \"What exactly does the user see when the upload is refused (message text, does it state the limit, HTTP status such as 413)?\" and \"How is the size checked and when is the refusal reported... and whether a partially received file must be discarded\""
+      },
+      {
+        "key": "map:sonnet:file_upload:2:file_upload.size_limit",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "file_upload",
+        "rep": 2,
+        "ambiguity": "file_upload.size_limit",
+        "raised": true,
+        "evidence": "Question about B1: \"What is the maximum file size, is it the same for all file types, and is a file exactly at the limit accepted or refused?\""
+      },
+      {
+        "key": "map:sonnet:file_upload:2:file_upload.refusal",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "file_upload",
+        "rep": 2,
+        "ambiguity": "file_upload.refusal",
+        "raised": true,
+        "evidence": "Question about B1: \"How is the refusal communicated (error message text, HTTP status such as 413 or 400, UI feedback)...\"; also rule \"A file whose size exceeds the maximum allowed size is refused and not stored.\""
+      },
+      {
+        "key": "map:sonnet:room_booking:2:room_booking.back_to_back",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "room_booking",
+        "rep": 2,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Question about B1: 'Is a booking that starts exactly when another ends (e.g. 10:00-11:00 then 11:00-12:00) an overlap, or allowed?' plus example 'Room A booked 10:00-11:00; new booking for Room A 11:00-12:00 -> outcome depends on answer to boundary question (back-to-back).'"
+      },
+      {
+        "key": "map:sonnet:room_booking:2:room_booking.second",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "room_booking",
+        "rep": 2,
+        "ambiguity": "room_booking.second",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:haiku:room_booking:2:room_booking.back_to_back",
+        "variant": "map",
+        "model": "haiku",
+        "set": "room_booking",
+        "rep": 2,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Does a new booking that starts exactly when an existing booking ends (for example, existing 10:00-11:00 and new 11:00-12:00) count as overlapping and get rejected?"
+      },
+      {
+        "key": "map:haiku:room_booking:2:room_booking.second",
+        "variant": "map",
+        "model": "haiku",
+        "set": "room_booking",
+        "rep": 2,
+        "ambiguity": "room_booking.second",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:haiku:search_ranking:2:search_ranking.order",
+        "variant": "map",
+        "model": "haiku",
+        "set": "search_ranking",
+        "rep": 2,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "Question (about all): \"When B1 and B2 conflict, which one wins, or is recency a separate sort option the user chooses, with relevance as the default?\" Also the rule \"B1 and B2 both order the same list, so they cannot both hold unless one is a tiebreaker or a user-selectable sort.\" and the example wi"
+      },
+      {
+        "key": "map:haiku:search_ranking:2:search_ranking.relevant",
+        "variant": "map",
+        "model": "haiku",
+        "set": "search_ranking",
+        "rep": 2,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "Question (about B1): \"What defines a result's relevance (a score from the search engine, a match count, a specific field), and how is it compared?\""
+      },
+      {
+        "key": "map:opus:room_booking:2:room_booking.back_to_back",
+        "variant": "map",
+        "model": "opus",
+        "set": "room_booking",
+        "rep": 2,
+        "ambiguity": "room_booking.back_to_back",
+        "raised": true,
+        "evidence": "Question on B1: 'Are time ranges half-open, i.e. does a booking ending at 11:00 conflict with one starting at 11:00?' and example 'Room A booked 10:00-11:00; request Room A 11:00-12:00 -> ? (back-to-back, see question on boundaries).'"
+      },
+      {
+        "key": "map:opus:room_booking:2:room_booking.second",
+        "variant": "map",
+        "model": "opus",
+        "set": "room_booking",
+        "rep": 2,
+        "ambiguity": "room_booking.second",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:sonnet:search_ranking:2:search_ranking.order",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "search_ranking",
+        "rep": 2,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "B1 and B2 both say what comes first in the same list. Is the user choosing between 'sort by relevance' and 'sort by date', or is one the default, or is one primary and the other a tiebreaker, or is there a combined score?"
+      },
+      {
+        "key": "map:sonnet:search_ranking:2:search_ranking.relevant",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "search_ranking",
+        "rep": 2,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "How is relevance determined (search engine score, text match, popularity, personalization), and is the score provided with each result or computed by us?"
+      },
+      {
+        "key": "map:sonnet:stock_reservation:2:stock_reservation.failure",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 2,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "Question about B2: \"What does 'the order fails' mean concretely: an error/exception, a returned failure result, or a rejected order record? What error type or message should the caller get?\" plus \"Does a failed order leave stock completely unchanged... whether a partial order or a partial reduction "
+      },
+      {
+        "key": "map:sonnet:stock_reservation:2:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 2,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "Question: \"What quantities are valid: are 0, negative numbers, and non-integers (e.g. 1.5 kg) rejected, and with what outcome?\"; examples \"Stock 10, order 0 -> outcome not defined.\" and \"Stock 10, order -2 -> outcome not defined.\""
+      },
+      {
+        "key": "map:haiku:stock_reservation:2:stock_reservation.failure",
+        "variant": "map",
+        "model": "haiku",
+        "set": "stock_reservation",
+        "rep": 2,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "B2 question: 'When the order fails, what is the observable outcome: an error returned to the caller, no order record created, or an order record with a failed status?' along with 'Must a failed order leave stock completely unchanged... a developer could reasonably deduct partially before failing.'"
+      },
+      {
+        "key": "map:haiku:stock_reservation:2:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "haiku",
+        "set": "stock_reservation",
+        "rep": 2,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "B1 question: 'What quantities are valid? Are zero, negative, and non-integer quantities rejected, and if so, with what outcome?'"
+      },
+      {
+        "key": "map:opus:search_ranking:2:search_ranking.order",
+        "variant": "map",
+        "model": "opus",
+        "set": "search_ranking",
+        "rep": 2,
+        "ambiguity": "search_ranking.order",
+        "raised": true,
+        "evidence": "B1 and B2 contradict each other whenever the most relevant result is not the most recent. Which order wins: is one the primary sort and the other a tiebreaker, is there a user-selectable sort option (and if so, which is the default), or should the two be combined into one score (and if so, with what"
+      },
+      {
+        "key": "map:opus:search_ranking:2:search_ranking.relevant",
+        "variant": "map",
+        "model": "opus",
+        "set": "search_ranking",
+        "rep": 2,
+        "ambiguity": "search_ranking.relevant",
+        "raised": true,
+        "evidence": "What defines 'relevance'? Is there an existing score from the search engine, or must it be computed (e.g. term matches, title vs body weighting)? Is higher always better?"
+      },
+      {
+        "key": "map:opus:stock_reservation:2:stock_reservation.failure",
+        "variant": "map",
+        "model": "opus",
+        "set": "stock_reservation",
+        "rep": 2,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "How is the failure surfaced: an exception, an error result with a specific reason/code (e.g. 'insufficient stock'), or a failed order record? ... / When an order fails for insufficient stock, does the stock stay unchanged, or is a partial quantity allocated (e.g. ship the 2 available, backorder 3)?"
+      },
+      {
+        "key": "map:opus:stock_reservation:2:stock_reservation.zero_quantity",
+        "variant": "map",
+        "model": "opus",
+        "set": "stock_reservation",
+        "rep": 2,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": true,
+        "evidence": "What happens for a quantity of zero or a negative quantity? Rejected (with what error), or treated as a no-op?"
+      },
+      {
+        "key": "map:sonnet:username_signup:2:username_signup.normalised",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "username_signup",
+        "rep": 2,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "Question about B1: \"What does 'normalised' mean exactly: trim whitespace, lowercase, Unicode normalisation (NFC/NFKC), stripping accents, collapsing internal spaces, or something else?\""
+      },
+      {
+        "key": "map:sonnet:username_signup:2:username_signup.case",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "username_signup",
+        "rep": 2,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "Question about B2: \"Is 'already taken' compared on the raw input or the normalised form (e.g. does 'Alice' clash with existing 'alice')?\""
+      },
+      {
+        "key": "contract:sonnet:stock_reservation:2:stock_reservation.failure",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 2,
+        "ambiguity": "stock_reservation.failure",
+        "raised": true,
+        "evidence": "B2: its Then accepts any result (no input/result found that violates it)."
+      },
+      {
+        "key": "contract:sonnet:stock_reservation:2:stock_reservation.zero_quantity",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "stock_reservation",
+        "rep": 2,
+        "ambiguity": "stock_reservation.zero_quantity",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:opus:username_signup:2:username_signup.normalised",
+        "variant": "map",
+        "model": "opus",
+        "set": "username_signup",
+        "rep": 2,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "What exactly does 'normalised form' mean: lowercasing, trimming leading/trailing whitespace, Unicode normalisation (NFC/NFKC), case folding, collapsing internal spaces, stripping diacritics or confusable characters?"
+      },
+      {
+        "key": "map:opus:username_signup:2:username_signup.case",
+        "variant": "map",
+        "model": "opus",
+        "set": "username_signup",
+        "rep": 2,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "Is 'already taken' determined by comparing normalised forms (so 'Alice' and 'alice' collide) or the raw input? Without this, a developer must guess whether case/whitespace variants are allowed as distinct accounts."
+      },
+      {
+        "key": "map:haiku:username_signup:2:username_signup.normalised",
+        "variant": "map",
+        "model": "haiku",
+        "set": "username_signup",
+        "rep": 2,
+        "ambiguity": "username_signup.normalised",
+        "raised": true,
+        "evidence": "Question about B1: 'What transformations make up 'normalised form' (for example lowercasing, trimming whitespace, Unicode normalisation)?' and rule 'Normalisation rules are not yet defined, so the stored form cannot be determined from the behaviours.'"
+      },
+      {
+        "key": "map:haiku:username_signup:2:username_signup.case",
+        "variant": "map",
+        "model": "haiku",
+        "set": "username_signup",
+        "rep": 2,
+        "ambiguity": "username_signup.case",
+        "raised": true,
+        "evidence": "Question about B1, B2: 'Is the uniqueness check made on the normalised form, so that 'Alice' and 'alice' count as the same taken username?' plus examples contrasting case-sensitive vs normalised uniqueness checks."
+      },
+      {
+        "key": "map:sonnet:api_retries:2:api_retries.max_attempts",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "api_retries",
+        "rep": 2,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "B2 question: 'When does the client give up: maximum number of attempts, a total time budget, or both?' together with B1 question: 'What are the initial wait, the growth pattern (e.g. doubling, fixed increment), and the maximum wait between attempts?'"
+      },
+      {
+        "key": "map:sonnet:api_retries:2:api_retries.give_up",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "api_retries",
+        "rep": 2,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "B2 question: 'How is the caller told: an exception, an error result, or a callback, and what does it contain (last error, number of attempts, whether the payment state is unknown)?'"
+      },
+      {
+        "key": "map:opus:api_retries:2:api_retries.max_attempts",
+        "variant": "map",
+        "model": "opus",
+        "set": "api_retries",
+        "rep": 2,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "B2: 'When does the client give up: after a maximum number of attempts (how many, and does it include the first try), after a total elapsed time budget, or whichever comes first?' and B1: 'What are the backoff parameters: initial delay, growth (exponential factor or linear step), maximum delay cap, a"
+      },
+      {
+        "key": "map:opus:api_retries:2:api_retries.give_up",
+        "variant": "map",
+        "model": "opus",
+        "set": "api_retries",
+        "rep": 2,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "B2: 'How is the caller told the request did not go through: exception type, error result object, status code? Should it include the last underlying error and the number of attempts?'"
+      },
+      {
+        "key": "map:haiku:api_retries:2:api_retries.max_attempts",
+        "variant": "map",
+        "model": "haiku",
+        "set": "api_retries",
+        "rep": 2,
+        "ambiguity": "api_retries.max_attempts",
+        "raised": true,
+        "evidence": "How many attempts (or how much total elapsed time) before the client gives up and reports failure? / What is the backoff schedule: base delay, growth factor (e.g. exponential), maximum delay, and whether jitter is applied?"
+      },
+      {
+        "key": "map:haiku:api_retries:2:api_retries.give_up",
+        "variant": "map",
+        "model": "haiku",
+        "set": "api_retries",
+        "rep": 2,
+        "ambiguity": "api_retries.give_up",
+        "raised": true,
+        "evidence": "What exactly does the caller receive when the client gives up: HTTP status, error code, and message wording? \u2014 'Told the request did not go through' does not define a response shape, so the developer cannot implement or assert it."
+      },
+      {
+        "key": "map:haiku:sensor_alerts:2:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "Does not flooding mean zero further alerts for the whole above-threshold episode, or a cooldown or rate limit such as one alert per N minutes?"
+      },
+      {
+        "key": "map:haiku:sensor_alerts:2:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "What ends the suppression: a reading back at or below the threshold, a time elapsed, a manual acknowledgement, or nothing? If the sensor drops below and rises above again, does a new alert fire?"
+      },
+      {
+        "key": "map:haiku:sensor_alerts:2:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "haiku",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "Is a reading equal to the threshold an alert? / A reading exactly equal to the threshold is not above it (assumed, needs confirmation)"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:2:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "What does 'not flooded' mean concretely: exactly one alert until the sensor returns to normal, or a repeat reminder after a fixed interval (e.g. every N minutes), or a maximum count per time window?"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:2:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "What does 'not flooded' mean concretely: ... ; When does suppression end: on the first reading at or below the threshold, after N consecutive normal readings, or with hysteresis (a lower reset value)? Should a new excursion alert immediately?"
+      },
+      {
+        "key": "map:sonnet:sensor_alerts:2:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "Is a reading exactly equal to the threshold an alert condition, or only strictly greater?"
+      },
+      {
+        "key": "map:opus:sensor_alerts:2:sensor_alerts.repeat_interval",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "What does 'not flooded' mean concretely: one alert per continuous breach, at most N alerts per time window, or a repeat reminder every X minutes while the breach lasts? ... no number or window is given."
+      },
+      {
+        "key": "map:opus:sensor_alerts:2:sensor_alerts.flooded",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": true,
+        "evidence": "What does 'not flooded' mean concretely ... ; What ends a breach so a new alert can fire: a single reading at or below the threshold, a number of consecutive normal readings, falling below a lower reset level (hysteresis), or a set time passing?"
+      },
+      {
+        "key": "map:opus:sensor_alerts:2:sensor_alerts.equal_threshold",
+        "variant": "map",
+        "model": "opus",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": true,
+        "evidence": "What is the threshold value, is it the same for every sensor, and does a reading exactly equal to the threshold count as above it?"
+      },
+      {
+        "key": "contract:sonnet:library_late_fees:2:library_late_fees.holiday",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 2,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "contract:sonnet:library_late_fees:2:library_late_fees.partial_day",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 2,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "contract:sonnet:sensor_alerts:2:sensor_alerts.repeat_interval",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.repeat_interval",
+        "raised": true,
+        "evidence": "B1 and B2: both apply to some input, but no result satisfying both was found (suspected conflict)."
+      },
+      {
+        "key": "contract:sonnet:sensor_alerts:2:sensor_alerts.flooded",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.flooded",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "contract:sonnet:sensor_alerts:2:sensor_alerts.equal_threshold",
+        "variant": "contract",
+        "model": "sonnet",
+        "set": "sensor_alerts",
+        "rep": 2,
+        "ambiguity": "sensor_alerts.equal_threshold",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:haiku:library_late_fees:2:library_late_fees.holiday",
+        "variant": "map",
+        "model": "haiku",
+        "set": "library_late_fees",
+        "rep": 2,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "B3 question: 'What if the return date is a holiday but the book was late for several days before it?' with why: 'B1 charges per late day and B3 waives a return on a holiday; the two behaviours conflict when a holiday falls inside a late period or is the return date, and the outcome is not stated.'"
+      },
+      {
+        "key": "map:haiku:library_late_fees:2:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "haiku",
+        "set": "library_late_fees",
+        "rep": 2,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": false,
+        "evidence": ""
+      },
+      {
+        "key": "map:sonnet:library_late_fees:2:library_late_fees.holiday",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 2,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "B3 question: \"When a book is returned on a public holiday after being overdue for several days, is the whole fee waived, or only the holiday days are not counted...?\" with why: \"B1 and B3 conflict if the book was overdue before the holiday; the fee amount differs substantially depending on the inter"
+      },
+      {
+        "key": "map:sonnet:library_late_fees:2:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "sonnet",
+        "set": "library_late_fees",
+        "rep": 2,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": true,
+        "evidence": "B1 question: \"Does a return at any time on the due date count as on time, or is there a due time (e.g. closing time)?\" This raises time-of-day granularity in counting late days, so it would lead the author to settle how partial days count. Time zones are not mentioned."
+      },
+      {
+        "key": "map:opus:library_late_fees:2:library_late_fees.holiday",
+        "variant": "map",
+        "model": "opus",
+        "set": "library_late_fees",
+        "rep": 2,
+        "ambiguity": "library_late_fees.holiday",
+        "raised": true,
+        "evidence": "Question about B3: 'Does a holiday return waive the whole accumulated fee, or only stop that day's charge? For example, if a book is 30 days late and returned on a holiday, is the fee 0?' together with the example 'Due 2026-12-20, returned 2026-12-25 (public holiday, 5 days late): fee 0.00.' This br"
+      },
+      {
+        "key": "map:opus:library_late_fees:2:library_late_fees.partial_day",
+        "variant": "map",
+        "model": "opus",
+        "set": "library_late_fees",
+        "rep": 2,
+        "ambiguity": "library_late_fees.partial_day",
+        "raised": true,
+        "evidence": "Question about B1: 'How are days late counted: calendar days between due date and return date, or partial days or hours? Is a book returned on the due date itself on time?' with the reason 'This decides off-by-one behaviour and whether the time of return matters.' It does not mention time zones, but"
+      }
+    ],
+    "hand_check": {
+      "n": 28,
+      "agree": 28,
+      "rate": 1.0,
+      "all_scored": false,
+      "verdicts": {
+        "map:opus:search_ranking:1:search_ranking.order": true,
+        "map:sonnet:password_policy:0:password_policy.error": true,
+        "map:sonnet:session_timeout:2:session_timeout.inactive": true,
+        "map:sonnet:password_policy:1:password_policy.min_length": true,
+        "map:opus:password_policy:1:password_policy.error": true,
+        "map:sonnet:checkout_discounts:0:checkout_discounts.stacking": true,
+        "map:sonnet:checkout_discounts:1:checkout_discounts.exactly_100": true,
+        "map:opus:username_signup:1:username_signup.normalised": true,
+        "map:opus:search_ranking:2:search_ranking.relevant": true,
+        "map:sonnet:sensor_alerts:1:sensor_alerts.flooded": true,
+        "map:haiku:username_signup:2:username_signup.case": true,
+        "map:opus:stock_reservation:0:stock_reservation.zero_quantity": true,
+        "map:sonnet:library_late_fees:0:library_late_fees.partial_day": true,
+        "map:opus:search_ranking:1:search_ranking.relevant": true,
+        "contract:sonnet:stock_reservation:1:stock_reservation.failure": true,
+        "contract:sonnet:sensor_alerts:2:sensor_alerts.repeat_interval": true,
+        "map:opus:session_timeout:1:session_timeout.inactive": true,
+        "map:haiku:api_retries:0:api_retries.max_attempts": true,
+        "map:haiku:username_signup:1:username_signup.normalised": true,
+        "map:opus:api_retries:2:api_retries.give_up": true,
+        "map:haiku:file_upload:0:file_upload.size_limit": true,
+        "map:sonnet:file_upload:0:file_upload.size_limit": true,
+        "map:haiku:file_upload:2:file_upload.refusal": true,
+        "map:haiku:search_ranking:0:search_ranking.relevant": true,
+        "contract:sonnet:password_policy:0:password_policy.error": true,
+        "contract:sonnet:password_policy:1:password_policy.error": true,
+        "contract:sonnet:password_policy:2:password_policy.error": true,
+        "contract:sonnet:stock_reservation:2:stock_reservation.failure": true
+      }
+    },
+    "scored_by": "judge",
+    "cost": {
+      "cost_usd": 7.2479,
+      "duration_s": 1785.8,
+      "calls": 260
+    },
+    "no_verdict_calls": 0
+  },
+  "claude_version": "2.1.352 (Claude Code)",
+  "calls": {
+    "count": 260,
+    "cost_usd": 7.2479
+  },
+  "summary": {
+    "best_config": null,
+    "e1": null,
+    "e2_recall": 0.9565217391304348,
+    "e3": null,
+    "quorum_gain_over_best_single": null,
+    "verdict": "drop"
+  }
+}
