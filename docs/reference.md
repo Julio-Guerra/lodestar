@@ -33,7 +33,7 @@ In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<ver
 
 | Command | What it does |
 |---|---|
-| `python3 <script> check` | runs every `verify` command and checks the verdict; exit 0 = done |
+| `python3 <script> check` | runs each distinct `verify` command once and checks the verdict; exit 0 = done |
 | `python3 <script> status` | shows the branch, the working folder and whether the intent is approved |
 | `python3 <script> lint` | quality of the intent; exit 1 on a placeholder |
 | `python3 <script> approve` | approves an intent you edited yourself (type `YES`; refused to Claude) |
