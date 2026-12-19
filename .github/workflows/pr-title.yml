@@ -1,0 +1,21 @@
+name: pr-title
+# Its own workflow, not a job in test.yml: release-please (or anyone) editing a PR after CI started a second test.yml
+# run with the matrix skipped, and GitHub counts only a workflow's latest run for a commit, so the required
+# unittest checks went missing and the merge was refused. Here an edit reruns only this check.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]   # edited: a renamed PR is checked again
+permissions:
+  contents: read
+jobs:
+  # PRs into dev are squash-merged: their title is the commit release-please reads to choose the next version.
+  # The dev ruleset requires a check named pr-title: keep the job's name.
+  pr-title:
+    if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conventional Commits prefix
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 .github/scripts/check_pr_title.py
