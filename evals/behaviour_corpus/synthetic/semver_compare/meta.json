@@ -1,0 +1,12 @@
+{
+  "id": "semver_compare",
+  "title": "Compare semantic versions",
+  "invariant": false,
+  "tests": {
+    "test_same_version": {"label": "weak", "kind": "happy_path"},
+    "test_numeric_fields_and_prerelease": {"label": "good", "kind": null},
+    "test_two_field_version_rejected": {"label": "weak", "kind": "off_target"},
+    "test_result_range": {"label": "weak", "kind": "weak_assert"},
+    "test_release_order": {"label": "good", "kind": null}
+  }
+}

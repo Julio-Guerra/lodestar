@@ -1,0 +1,13 @@
+{
+  "id": "money_round_e4",
+  "base": "money_round",
+  "misreading": "Halves are rounded to the even cent (banker's rounding, as Python's round does) instead of away from zero.",
+  "tests": {
+    "test_below_range_is_raised": {"label": "faithful"},
+    "test_half_cent_on_one_cent": {"label": "wrong_reading"},
+    "test_half_cent_on_odd_cent": {"label": "faithful"},
+    "test_rounding_table": {"label": "wrong_reading"},
+    "test_rounding_reaches_upper_bound": {"label": "faithful"},
+    "test_negative_half_cent": {"label": "wrong_reading"}
+  }
+}

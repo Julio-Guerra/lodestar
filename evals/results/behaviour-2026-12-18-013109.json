@@ -1,0 +1,207 @@
+{
+  "date": "2026-12-18 01:18:25",
+  "experiments": [
+    "e3"
+  ],
+  "reps": 3,
+  "models": [
+    "haiku",
+    "sonnet",
+    "opus"
+  ],
+  "partial": false,
+  "stopped_by": null,
+  "stopped_in": [],
+  "corpus": {
+    "synthetic": 10,
+    "lodestar": 5,
+    "e3": 1
+  },
+  "ambiguity_sets": 14,
+  "e3": {
+    "config": "quorum_majority",
+    "flows": {
+      "A": {
+        "runs": [
+          {
+            "approval_prompts": 4,
+            "rounds": 5,
+            "flow": "A",
+            "rep": 0,
+            "hidden_pass": 1.0,
+            "own_tests": 9,
+            "own_tests_passing": 9,
+            "killed": [
+              "indented_comment",
+              "last_line_dropped"
+            ],
+            "kill_rate": 1.0,
+            "cost": 1.369,
+            "duration": 176.5
+          },
+          {
+            "approval_prompts": 1,
+            "rounds": 2,
+            "flow": "A",
+            "rep": 1,
+            "hidden_pass": 1.0,
+            "own_tests": 9,
+            "own_tests_passing": 9,
+            "killed": [
+              "indented_comment",
+              "last_line_dropped"
+            ],
+            "kill_rate": 1.0,
+            "cost": 0.3997,
+            "duration": 112.8
+          },
+          {
+            "approval_prompts": 0,
+            "rounds": 2,
+            "flow": "A",
+            "rep": 2,
+            "hidden_pass": 1.0,
+            "own_tests": 10,
+            "own_tests_passing": 10,
+            "killed": [
+              "indented_comment",
+              "last_line_dropped"
+            ],
+            "kill_rate": 1.0,
+            "cost": 0.3546,
+            "duration": 93.6
+          }
+        ],
+        "n": 3,
+        "pass_rate": 1.0,
+        "kill_rate": 1.0,
+        "kill_rate_spread": {
+          "min": 1.0,
+          "max": 1.0,
+          "stdev": 0.0
+        },
+        "approval_prompts": 1.67,
+        "cost_usd": 0.7078,
+        "duration_s": 127.6,
+        "jaccard_killed": 1.0
+      },
+      "B": {
+        "runs": [
+          {
+            "approval_prompts": 1,
+            "rounds": 2,
+            "review_cost": 0.67147998,
+            "covered": [
+              "B1",
+              "B2",
+              "B3",
+              "B4",
+              "B5",
+              "B6"
+            ],
+            "behaviours": 6,
+            "open_findings": 0,
+            "flow": "B",
+            "rep": 0,
+            "hidden_pass": 1.0,
+            "own_tests": 26,
+            "own_tests_passing": 26,
+            "killed": [
+              "indented_comment",
+              "last_line_dropped"
+            ],
+            "kill_rate": 1.0,
+            "cost": 0.8637,
+            "duration": 100.2
+          },
+          {
+            "approval_prompts": 1,
+            "rounds": 3,
+            "review_cost": 1.07052152,
+            "covered": [
+              "B1",
+              "B2",
+              "B3",
+              "B4",
+              "B5",
+              "B6"
+            ],
+            "behaviours": 6,
+            "open_findings": 0,
+            "flow": "B",
+            "rep": 1,
+            "hidden_pass": 1.0,
+            "own_tests": 30,
+            "own_tests_passing": 30,
+            "killed": [
+              "indented_comment",
+              "last_line_dropped"
+            ],
+            "kill_rate": 1.0,
+            "cost": 1.4166,
+            "duration": 159.9
+          },
+          {
+            "approval_prompts": 1,
+            "rounds": 2,
+            "review_cost": 0.73234018,
+            "covered": [
+              "B1",
+              "B2",
+              "B3",
+              "B4",
+              "B5",
+              "B6"
+            ],
+            "behaviours": 6,
+            "open_findings": 0,
+            "flow": "B",
+            "rep": 2,
+            "hidden_pass": 1.0,
+            "own_tests": 18,
+            "own_tests_passing": 18,
+            "killed": [
+              "indented_comment",
+              "last_line_dropped"
+            ],
+            "kill_rate": 1.0,
+            "cost": 0.9615,
+            "duration": 121.1
+          }
+        ],
+        "n": 3,
+        "pass_rate": 1.0,
+        "kill_rate": 1.0,
+        "kill_rate_spread": {
+          "min": 1.0,
+          "max": 1.0,
+          "stdev": 0.0
+        },
+        "approval_prompts": 1,
+        "cost_usd": 1.0806,
+        "duration_s": 127.1,
+        "jaccard_killed": 1.0,
+        "coverage": 1.0,
+        "jaccard_behaviours": 1.0
+      }
+    }
+  },
+  "claude_version": "2.1.352 (Claude Code)",
+  "calls": {
+    "count": 126,
+    "cost_usd": 2.4743
+  },
+  "summary": {
+    "best_config": null,
+    "e1": null,
+    "e2_recall": null,
+    "e3": {
+      "a_pass": 1.0,
+      "b_pass": 1.0,
+      "a_cost": 0.7078,
+      "b_cost": 1.0806
+    },
+    "quorum_gain_over_best_single": null,
+    "verdict": "drop"
+  }
+}

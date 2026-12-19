@@ -1,0 +1,12 @@
+{
+  "id": "word_wrap_e4",
+  "base": "word_wrap",
+  "misreading": "A word is added to the line only while the line stays strictly under the width, so a line of exactly width characters is broken.",
+  "tests": {
+    "test_long_word_alone": {"label": "faithful"},
+    "test_two_short_words": {"label": "wrong_reading"},
+    "test_text_fits_one_line": {"label": "faithful"},
+    "test_width_one": {"label": "faithful"},
+    "test_fill_to_width": {"label": "wrong_reading"}
+  }
+}

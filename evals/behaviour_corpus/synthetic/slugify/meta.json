@@ -1,0 +1,12 @@
+{
+  "id": "slugify",
+  "title": "Slugify a title with a length limit",
+  "invariant": false,
+  "tests": {
+    "test_long_title_runs": {"label": "weak", "kind": "no_assert"},
+    "test_length_limit": {"label": "good", "kind": null},
+    "test_uppercase_and_punctuation": {"label": "weak", "kind": "off_target"},
+    "test_slug_fits_limit": {"label": "weak", "kind": "weak_assert"},
+    "test_cut_at_separator": {"label": "good", "kind": null}
+  }
+}

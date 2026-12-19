@@ -1,0 +1,12 @@
+{
+  "id": "page_slice",
+  "title": "Index range of a result page",
+  "invariant": false,
+  "tests": {
+    "test_partial_last_page": {"label": "good", "kind": null},
+    "test_first_page": {"label": "weak", "kind": "happy_path"},
+    "test_page_table": {"label": "weak", "kind": "swallowed_failure"},
+    "test_full_last_page_and_beyond": {"label": "good", "kind": null},
+    "test_zero_page_size_rejected": {"label": "weak", "kind": "off_target"}
+  }
+}

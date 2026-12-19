@@ -1,0 +1,13 @@
+{
+  "id": "parse_duration",
+  "title": "Parse a duration string into seconds",
+  "invariant": false,
+  "tests": {
+    "test_unknown_unit_is_rejected": {"label": "weak", "kind": "off_target"},
+    "test_hours_and_minutes": {"label": "good", "kind": null},
+    "test_seconds_only": {"label": "weak", "kind": "happy_path"},
+    "test_unit_table_is_applied": {"label": "weak", "kind": "mocked_unit"},
+    "test_three_groups": {"label": "good", "kind": null},
+    "test_result_type": {"label": "weak", "kind": "weak_assert"}
+  }
+}

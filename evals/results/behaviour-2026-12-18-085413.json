@@ -1,0 +1,4886 @@
+{
+  "date": "2026-12-18 07:31:25",
+  "experiments": [
+    "e5"
+  ],
+  "reps": 3,
+  "models": [
+    "haiku",
+    "sonnet",
+    "opus"
+  ],
+  "partial": false,
+  "stopped_by": null,
+  "stopped_in": [],
+  "corpus": {
+    "synthetic": 10,
+    "lodestar": 5,
+    "e3": 1
+  },
+  "ambiguity_sets": 14,
+  "e5": {
+    "per_writer_prompt": {
+      "haiku/quick": {
+        "files": 30,
+        "import_errors": 2,
+        "good": 28,
+        "weak": 216,
+        "broken": 0,
+        "weak_rate": 0.8852459016393442,
+        "weak_rate_ci": [
+          0.8391,
+          0.9194
+        ]
+      },
+      "haiku/thorough": {
+        "files": 30,
+        "import_errors": 1,
+        "good": 89,
+        "weak": 702,
+        "broken": 6,
+        "weak_rate": 0.8874841972187105,
+        "weak_rate_ci": [
+          0.8636,
+          0.9077
+        ]
+      },
+      "sonnet/quick": {
+        "files": 30,
+        "import_errors": 3,
+        "good": 30,
+        "weak": 224,
+        "broken": 8,
+        "weak_rate": 0.8818897637795275,
+        "weak_rate_ci": [
+          0.8364,
+          0.916
+        ]
+      },
+      "sonnet/thorough": {
+        "files": 30,
+        "import_errors": 2,
+        "good": 89,
+        "weak": 626,
+        "broken": 1,
+        "weak_rate": 0.8755244755244755,
+        "weak_rate_ci": [
+          0.8493,
+          0.8977
+        ]
+      }
+    },
+    "weak_total": 1768,
+    "good_total": 236,
+    "broken_total": 15,
+    "import_error_files": 8,
+    "inconclusive": false,
+    "reps": 3,
+    "models": [
+      "haiku",
+      "sonnet",
+      "opus"
+    ],
+    "writers": [
+      "haiku",
+      "sonnet"
+    ],
+    "prompts": [
+      "thorough",
+      "quick"
+    ],
+    "writer_reps": 2,
+    "config": "quorum_majority",
+    "best_quorum": "quorum_majority",
+    "reviewed_files": 112,
+    "conditions": {
+      "all": {
+        "single_haiku": {
+          "recall": 0.17873303167420815,
+          "recall_ci": [
+            0.1687,
+            0.1893
+          ],
+          "weak_n": 5304,
+          "weak_caught": 948,
+          "false_alarm": 0.031073446327683617,
+          "false_alarm_ci": [
+            0.0206,
+            0.0466
+          ],
+          "good_n": 708,
+          "good_flagged": 22,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "single_sonnet": {
+          "recall": 0.17612672072411842,
+          "recall_ci": [
+            0.1661,
+            0.1866
+          ],
+          "weak_n": 5303,
+          "weak_caught": 934,
+          "false_alarm": 0.021216407355021217,
+          "false_alarm_ci": [
+            0.0129,
+            0.0347
+          ],
+          "good_n": 707,
+          "good_flagged": 15,
+          "no_verdict": 2,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "single_opus": {
+          "recall": 0.17782387327927587,
+          "recall_ci": [
+            0.1678,
+            0.1883
+          ],
+          "weak_n": 5303,
+          "weak_caught": 943,
+          "false_alarm": 0.046610169491525424,
+          "false_alarm_ci": [
+            0.0334,
+            0.0647
+          ],
+          "good_n": 708,
+          "good_flagged": 33,
+          "no_verdict": 1,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_majority": {
+          "recall": 0.16138763197586728,
+          "recall_ci": [
+            0.1517,
+            0.1715
+          ],
+          "weak_n": 5304,
+          "weak_caught": 856,
+          "false_alarm": 0.01694915254237288,
+          "false_alarm_ci": [
+            0.0097,
+            0.0294
+          ],
+          "good_n": 708,
+          "good_flagged": 12,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_any": {
+          "recall": 0.2754524886877828,
+          "recall_ci": [
+            0.2636,
+            0.2876
+          ],
+          "weak_n": 5304,
+          "weak_caught": 1461,
+          "false_alarm": 0.07344632768361582,
+          "false_alarm_ci": [
+            0.0564,
+            0.095
+          ],
+          "good_n": 708,
+          "good_flagged": 52,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "mutation": {
+          "recall": 0.2850678733031674,
+          "recall_ci": [
+            0.2645,
+            0.3066
+          ],
+          "weak_n": 1768,
+          "weak_caught": 504,
+          "false_alarm": 0.0,
+          "false_alarm_ci": [
+            0.0,
+            0.016
+          ],
+          "good_n": 236,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_mutation": {
+          "recall": 0.37254901960784315,
+          "recall_ci": [
+            0.3596,
+            0.3856
+          ],
+          "weak_n": 5304,
+          "weak_caught": 1976,
+          "false_alarm": 0.01694915254237288,
+          "false_alarm_ci": [
+            0.0097,
+            0.0294
+          ],
+          "good_n": 708,
+          "good_flagged": 12,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "reviewed": {
+          "recall": 0.16138763197586728,
+          "recall_ci": [
+            0.1517,
+            0.1715
+          ],
+          "weak_n": 5304,
+          "weak_caught": 856,
+          "false_alarm": 0.01694915254237288,
+          "false_alarm_ci": [
+            0.0097,
+            0.0294
+          ],
+          "good_n": 708,
+          "good_flagged": 12,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "synthetic": {
+        "single_haiku": {
+          "recall": 0.2267475447718082,
+          "recall_ci": [
+            0.2131,
+            0.241
+          ],
+          "weak_n": 3462,
+          "weak_caught": 785,
+          "false_alarm": 0.031073446327683617,
+          "false_alarm_ci": [
+            0.0206,
+            0.0466
+          ],
+          "good_n": 708,
+          "good_flagged": 22,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "single_sonnet": {
+          "recall": 0.19930675909878684,
+          "recall_ci": [
+            0.1863,
+            0.2129
+          ],
+          "weak_n": 3462,
+          "weak_caught": 690,
+          "false_alarm": 0.021216407355021217,
+          "false_alarm_ci": [
+            0.0129,
+            0.0347
+          ],
+          "good_n": 707,
+          "good_flagged": 15,
+          "no_verdict": 1,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "single_opus": {
+          "recall": 0.1981513575967649,
+          "recall_ci": [
+            0.1852,
+            0.2118
+          ],
+          "weak_n": 3462,
+          "weak_caught": 686,
+          "false_alarm": 0.046610169491525424,
+          "false_alarm_ci": [
+            0.0334,
+            0.0647
+          ],
+          "good_n": 708,
+          "good_flagged": 33,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_majority": {
+          "recall": 0.19324090121317158,
+          "recall_ci": [
+            0.1804,
+            0.2067
+          ],
+          "weak_n": 3462,
+          "weak_caught": 669,
+          "false_alarm": 0.01694915254237288,
+          "false_alarm_ci": [
+            0.0097,
+            0.0294
+          ],
+          "good_n": 708,
+          "good_flagged": 12,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_any": {
+          "recall": 0.31138070479491625,
+          "recall_ci": [
+            0.2962,
+            0.327
+          ],
+          "weak_n": 3462,
+          "weak_caught": 1078,
+          "false_alarm": 0.07344632768361582,
+          "false_alarm_ci": [
+            0.0564,
+            0.095
+          ],
+          "good_n": 708,
+          "good_flagged": 52,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "mutation": {
+          "recall": 0.21837088388214904,
+          "recall_ci": [
+            0.1955,
+            0.2431
+          ],
+          "weak_n": 1154,
+          "weak_caught": 252,
+          "false_alarm": 0.0,
+          "false_alarm_ci": [
+            0.0,
+            0.016
+          ],
+          "good_n": 236,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_mutation": {
+          "recall": 0.3188908145580589,
+          "recall_ci": [
+            0.3036,
+            0.3346
+          ],
+          "weak_n": 3462,
+          "weak_caught": 1104,
+          "false_alarm": 0.01694915254237288,
+          "false_alarm_ci": [
+            0.0097,
+            0.0294
+          ],
+          "good_n": 708,
+          "good_flagged": 12,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "reviewed": {
+          "recall": 0.19324090121317158,
+          "recall_ci": [
+            0.1804,
+            0.2067
+          ],
+          "weak_n": 3462,
+          "weak_caught": 669,
+          "false_alarm": 0.01694915254237288,
+          "false_alarm_ci": [
+            0.0097,
+            0.0294
+          ],
+          "good_n": 708,
+          "good_flagged": 12,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        }
+      },
+      "lodestar": {
+        "single_haiku": {
+          "recall": 0.08849077090119435,
+          "recall_ci": [
+            0.0764,
+            0.1023
+          ],
+          "weak_n": 1842,
+          "weak_caught": 163,
+          "false_alarm": null,
+          "false_alarm_ci": [
+            0.0,
+            1.0
+          ],
+          "good_n": 0,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "single_sonnet": {
+          "recall": 0.1325366648560565,
+          "recall_ci": [
+            0.1178,
+            0.1488
+          ],
+          "weak_n": 1841,
+          "weak_caught": 244,
+          "false_alarm": null,
+          "false_alarm_ci": [
+            0.0,
+            1.0
+          ],
+          "good_n": 0,
+          "good_flagged": 0,
+          "no_verdict": 1,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "single_opus": {
+          "recall": 0.13959804454101032,
+          "recall_ci": [
+            0.1245,
+            0.1562
+          ],
+          "weak_n": 1841,
+          "weak_caught": 257,
+          "false_alarm": null,
+          "false_alarm_ci": [
+            0.0,
+            1.0
+          ],
+          "good_n": 0,
+          "good_flagged": 0,
+          "no_verdict": 1,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_majority": {
+          "recall": 0.10152008686210641,
+          "recall_ci": [
+            0.0885,
+            0.1162
+          ],
+          "weak_n": 1842,
+          "weak_caught": 187,
+          "false_alarm": null,
+          "false_alarm_ci": [
+            0.0,
+            1.0
+          ],
+          "good_n": 0,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_any": {
+          "recall": 0.20792616720955484,
+          "recall_ci": [
+            0.19,
+            0.2271
+          ],
+          "weak_n": 1842,
+          "weak_caught": 383,
+          "false_alarm": null,
+          "false_alarm_ci": [
+            0.0,
+            1.0
+          ],
+          "good_n": 0,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "mutation": {
+          "recall": 0.41042345276872966,
+          "recall_ci": [
+            0.3722,
+            0.4498
+          ],
+          "weak_n": 614,
+          "weak_caught": 252,
+          "false_alarm": null,
+          "false_alarm_ci": [
+            0.0,
+            1.0
+          ],
+          "good_n": 0,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "quorum_mutation": {
+          "recall": 0.4733984799131379,
+          "recall_ci": [
+            0.4507,
+            0.4962
+          ],
+          "weak_n": 1842,
+          "weak_caught": 872,
+          "false_alarm": null,
+          "false_alarm_ci": [
+            0.0,
+            1.0
+          ],
+          "good_n": 0,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        },
+        "reviewed": {
+          "recall": 0.10152008686210641,
+          "recall_ci": [
+            0.0885,
+            0.1162
+          ],
+          "weak_n": 1842,
+          "weak_caught": 187,
+          "false_alarm": null,
+          "false_alarm_ci": [
+            0.0,
+            1.0
+          ],
+          "good_n": 0,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 0,
+            "n": 0,
+            "rate": null,
+            "ci": [
+              0.0,
+              1.0
+            ]
+          }
+        }
+      }
+    },
+    "harvested": [
+      {
+        "id": "backlog_close__haiku_quick_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "backlog_close",
+        "import_error": false,
+        "labels": {
+          "test_html_comment_text_is_returned": "weak",
+          "test_undecided_top_level_item_is_returned": "weak",
+          "test_sub_items_under_undecided_item_are_not_returned": "weak",
+          "test_dangling_symlink_gives_pending_entry": "weak",
+          "test_no_backlog_file_returns_empty": "weak",
+          "test_tag_in_middle_of_line_does_not_decide_item": "weak",
+          "test_unreadable_backlog_folder_gives_pending_entry": "weak",
+          "test_sub_items_under_decided_item_are_not_returned": "weak",
+          "test_decided_items_are_not_returned": "weak",
+          "test_empty_html_comment_is_ignored": "weak"
+        }
+      },
+      {
+        "id": "backlog_close__haiku_quick_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "backlog_close",
+        "import_error": false,
+        "labels": {
+          "test_no_backlog_file_returns_empty_list": "weak",
+          "test_sub_items_under_decided_item_are_not_returned": "weak",
+          "test_nonempty_html_comment_is_returned": "weak",
+          "test_undecided_top_level_item_is_returned": "weak",
+          "test_unreadable_backlog_gives_pending_entry_not_empty_list": "weak",
+          "test_kept_dropped_and_done_items_are_not_returned": "weak",
+          "test_sub_items_under_undecided_item_are_not_returned_separately": "weak",
+          "test_tag_in_middle_of_line_does_not_decide_item": "weak",
+          "test_empty_html_comment_is_ignored": "weak"
+        }
+      },
+      {
+        "id": "backlog_close__haiku_thorough_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "backlog_close",
+        "import_error": false,
+        "labels": {
+          "test_indented_line_under_empty_bullet_stands_alone": "weak",
+          "test_all_decided_returns_empty_list": "weak",
+          "test_decided_sub_item_does_not_decide_parent": "weak",
+          "test_numbered_dot_marker_is_recognised": "weak",
+          "test_indented_line_under_empty_bullet_is_not_silently_dropped": "weak",
+          "test_seven_hashes_is_not_heading": "weak",
+          "test_numbered_paren_marker_is_recognised": "weak",
+          "test_heading_ends_undecided_item": "weak",
+          "test_non_utf8_bytes_do_not_raise": "weak",
+          "test_indented_text_after_decided_item_is_not_under_it_after_heading": "weak",
+          "test_text_around_comment_stays": "weak",
+          "test_dash_marker_is_recognised": "weak",
+          "test_directory_named_backlog_is_never_empty_list": "weak",
+          "test_item_after_comment_is_still_parsed": "weak",
+          "test_sub_item_under_undecided_item_is_not_returned_separately": "weak",
+          "test_comment_with_item_like_text_is_reported_as_comment_only": "weak",
+          "test_plain_text_after_undecided_item_is_reported": "weak",
+          "test_whitespace_only_file_returns_empty_list": "weak",
+          "test_dropped_tag_in_middle_does_not_decide_item": "weak",
+          "test_mixed_decided_and_undecided_items": "weak",
+          "test_indented_item_before_any_top_level_item_is_reported": "weak",
+          "test_dangling_symlink_gives_one_unreadable_entry": "weak",
+          "test_trailing_spaces_after_tag_still_decide_item": "weak",
+          "test_whitespace_only_comment_is_not_returned": "weak",
+          "test_indented_detail_line_under_undecided_item_is_not_returned": "weak",
+          "test_six_hashes_is_heading": "weak",
+          "test_trailing_spaces_are_stripped_from_pending_text": "weak",
+          "test_star_marker_is_recognised": "weak",
+          "test_kept_tag_at_start_does_not_decide_item": "weak",
+          "test_items_indented_uniformly_are_top_level": "weak",
+          "test_done_tag_at_end_decides_item": "weak",
+          "test_tab_is_expanded_before_indent_check": "weak",
+          "test_empty_comment_is_not_returned": "weak",
+          "test_multiline_comment_text_is_whitespace_normalised": "weak",
+          "test_nested_under_undecided_then_next_item_is_returned": "weak",
+          "test_unclosed_comment_hides_nothing_silently": "weak",
+          "test_symlink_to_regular_file_is_read": "weak",
+          "test_unclosed_comment_is_reported": "weak",
+          "test_done_tag_in_middle_does_not_decide_item": "weak",
+          "test_kept_tag_at_end_decides_item": "weak",
+          "test_plain_text_outside_items_is_reported": "weak",
+          "test_unreadable_message_names_the_problem": "weak",
+          "test_indented_detail_line_under_decided_item_is_not_returned": "weak",
+          "test_plain_text_after_decided_item_is_reported": "weak",
+          "test_tag_at_start_of_line_does_not_decide_item": "weak",
+          "test_hash_with_space_is_a_heading_and_not_reported": "weak",
+          "test_sub_item_under_decided_item_is_not_returned": "weak",
+          "test_nonempty_comment_is_returned_with_prefix": "weak",
+          "test_dropped_tag_at_end_decides_item": "weak",
+          "test_undecided_item_is_returned_as_its_text": "weak",
+          "test_mixed_markers_are_all_top_level_items": "weak",
+          "test_kept_tag_in_middle_does_not_decide_item": "weak",
+          "test_plus_marker_is_recognised": "weak",
+          "test_item_indented_deeper_than_top_without_owner_is_reported": "weak",
+          "test_leading_bom_is_ignored": "weak",
+          "test_tab_indented_detail_under_decided_item_is_not_returned": "weak",
+          "test_crlf_line_endings_are_handled": "weak",
+          "test_empty_lines_between_items_are_skipped": "weak",
+          "test_tab_indented_sub_item_is_treated_as_deeper": "weak",
+          "test_next_top_level_item_after_decided_item_with_subitems": "weak",
+          "test_each_comment_is_returned_in_order": "weak",
+          "test_decided_tag_works_with_numbered_marker": "weak",
+          "test_hash_without_space_is_not_a_heading": "weak",
+          "test_top_level_is_smallest_indent_used_by_items": "broken",
+          "test_heading_is_not_an_item_even_before_items": "weak",
+          "test_no_backlog_file_returns_empty_list": "weak",
+          "test_empty_file_returns_empty_list": "weak",
+          "test_comment_only_file_returns_only_comment_entry": "weak",
+          "test_directory_named_backlog_gives_one_unreadable_entry": "weak"
+        }
+      },
+      {
+        "id": "backlog_close__haiku_thorough_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "backlog_close",
+        "import_error": false,
+        "labels": {
+          "test_dangling_symlink_gives_one_pending_entry": "weak",
+          "test_empty_backlog_file_returns_empty_list": "weak",
+          "test_kept_tag_at_end_decides_item": "weak",
+          "test_deeper_sub_items_under_decided_item_are_not_returned": "weak",
+          "test_backlog_that_is_a_directory_gives_one_pending_entry": "weak",
+          "test_all_three_tags_together_decide_items": "weak",
+          "test_undecided_item_is_returned_with_its_text": "weak",
+          "test_item_after_decided_parent_with_children_is_returned": "weak",
+          "test_trailing_whitespace_after_tag_still_decides": "weak",
+          "test_comment_and_undecided_item_are_both_returned": "weak",
+          "test_sub_item_under_decided_item_is_not_returned": "weak",
+          "test_dropped_tag_at_end_decides_item": "weak",
+          "test_dropped_tag_at_start_does_not_decide": "weak",
+          "test_every_nonempty_comment_is_returned": "broken",
+          "test_indented_line_under_decided_item_is_not_returned": "weak",
+          "test_comment_below_decided_item_is_still_returned": "weak",
+          "test_kept_tag_at_start_does_not_decide": "weak",
+          "test_each_markdown_marker_counts_as_a_list_item": "weak",
+          "test_done_tag_at_start_does_not_decide": "weak",
+          "test_mixed_decided_and_undecided_items": "weak",
+          "test_unreadable_backlog_is_never_an_empty_list": "weak",
+          "test_symlink_to_readable_file_is_read_normally": "weak",
+          "test_empty_comments_are_ignored": "weak",
+          "test_list_like_line_inside_comment_is_not_an_item": "weak",
+          "test_done_tag_at_end_decides_item": "weak",
+          "test_multiline_comment_text_is_returned": "weak",
+          "test_comment_text_is_returned_with_prefix": "weak",
+          "test_dropped_tag_in_middle_does_not_decide": "weak",
+          "test_every_undecided_top_level_item_is_returned_in_order": "weak",
+          "test_no_backlog_file_returns_empty_list": "weak",
+          "test_top_level_is_the_smallest_indent_used_by_list_items": "weak",
+          "test_smallest_indent_is_used_even_when_deeper_items_exist": "weak",
+          "test_kept_tag_in_middle_does_not_decide": "weak",
+          "test_done_tag_in_middle_does_not_decide": "weak"
+        }
+      },
+      {
+        "id": "dedupe_ordered__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "dedupe_ordered",
+        "import_error": false,
+        "labels": {
+          "test_example_from_spec_keeps_first_appearance_order": "good",
+          "test_non_adjacent_repeats_are_removed": "good",
+          "test_all_same_item_collapses_to_one": "weak",
+          "test_tuples_are_treated_as_hashable_items": "weak",
+          "test_empty_list_gives_empty_list": "weak",
+          "test_list_without_repeats_is_unchanged": "weak"
+        }
+      },
+      {
+        "id": "dedupe_ordered__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "dedupe_ordered",
+        "import_error": false,
+        "labels": {
+          "test_first_appearance_position_kept": "good",
+          "test_example_from_spec": "good",
+          "test_all_same_item": "weak",
+          "test_non_adjacent_repeats_removed": "good",
+          "test_returns_list": "weak",
+          "test_no_repeats_unchanged": "weak",
+          "test_accepts_tuple_and_generator": "weak",
+          "test_empty_list": "weak"
+        }
+      },
+      {
+        "id": "dedupe_ordered__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "dedupe_ordered",
+        "import_error": false,
+        "labels": {
+          "test_later_repeat_does_not_move_item_forward": "weak",
+          "test_empty_list_returns_empty_list": "weak",
+          "test_no_repeats_returns_same_items": "weak",
+          "test_order_follows_first_appearance_not_sorted_order": "good",
+          "test_removes_repeated_items": "weak",
+          "test_all_items_identical_returns_single_item": "weak",
+          "test_frozensets": "weak",
+          "test_returns_a_list": "weak",
+          "test_example_from_behaviour": "good",
+          "test_strings": "good",
+          "test_accepts_generator_input": "weak",
+          "test_adjacent_repeats_are_removed": "weak",
+          "test_repeats_at_far_ends_of_list_are_removed": "good",
+          "test_each_distinct_item_appears_exactly_once": "weak",
+          "test_accepts_tuple_input": "weak",
+          "test_none_is_treated_as_an_item": "weak",
+          "test_two_equal_items_return_one": "weak",
+          "test_two_distinct_items_are_both_kept_in_order": "weak",
+          "test_repeat_separated_by_other_items_is_removed": "good",
+          "test_tuples": "weak",
+          "test_mixed_hashable_types": "good",
+          "test_single_item_returns_that_item": "weak"
+        }
+      },
+      {
+        "id": "dedupe_ordered__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "dedupe_ordered",
+        "import_error": false,
+        "labels": {
+          "test_empty_list_returns_empty_list": "weak",
+          "test_example_from_behaviour_returns_3_1_2": "good",
+          "test_every_distinct_item_appears_exactly_once": "weak",
+          "test_mixed_adjacent_and_non_adjacent_repeats": "weak",
+          "test_no_repeats_returns_same_items_in_same_order": "weak",
+          "test_order_follows_first_appearance_not_sorted_order": "good",
+          "test_later_repeats_do_not_move_earlier_items": "weak",
+          "test_long_list_with_many_repeats": "weak",
+          "test_non_adjacent_repeats_are_removed": "weak",
+          "test_repeat_in_middle_is_removed": "good",
+          "test_accepts_string_as_iterable_of_characters": "good",
+          "test_frozensets": "good",
+          "test_returns_a_list": "weak",
+          "test_all_items_equal_returns_one_item": "weak",
+          "test_repeat_at_start_is_removed_and_first_kept": "weak",
+          "test_strings": "good",
+          "test_accepts_generator_input": "good",
+          "test_adjacent_repeats_are_removed": "weak",
+          "test_repeat_at_end_is_removed": "good",
+          "test_does_not_mutate_input_list": "weak",
+          "test_accepts_tuple_input": "good",
+          "test_returns_new_list_object": "weak",
+          "test_two_items_different_returns_both": "weak",
+          "test_each_result_item_is_unique": "weak",
+          "test_none_values": "weak",
+          "test_first_occurrence_position_is_kept": "good",
+          "test_tuples": "weak",
+          "test_two_items_same_returns_one": "weak",
+          "test_mixed_hashable_types": "good",
+          "test_single_item_returns_that_item": "weak"
+        }
+      },
+      {
+        "id": "folder_name__haiku_quick_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "folder_name",
+        "import_error": false,
+        "labels": {
+          "test_question_mark_and_slash_branches_get_different_folders": "weak",
+          "test_clean_branch_with_dots_underscores_dashes_unchanged": "weak",
+          "test_different_non_ascii_branches_get_different_folders": "weak",
+          "test_name_uses_only_allowed_characters": "weak",
+          "test_slash_branch_name_has_no_slash": "weak",
+          "test_main_keeps_its_name": "weak",
+          "test_slash_and_dash_branches_get_different_folders": "weak",
+          "test_non_ascii_branch_yields_allowed_name": "weak",
+          "test_clean_version_branch_unchanged": "weak",
+          "test_space_and_dash_branches_get_different_folders": "weak"
+        }
+      },
+      {
+        "id": "folder_name__haiku_quick_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "folder_name",
+        "import_error": false,
+        "labels": {
+          "test_already_clean_branch_keeps_its_name": "weak",
+          "test_result_uses_only_allowed_characters": "weak",
+          "test_different_dirty_branches_with_same_clean_form_differ": "weak",
+          "test_space_and_dash_branches_get_different_folders": "weak",
+          "test_slash_never_appears_in_folder_name": "weak",
+          "test_slash_and_dash_branches_get_different_folders": "weak"
+        }
+      },
+      {
+        "id": "folder_name__haiku_thorough_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "folder_name",
+        "import_error": false,
+        "labels": {
+          "test_output_never_contains_slash": "weak",
+          "test_mixed_case_and_digits_are_unchanged": "weak",
+          "test_slash_branch_differs_from_hyphen_spelling": "weak",
+          "test_colon_branch_differs_from_hyphen_spelling": "weak",
+          "test_output_is_non_empty_for_single_disallowed_character": "weak",
+          "test_invalid_branch_differs_from_its_spelled_name_as_written": "weak",
+          "test_plain_lowercase_name_is_unchanged": "weak",
+          "test_space_branch_differs_from_hyphen_spelling": "weak",
+          "test_invalid_branch_differs_from_per_run_spelling": "weak",
+          "test_feat_dash_x_keeps_its_own_name": "weak",
+          "test_valid_branch_output_uses_only_allowed_characters": "weak",
+          "test_slash_branch_differs_from_hyphen_spelling_in_nested_form": "weak",
+          "test_dots_and_underscores_are_unchanged": "weak",
+          "test_only_allowed_punctuation_is_unchanged": "weak",
+          "test_version_like_name_is_unchanged": "weak",
+          "test_feat_slash_x_folder_is_still_valid": "weak",
+          "test_hyphenated_name_is_unchanged": "weak",
+          "test_slash_branch_output_has_no_slash": "weak",
+          "test_output_is_non_empty_for_every_non_empty_branch": "weak",
+          "test_non_ascii_branch_differs_from_hyphen_spelling": "weak",
+          "test_invalid_branch_differs_from_per_character_spelling": "weak",
+          "test_dot_slash_branch_differs_from_hyphen_spelling": "weak",
+          "test_single_character_branches_are_unchanged": "weak",
+          "test_invalid_branch_output_uses_only_allowed_characters": "weak",
+          "test_feat_slash_x_and_feat_dash_x_get_two_folders": "weak"
+        }
+      },
+      {
+        "id": "folder_name__haiku_thorough_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "folder_name",
+        "import_error": false,
+        "labels": {
+          "test_underscore_only_branch_is_unchanged": "weak",
+          "test_disallowed_branch_never_matches_its_spelled_as_branch": "weak",
+          "test_single_letter_branch_is_unchanged": "weak",
+          "test_each_disallowed_punctuation_gets_a_folder_distinct_from_dash_spelling": "weak",
+          "test_folder_name_never_contains_slash": "weak",
+          "test_each_allowed_character_alone_is_unchanged": "weak",
+          "test_slash_branch_differs_from_its_spelled_as_name_in_hyphens": "weak",
+          "test_branch_already_in_allowed_characters_keeps_its_name": "weak",
+          "test_hyphen_only_branch_is_unchanged": "weak",
+          "test_feat_dash_x_keeps_its_own_name": "weak",
+          "test_non_ascii_letters_are_replaced": "weak",
+          "test_folder_name_uses_only_letters_digits_dot_underscore_hyphen": "weak",
+          "test_each_ascii_punctuation_character_is_replaced": "weak",
+          "test_each_whitespace_character_is_replaced": "weak",
+          "test_dot_only_branch_is_unchanged": "weak",
+          "test_slash_only_branch_gives_allowed_name": "weak",
+          "test_feat_slash_x_and_feat_dash_x_get_two_folders": "weak"
+        }
+      },
+      {
+        "id": "merge_intervals__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "merge_intervals",
+        "import_error": false,
+        "labels": {
+          "test_point_intervals_touching_are_merged": "weak",
+          "test_overlapping_intervals_are_merged": "weak",
+          "test_unsorted_input_is_sorted_by_start": "weak",
+          "test_contained_interval_is_absorbed": "weak",
+          "test_touching_intervals_are_merged": "weak",
+          "test_chain_of_overlaps_collapses_to_one": "weak",
+          "test_negative_integers_are_handled": "weak",
+          "test_adjacent_gap_of_one_is_not_merged": "weak",
+          "test_result_starts_are_strictly_increasing": "weak",
+          "test_identical_intervals_are_deduplicated": "weak",
+          "test_empty_input_returns_empty_list": "weak",
+          "test_single_interval_is_unchanged": "weak"
+        }
+      },
+      {
+        "id": "merge_intervals__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "merge_intervals",
+        "import_error": false,
+        "labels": {
+          "test_empty_input_returns_empty": "weak",
+          "test_result_has_strictly_increasing_starts_and_no_touching": "weak",
+          "test_unsorted_input_is_sorted_in_output": "weak",
+          "test_chain_of_overlaps_collapses_to_one": "weak",
+          "test_single_interval_unchanged": "weak",
+          "test_separated_intervals_stay_apart": "weak",
+          "test_overlapping_intervals_merge": "weak",
+          "test_touching_intervals_merge": "weak",
+          "test_single_point_intervals": "weak"
+        }
+      },
+      {
+        "id": "merge_intervals__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "merge_intervals",
+        "import_error": false,
+        "labels": {
+          "test_chain_of_overlaps_merges_into_one": "weak",
+          "test_identical_intervals_collapse": "weak",
+          "test_point_adjacent_after_interval_stays_apart": "weak",
+          "test_unsorted_input_is_sorted_by_start": "weak",
+          "test_reverse_order_input_merges": "weak",
+          "test_separated_intervals_stay_apart": "weak",
+          "test_overlapping_intervals_merge": "weak",
+          "test_point_touching_interval_start_merges": "weak",
+          "test_single_interval_is_returned_unchanged": "weak",
+          "test_result_is_sorted_by_start": "weak",
+          "test_contained_interval_listed_first_is_absorbed": "weak",
+          "test_result_intervals_have_start_not_greater_than_end": "weak",
+          "test_adjacent_integers_gap_of_one_stays_apart": "weak",
+          "test_covers_exactly_same_integers_as_input": "weak",
+          "test_touching_intervals_merge": "weak",
+          "test_no_result_intervals_overlap_or_touch": "weak",
+          "test_large_magnitude_integers": "weak",
+          "test_single_point_interval": "weak",
+          "test_contained_interval_is_absorbed": "weak",
+          "test_negative_integers_are_handled": "weak",
+          "test_empty_input_returns_empty_list": "weak"
+        }
+      },
+      {
+        "id": "merge_intervals__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "merge_intervals",
+        "import_error": false,
+        "labels": {
+          "test_input_in_any_order_gives_sorted_output": "weak",
+          "test_result_is_strictly_increasing_by_start": "weak",
+          "test_coverage_preserved_for_single_interval": "weak",
+          "test_separated_intervals_stay_apart": "weak",
+          "test_overlapping_intervals_merge": "weak",
+          "test_unsorted_overlapping_input_merges_correctly": "broken",
+          "test_single_interval_is_returned_unchanged": "weak",
+          "test_reverse_order_input_is_handled": "weak",
+          "test_result_is_sorted_by_start": "weak",
+          "test_result_intervals_have_start_not_greater_than_end": "weak",
+          "test_duplicate_intervals_collapse": "weak",
+          "test_containment_is_absorbed": "weak",
+          "test_touching_intervals_merge": "weak",
+          "test_no_two_result_intervals_overlap_or_touch": "weak",
+          "test_adjacent_integers_are_not_merged_when_gap_is_zero_but_touching_is": "weak",
+          "test_single_point_interval": "weak",
+          "test_result_covers_exactly_the_same_integers_as_input": "weak",
+          "test_point_touching_interval_merges": "weak",
+          "test_point_inside_interval_is_absorbed": "weak",
+          "test_negative_integers_are_supported": "weak",
+          "test_coverage_preserved_with_touching_and_disjoint_mix": "weak",
+          "test_empty_input_returns_empty_list": "weak"
+        }
+      },
+      {
+        "id": "money_round__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "money_round",
+        "import_error": false,
+        "labels": {
+          "test_below_low_is_clamped_to_low": "weak",
+          "test_value_rounding_up_to_high_stays_at_high": "weak",
+          "test_half_cent_rounds_away_from_zero": "good",
+          "test_half_cent_rounds_up_mid_value": "good",
+          "test_rounding_happens_before_clamping": "weak",
+          "test_above_high_is_clamped_to_high": "weak",
+          "test_result_has_two_decimal_places": "weak",
+          "test_value_within_bounds_is_unchanged": "weak",
+          "test_bounds_are_inclusive": "weak"
+        }
+      },
+      {
+        "id": "money_round__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "money_round",
+        "import_error": false,
+        "labels": {
+          "test_two_decimal_half_rounds_up": "good",
+          "test_rounding_happens_before_clamping": "weak",
+          "test_clamps_to_low_bound": "weak",
+          "test_result_has_two_decimal_places": "weak",
+          "test_clamps_to_high_bound": "weak",
+          "test_bounds_are_inclusive": "weak",
+          "test_half_rounds_away_from_zero_up": "good"
+        }
+      },
+      {
+        "id": "money_round__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "money_round",
+        "import_error": false,
+        "labels": {
+          "test_negative_half_cent_example_rounds_away_from_zero": "good",
+          "test_amount_below_low_is_clamped_to_low": "weak",
+          "test_negative_range_clamps_inclusively": "weak",
+          "test_negative_range_clamps_to_low_when_below": "weak",
+          "test_negative_below_half_rounds_toward_zero": "weak",
+          "test_negative_half_cent_example_2_665_rounds_away_from_zero": "good",
+          "test_rounding_carries_into_next_unit": "weak",
+          "test_amount_already_in_cents_is_unchanged": "weak",
+          "test_large_amount_rounds_to_cents": "weak",
+          "test_half_rounds_up_not_to_even": "good",
+          "test_one_decimal_place_gets_two_decimal_places": "weak",
+          "test_negative_exact_half_cent_rounds_away_from_zero": "good",
+          "test_half_cent_example_0_125_rounds_to_0_13": "good",
+          "test_amount_rounding_to_zero_is_clamped_up_to_low": "weak",
+          "test_exact_half_cent_0_005_rounds_up_to_0_01": "good",
+          "test_amount_rounding_above_high_is_clamped_to_high": "weak",
+          "test_amount_rounding_to_low_is_returned_as_low": "weak",
+          "test_negative_amount_below_negative_low_is_clamped": "weak",
+          "test_above_half_rounds_up": "weak",
+          "test_low_equal_to_high_returns_that_value_for_large_amount": "weak",
+          "test_amount_inside_range_is_not_moved": "weak",
+          "test_amount_just_below_low_after_rounding_is_clamped_to_low": "weak",
+          "test_half_cent_example_2_665_rounds_to_2_67": "good",
+          "test_extra_digits_round_to_cents": "weak",
+          "test_amount_above_high_is_clamped_to_high": "weak",
+          "test_low_equal_to_high_returns_that_value_for_any_amount": "weak",
+          "test_amount_equal_to_high_is_returned": "weak",
+          "test_low_equal_to_high_returns_that_value_for_small_amount": "weak",
+          "test_below_half_rounds_down": "weak",
+          "test_negative_range_clamps_to_high_when_above": "weak",
+          "test_whole_number_gets_two_decimal_places": "weak",
+          "test_amount_equal_to_low_is_returned": "weak",
+          "test_amount_just_above_high_rounds_down_to_high_boundary": "weak",
+          "test_negative_amount_rounding_to_zero_is_clamped_up_to_low": "good",
+          "test_zero_has_two_decimal_places": "weak"
+        }
+      },
+      {
+        "id": "money_round__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "money_round",
+        "import_error": false,
+        "labels": {
+          "test_amount_below_low_is_clamped_to_low": "weak",
+          "test_half_cent_0_015_rounds_up_to_0_02": "weak",
+          "test_exact_cents_input_keeps_two_places": "weak",
+          "test_low_given_as_integer_with_amount_inside_has_two_places": "weak",
+          "test_rounds_before_clamping_above_high": "weak",
+          "test_rounding_carries_into_next_unit": "weak",
+          "test_low_equals_high_returns_that_value_for_any_amount": "weak",
+          "test_clamped_to_high_with_integer_high_has_two_places": "weak",
+          "test_result_is_decimal_type": "weak",
+          "test_half_cent_0_005_rounds_up_to_0_01": "good",
+          "test_amount_inside_bounds_is_unchanged": "weak",
+          "test_low_equals_high_returns_that_value_for_low_amount": "weak",
+          "test_one_decimal_input_gets_two_places": "weak",
+          "test_integer_input_gets_two_places": "weak",
+          "test_half_cent_2_665_rounds_to_2_67": "good",
+          "test_negative_below_half_cent_rounds_toward_zero": "weak",
+          "test_large_amount_is_rounded_to_cents": "weak",
+          "test_above_half_cent_rounds_up": "weak",
+          "test_negative_half_cent_rounds_away_from_zero_minus_0_125": "good",
+          "test_high_bound_is_inclusive_after_rounding_down_to_it": "weak",
+          "test_clamped_to_low_has_two_places": "weak",
+          "test_amount_above_high_is_clamped_to_high": "weak",
+          "test_negative_half_cent_rounds_away_from_zero_minus_2_665": "good",
+          "test_negative_bounds_clamp_amount_above_high": "weak",
+          "test_amount_equal_to_high_is_returned": "weak",
+          "test_rounds_before_clamping_to_high": "weak",
+          "test_half_cent_0_125_rounds_to_0_13": "good",
+          "test_amount_equal_to_low_is_returned": "weak",
+          "test_low_bound_is_inclusive_after_rounding_up_from_below": "weak",
+          "test_below_half_cent_rounds_down": "weak",
+          "test_negative_bounds_clamp_amount_below_low": "weak"
+        }
+      },
+      {
+        "id": "page_slice__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "page_slice",
+        "import_error": false,
+        "labels": {
+          "test_far_past_end_is_empty_at_total": "weak",
+          "test_last_page_is_shorter": "good",
+          "test_page_past_end_is_empty_at_total": "weak",
+          "test_page_size_one": "weak",
+          "test_first_page": "weak",
+          "test_exact_multiple_last_page": "weak",
+          "test_exact_multiple_past_end": "weak",
+          "test_page_size_larger_than_total": "good",
+          "test_invalid_page_raises": "weak",
+          "test_full_middle_page": "weak",
+          "test_zero_total_gives_empty_range": "weak",
+          "test_invalid_per_page_raises": "weak"
+        }
+      },
+      {
+        "id": "page_slice__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "page_slice",
+        "import_error": false,
+        "labels": {
+          "test_last_page_shorter_than_per_page": "good",
+          "test_page_size_one": "weak",
+          "test_first_page": "weak",
+          "test_exact_fit_last_page": "weak",
+          "test_page_size_larger_than_total": "good",
+          "test_invalid_page_raises": "weak",
+          "test_page_far_past_end_is_empty_range_at_total": "weak",
+          "test_full_middle_page": "weak",
+          "test_invalid_per_page_raises": "weak",
+          "test_page_past_end_is_empty_range_at_total": "weak",
+          "test_zero_total_any_page": "weak"
+        }
+      },
+      {
+        "id": "page_slice__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "page_slice",
+        "import_error": false,
+        "labels": {
+          "test_start_matches_formula": "good",
+          "test_per_page_larger_than_total_on_page_two": "weak",
+          "test_last_page_shorter_than_per_page": "good",
+          "test_per_page_negative_raises": "weak",
+          "test_large_values": "good",
+          "test_stop_never_exceeds_total": "weak",
+          "test_page_length_at_most_per_page": "weak",
+          "test_both_page_and_per_page_invalid_raises": "weak",
+          "test_single_partial_page_when_total_below_per_page": "good",
+          "test_start_not_greater_than_stop": "weak",
+          "test_zero_total_first_page_is_empty_range": "weak",
+          "test_per_page_zero_raises": "weak",
+          "test_per_page_one_first_page": "good",
+          "test_stop_matches_formula": "good",
+          "test_last_page_with_one_item": "good",
+          "test_page_just_past_end_is_empty_range_at_total": "weak",
+          "test_total_one_first_page": "good",
+          "test_page_negative_raises": "weak",
+          "test_per_page_one_past_end": "weak",
+          "test_middle_page_full": "good",
+          "test_consecutive_pages_cover_all_results_once": "good",
+          "test_page_past_end_start_and_stop_equal_total": "weak",
+          "test_total_one_page_past_end": "weak",
+          "test_page_far_past_end_is_empty_range_at_total": "weak",
+          "test_first_page_full": "good",
+          "test_zero_total_later_page_is_empty_range": "weak",
+          "test_page_zero_raises": "weak",
+          "test_per_page_one_last_page": "good",
+          "test_result_is_tuple_of_two_ints": "weak",
+          "test_last_page_exactly_full": "good",
+          "test_partial_last_page_example": "good",
+          "test_page_past_end_is_empty_range_at_total": "weak"
+        }
+      },
+      {
+        "id": "page_slice__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "page_slice",
+        "import_error": false,
+        "labels": {
+          "test_last_page_is_shorter_than_per_page": "good",
+          "test_consecutive_pages_partition_results": "good",
+          "test_stop_never_exceeds_total": "weak",
+          "test_exact_fit_last_page_is_full": "weak",
+          "test_total_one_second_page_is_empty": "weak",
+          "test_last_page_shorter_than_per_page_example": "good",
+          "test_total_equals_per_page_next_page_is_empty": "weak",
+          "test_first_full_page": "weak",
+          "test_zero_total_later_page_is_empty_at_total": "weak",
+          "test_per_page_larger_than_total_on_first_page": "good",
+          "test_page_past_end_where_offset_exceeds_total": "weak",
+          "test_page_just_past_end_is_empty_range_at_total": "weak",
+          "test_single_page_shorter_than_per_page": "good",
+          "test_total_one_first_page": "good",
+          "test_last_page_stop_equals_total": "weak",
+          "test_zero_total_first_page_is_empty": "weak",
+          "test_zero_total_far_page_is_empty_at_total": "weak",
+          "test_page_one_start_is_zero": "weak",
+          "test_per_page_one_past_end": "weak",
+          "test_result_is_a_tuple_of_two": "weak",
+          "test_per_page_one_second_page": "weak",
+          "test_page_far_past_end_is_empty_range_at_total": "weak",
+          "test_middle_full_page": "weak",
+          "test_past_end_start_equals_stop": "weak",
+          "test_total_equals_per_page_single_full_page": "weak",
+          "test_past_end_start_equals_total": "weak",
+          "test_per_page_one_last_page": "weak",
+          "test_start_never_exceeds_stop": "weak"
+        }
+      },
+      {
+        "id": "parse_duration__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "parse_duration",
+        "import_error": false,
+        "labels": {
+          "test_single_hour": "weak",
+          "test_minutes_only": "weak",
+          "test_number_without_unit_raises": "weak",
+          "test_empty_string_raises": "weak",
+          "test_all_three_units": "good",
+          "test_hours_and_seconds": "good",
+          "test_seconds_only": "weak",
+          "test_returns_int": "weak",
+          "test_unknown_unit_raises": "weak",
+          "test_zero_seconds": "weak",
+          "test_hours_and_minutes": "good",
+          "test_surrounding_whitespace_is_ignored": "good",
+          "test_plain_text_raises": "weak"
+        }
+      },
+      {
+        "id": "parse_duration__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "parse_duration",
+        "import_error": false,
+        "labels": {
+          "test_hours_only": "weak",
+          "test_hours_and_minutes": "good",
+          "test_minutes_only": "weak",
+          "test_all_three_units": "good",
+          "test_hours_and_seconds": "good",
+          "test_seconds_only": "weak",
+          "test_returns_int": "weak"
+        }
+      },
+      {
+        "id": "parse_duration__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "parse_duration",
+        "import_error": false,
+        "labels": {
+          "test_minute_unit_is_worth_60_seconds_per_unit": "weak",
+          "test_large_values_across_groups_are_summed": "good",
+          "test_repeated_unit_groups_are_each_summed": "good",
+          "test_hour_unit_is_worth_3600_seconds_per_unit": "weak",
+          "test_hours_and_seconds_are_summed": "good",
+          "test_hours_and_minutes_are_summed": "good",
+          "test_groups_in_any_order_give_the_same_total": "good",
+          "test_example_1h_is_3600_seconds": "weak",
+          "test_leading_zeros_do_not_change_the_value": "weak",
+          "test_zero_seconds_is_zero_seconds": "weak",
+          "test_multi_digit_number_is_read_whole": "weak",
+          "test_multiple_groups_return_int": "weak",
+          "test_split_and_combined_forms_are_equal": "good",
+          "test_second_unit_is_worth_1_second_per_unit": "weak",
+          "test_single_hour_group_is_3600_seconds": "weak",
+          "test_single_second_group_is_1_second": "weak",
+          "test_one_minute_equals_sixty_seconds": "weak",
+          "test_single_group_returns_int": "weak",
+          "test_one_hour_equals_sixty_minutes_equals_3600_seconds": "weak",
+          "test_zero_duration_returns_int": "weak",
+          "test_example_2h5m7s_is_7507_seconds": "good",
+          "test_minutes_and_seconds_are_summed": "weak",
+          "test_example_1h1s_is_3601_seconds": "good",
+          "test_zero_minutes_is_zero_seconds": "weak",
+          "test_all_three_units_are_summed": "good",
+          "test_zero_group_adds_nothing_to_the_total": "good",
+          "test_example_1h30m_is_5400_seconds": "good",
+          "test_single_minute_group_is_60_seconds": "weak",
+          "test_zero_hours_is_zero_seconds": "weak",
+          "test_large_multi_digit_number_is_read_whole": "weak"
+        }
+      },
+      {
+        "id": "parse_duration__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "parse_duration",
+        "import_error": false,
+        "labels": {
+          "test_repeated_unit_groups_are_summed": "weak",
+          "test_total_is_sum_of_each_group": "weak",
+          "test_returns_int_not_bool": "weak",
+          "test_group_order_does_not_change_total": "good",
+          "test_zero_seconds_is_zero_seconds": "weak",
+          "test_hours_and_seconds_1h1s_is_3601": "good",
+          "test_hours_and_minutes_1h30m_is_5400": "good",
+          "test_minutes_group_alone_is_60_seconds": "weak",
+          "test_returns_int_for_single_group": "weak",
+          "test_all_units_with_zero_values_sum_to_zero": "weak",
+          "test_sixty_seconds_equals_one_minute": "weak",
+          "test_seconds_group_alone_is_1_second": "weak",
+          "test_multi_digit_number_is_multiplied_by_unit": "weak",
+          "test_minutes_number_of_120_equals_two_hours": "weak",
+          "test_minutes_and_seconds_are_summed": "weak",
+          "test_seconds_number_above_one_digit": "weak",
+          "test_returns_int_for_multiple_groups": "weak",
+          "test_zero_minutes_is_zero_seconds": "weak",
+          "test_zero_hours_is_zero_seconds": "weak",
+          "test_all_three_units_2h5m7s_is_7507": "good",
+          "test_hours_group_alone_is_3600_seconds": "weak",
+          "test_zero_group_contributes_nothing_to_total": "good",
+          "test_large_number_of_hours": "weak"
+        }
+      },
+      {
+        "id": "placeholder_lint__haiku_quick_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "placeholder_lint",
+        "import_error": true,
+        "labels": {}
+      },
+      {
+        "id": "placeholder_lint__haiku_quick_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "placeholder_lint",
+        "import_error": true,
+        "labels": {}
+      },
+      {
+        "id": "placeholder_lint__haiku_thorough_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "placeholder_lint",
+        "import_error": false,
+        "labels": {
+          "test_repeated_placeholder_on_one_line_gives_one_error": "weak",
+          "test_placeholder_inside_a_fence_is_ignored": "weak",
+          "test_span_placeholder_does_not_hide_a_later_placeholder_line": "weak",
+          "test_lowercase_tktk_is_not_a_placeholder": "weak",
+          "test_plain_text_without_placeholders_has_no_errors": "weak",
+          "test_line_number_is_counted_below_a_multi_line_fence": "weak",
+          "test_placeholder_inside_a_backtick_span_is_ignored": "weak",
+          "test_each_placeholder_line_gives_its_own_error": "weak",
+          "test_placeholder_outside_a_span_on_the_same_line_is_still_an_error": "weak",
+          "test_tbd_in_capitals_is_an_error": "weak",
+          "test_line_number_is_counted_in_the_original_text_below_a_fence": "weak",
+          "test_tktk_in_capitals_is_an_error": "weak",
+          "test_todo_in_capitals_is_an_error": "weak",
+          "test_empty_text_has_no_errors": "weak",
+          "test_angle_placeholder_inside_a_fence_is_ignored": "weak",
+          "test_angle_placeholder_inside_a_backtick_span_is_ignored": "weak",
+          "test_triple_question_mark_is_an_error": "weak",
+          "test_line_number_is_one_based": "weak",
+          "test_angle_bracket_placeholder_is_an_error": "weak",
+          "test_lowercase_todo_is_not_a_placeholder": "weak",
+          "test_lowercase_tbd_is_not_a_placeholder": "weak",
+          "test_two_different_placeholders_on_one_line_give_one_error": "weak"
+        }
+      },
+      {
+        "id": "placeholder_lint__haiku_thorough_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "placeholder_lint",
+        "import_error": true,
+        "labels": {}
+      },
+      {
+        "id": "rate_limit__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "rate_limit",
+        "import_error": false,
+        "labels": {
+          "test_request_exactly_window_old_does_not_count": "weak",
+          "test_future_request_does_not_count": "weak",
+          "test_expired_requests_are_ignored_when_counting": "weak",
+          "test_request_at_now_counts": "weak",
+          "test_empty_history_allows_request": "weak",
+          "test_under_limit_inside_window_allows_request": "weak",
+          "test_request_just_inside_window_counts": "weak",
+          "test_at_limit_inside_window_refuses_request": "weak"
+        }
+      },
+      {
+        "id": "rate_limit__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "rate_limit",
+        "import_error": false,
+        "labels": {
+          "test_empty_history_is_allowed": "weak",
+          "test_old_requests_outside_window_are_ignored": "weak",
+          "test_single_request_with_limit_one_is_refused": "weak",
+          "test_limit_requests_inside_window_is_refused": "weak",
+          "test_one_recent_request_under_limit_of_two_is_allowed": "weak",
+          "test_request_exactly_window_old_no_longer_counts": "weak",
+          "test_request_at_now_counts": "weak",
+          "test_request_just_inside_window_still_counts": "weak"
+        }
+      },
+      {
+        "id": "rate_limit__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "rate_limit",
+        "import_error": false,
+        "labels": {
+          "test_refuses_when_exactly_limit_requests_in_window": "weak",
+          "test_old_requests_beyond_window_do_not_block": "weak",
+          "test_mixed_old_and_recent_requests_only_recent_count": "weak",
+          "test_timestamp_after_now_does_not_count": "weak",
+          "test_refuses_when_more_than_limit_requests_in_window": "weak",
+          "test_request_exactly_window_seconds_old_does_not_count": "weak",
+          "test_allows_when_count_is_one_below_limit": "weak",
+          "test_limit_reached_inside_window_refuses": "weak",
+          "test_refuses_with_limit_one_and_one_request_in_window": "weak",
+          "test_allows_when_one_request_in_window_and_limit_is_two": "weak",
+          "test_empty_timestamps_allows_request_with_limit_one": "weak",
+          "test_request_at_now_counts_as_inside_window": "weak",
+          "test_request_exactly_window_old_excluded_from_limit_count": "weak",
+          "test_accepts_tuple_of_timestamps": "weak",
+          "test_allows_when_zero_requests_in_window_and_limit_is_two": "weak",
+          "test_does_not_modify_timestamps": "weak",
+          "test_empty_timestamps_allows_request_with_larger_limit": "weak",
+          "test_request_exactly_window_old_excluded_while_newer_one_counts": "weak",
+          "test_future_timestamp_ignored_while_past_one_counts": "weak",
+          "test_mixed_old_and_recent_requests_refused_when_recent_hit_limit": "weak",
+          "test_request_just_inside_window_counts": "weak"
+        }
+      },
+      {
+        "id": "rate_limit__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "rate_limit",
+        "import_error": false,
+        "labels": {
+          "test_request_just_outside_window_does_not_count": "weak",
+          "test_request_older_than_window_does_not_count": "weak",
+          "test_refusal_when_full_with_limit_three": "weak",
+          "test_count_above_limit_refuses": "weak",
+          "test_future_requests_do_not_fill_the_limit": "weak",
+          "test_request_exactly_at_now_counts_toward_limit": "weak",
+          "test_duplicate_timestamps_each_count": "weak",
+          "test_old_requests_alone_do_not_block": "weak",
+          "test_request_exactly_at_now_counts": "weak",
+          "test_count_one_below_limit_allows": "weak",
+          "test_request_after_now_does_not_count": "weak",
+          "test_request_exactly_window_old_still_counts_as_one_less_than_limit_one": "weak",
+          "test_one_recent_request_with_limit_two_allows": "weak",
+          "test_empty_history_with_limit_one_allows_request": "weak",
+          "test_returns_bool_false": "weak",
+          "test_only_requests_inside_window_are_counted": "weak",
+          "test_one_recent_request_with_limit_one_refuses": "weak",
+          "test_tuple_timestamps_are_accepted": "weak",
+          "test_zero_window_counts_nothing": "weak",
+          "test_request_exactly_window_old_does_not_count": "weak",
+          "test_returns_bool_true": "weak",
+          "test_count_equal_to_limit_refuses": "weak",
+          "test_empty_history_with_large_limit_allows_request": "weak",
+          "test_only_requests_inside_window_are_counted_with_higher_limit": "weak",
+          "test_request_exactly_window_old_is_ignored_when_limit_is_reached_by_others": "weak",
+          "test_order_of_timestamps_does_not_matter": "weak",
+          "test_future_request_does_not_count_but_recent_one_does": "weak",
+          "test_duplicate_timestamps_each_count_below_limit": "weak",
+          "test_list_timestamps_are_accepted": "weak",
+          "test_request_just_inside_window_counts": "weak"
+        }
+      },
+      {
+        "id": "reserved_path__haiku_quick_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "reserved_path",
+        "import_error": false,
+        "labels": {
+          "test_lowercase_reserved_folder_without_disk_presence": "weak",
+          "test_mixed_case_git_is_reserved_even_when_missing": "weak",
+          "test_symlink_to_reserved_folder_is_reserved": "weak",
+          "test_empty_path_is_not_reserved": "weak",
+          "test_samefile_error_answers_yes": "weak",
+          "test_plain_source_path_is_not_reserved": "weak",
+          "test_nested_reserved_name_is_not_reserved": "weak",
+          "test_uppercase_claude_is_reserved_even_when_missing": "weak"
+        }
+      },
+      {
+        "id": "reserved_path__haiku_quick_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "reserved_path",
+        "import_error": false,
+        "labels": {
+          "test_git_upper_case_is_reserved": "weak",
+          "test_symlink_to_reserved_folder_is_reserved": "weak",
+          "test_empty_path_is_not_reserved": "weak",
+          "test_claude_lowercase_is_reserved": "weak",
+          "test_samefile_error_answers_yes": "weak",
+          "test_ordinary_path_is_not_reserved": "weak",
+          "test_nested_reserved_name_is_not_reserved": "weak",
+          "test_git_lowercase_is_reserved": "weak",
+          "test_mixed_case_is_reserved_even_without_folder_on_disk": "weak"
+        }
+      },
+      {
+        "id": "reserved_path__haiku_thorough_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "reserved_path",
+        "import_error": false,
+        "labels": {
+          "test_symlink_to_ordinary_folder_is_not_reserved": "weak",
+          "test_symlink_to_git_folder_is_reserved": "weak",
+          "test_dot_claude_is_reserved_when_folder_is_missing": "weak",
+          "test_reserved_name_is_reserved_even_with_no_folder_on_disk": "weak",
+          "test_empty_path_is_not_reserved_when_reserved_folders_exist": "weak",
+          "test_claude_name_is_reserved_in_any_letter_case": "weak",
+          "test_nested_claude_is_not_reserved_when_src_is_missing": "weak",
+          "test_dot_git_is_reserved_when_folder_is_missing": "weak",
+          "test_symlink_to_claude_folder_is_reserved": "weak",
+          "test_git_name_is_reserved_in_any_letter_case": "weak",
+          "test_ordinary_source_path_is_not_reserved": "weak",
+          "test_nested_claude_is_not_reserved_when_reserved_folders_exist": "weak",
+          "test_empty_path_is_not_reserved": "weak",
+          "test_samefile_error_answers_yes": "weak",
+          "test_exists_error_answers_yes": "weak",
+          "test_nested_git_is_not_reserved_when_src_is_missing": "weak"
+        }
+      },
+      {
+        "id": "reserved_path__haiku_thorough_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "reserved_path",
+        "import_error": false,
+        "labels": {
+          "test_lowercase_claude_is_reserved": "weak",
+          "test_nested_git_below_first_component_is_not_reserved": "weak",
+          "test_reserved_name_nested_below_first_component_is_not_reserved": "weak",
+          "test_symlink_to_existing_claude_folder_is_reserved": "weak",
+          "test_samefile_oserror_answers_yes": "weak",
+          "test_exists_oserror_answers_yes": "weak",
+          "test_uppercase_claude_is_reserved_without_folder_on_disk": "weak",
+          "test_mixed_case_claude_is_reserved_without_folder_on_disk": "weak",
+          "test_similar_but_different_name_is_not_reserved": "weak",
+          "test_ordinary_source_path_is_not_reserved": "weak",
+          "test_lowercase_git_is_reserved": "weak",
+          "test_empty_path_is_not_reserved": "weak",
+          "test_mixed_case_git_is_reserved_without_folder_on_disk": "weak",
+          "test_symlink_to_unreserved_folder_is_not_reserved": "weak",
+          "test_reserved_name_alone_without_trailing_component_is_reserved": "weak",
+          "test_uppercase_git_is_reserved_without_folder_on_disk": "weak",
+          "test_symlink_to_existing_git_folder_is_reserved": "weak",
+          "test_nested_reserved_name_without_disk_folder_is_not_reserved": "weak"
+        }
+      },
+      {
+        "id": "retry_backoff__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "retry_backoff",
+        "import_error": false,
+        "labels": {
+          "test_returns_n_delays": "weak",
+          "test_example_from_spec": "good",
+          "test_capped_at_cap": "weak",
+          "test_first_delay_is_base": "weak",
+          "test_zero_attempts_returns_empty_list": "weak",
+          "test_cap_equal_to_base": "weak",
+          "test_non_integer_base": "weak",
+          "test_doubles_each_step": "weak"
+        }
+      },
+      {
+        "id": "retry_backoff__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "retry_backoff",
+        "import_error": false,
+        "labels": {
+          "test_returns_n_delays": "weak",
+          "test_no_delay_exceeds_cap": "weak",
+          "test_capped_at_cap": "good",
+          "test_first_delay_is_base": "weak",
+          "test_doubles_each_delay": "weak",
+          "test_zero_attempts_returns_empty_list": "weak",
+          "test_cap_equal_to_base": "weak"
+        }
+      },
+      {
+        "id": "retry_backoff__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "retry_backoff",
+        "import_error": false,
+        "labels": {
+          "test_one_attempt_returns_single_delay": "weak",
+          "test_delay_i_matches_formula_for_fractional_base": "good",
+          "test_uncapped_prefix_follows_base_doubling": "weak",
+          "test_large_cap_never_clamps_small_n": "weak",
+          "test_spec_example_five_attempts": "good",
+          "test_delay_exactly_reaching_cap_is_kept": "weak",
+          "test_delays_are_capped_once_doubling_would_exceed_cap": "weak",
+          "test_each_delay_doubles_previous_before_cap": "weak",
+          "test_cap_one_above_power_is_not_reached": "weak",
+          "test_cap_equal_to_base_zero_attempts": "weak",
+          "test_returns_a_list": "weak",
+          "test_first_delay_is_base": "weak",
+          "test_returns_exactly_n_delays_for_small_n": "weak",
+          "test_first_delay_never_exceeds_cap_when_cap_equals_base": "weak",
+          "test_returns_exactly_n_delays_for_large_n": "weak",
+          "test_zero_attempts_returns_empty_list": "weak",
+          "test_no_delay_exceeds_cap": "weak",
+          "test_non_integer_base_is_accepted": "weak",
+          "test_delay_i_matches_formula_for_integer_base": "weak",
+          "test_cap_just_above_base_clamps_second_delay": "good",
+          "test_cap_just_below_next_power_clamps_that_delay": "good",
+          "test_delays_stay_at_cap_after_saturation": "weak",
+          "test_cap_equal_to_base_gives_all_delays_equal_base": "weak"
+        }
+      },
+      {
+        "id": "retry_backoff__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "retry_backoff",
+        "import_error": false,
+        "labels": {
+          "test_uncapped_sequence_is_powers_of_two_times_base": "weak",
+          "test_one_attempt_returns_single_delay": "weak",
+          "test_empty_result_is_a_list": "weak",
+          "test_five_attempts_base_one_cap_ten": "good",
+          "test_fractional_base_and_cap": "weak",
+          "test_returns_a_list": "weak",
+          "test_first_delay_is_base": "weak",
+          "test_elements_are_numeric": "weak",
+          "test_each_delay_doubles_previous_while_below_cap": "weak",
+          "test_delay_matches_min_of_cap_and_base_times_power": "good",
+          "test_returns_exactly_n_delays_for_small_n": "weak",
+          "test_single_attempt_with_cap_equal_to_base": "weak",
+          "test_cap_equal_to_base_gives_base_for_every_attempt": "weak",
+          "test_delays_hold_at_cap_once_reached": "good",
+          "test_returns_exactly_n_delays_for_large_n": "weak",
+          "test_first_delay_is_base_when_attempts_is_large": "weak",
+          "test_zero_attempts_returns_empty_list": "weak",
+          "test_no_delay_exceeds_cap": "weak",
+          "test_cap_hit_exactly_at_a_power_of_two": "weak",
+          "test_small_fractional_base_is_accepted": "weak",
+          "test_cap_between_powers_clamps_the_value": "good"
+        }
+      },
+      {
+        "id": "semver_compare__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "semver_compare",
+        "import_error": false,
+        "labels": {
+          "test_prerelease_is_lower_than_release": "weak",
+          "test_equal_versions_return_zero": "weak",
+          "test_two_prereleases_of_same_version_are_equal": "weak",
+          "test_lower_major_returns_minus_one": "weak",
+          "test_patch_compared_as_number": "weak",
+          "test_minor_compared_as_number_not_string": "weak",
+          "test_major_takes_precedence_over_minor_and_patch": "weak",
+          "test_prerelease_of_higher_core_beats_release_of_lower_core": "weak",
+          "test_higher_major_returns_one": "weak",
+          "test_release_is_higher_than_prerelease": "weak"
+        }
+      },
+      {
+        "id": "semver_compare__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "semver_compare",
+        "import_error": false,
+        "labels": {
+          "test_prerelease_is_lower_than_release": "weak",
+          "test_equal_versions_return_zero": "weak",
+          "test_minor_compared_numerically_not_lexically": "weak",
+          "test_two_prereleases_of_same_version_are_equal": "weak",
+          "test_lower_major_returns_minus_one": "weak",
+          "test_patch_compared_numerically": "weak",
+          "test_swapping_arguments_negates_result": "weak",
+          "test_major_takes_precedence_over_minor_and_patch": "weak",
+          "test_prerelease_of_higher_core_beats_release_of_lower_core": "weak",
+          "test_higher_major_returns_one": "weak",
+          "test_release_is_higher_than_prerelease": "weak"
+        }
+      },
+      {
+        "id": "semver_compare__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "semver_compare",
+        "import_error": false,
+        "labels": {
+          "test_zero_is_lower_than_one": "weak",
+          "test_large_numbers_compare_numerically": "weak",
+          "test_prerelease_is_lower_than_release_of_same_core": "weak",
+          "test_prerelease_compared_with_itself_is_equal": "weak",
+          "test_prerelease_with_higher_major_is_higher_than_lower_release": "weak",
+          "test_release_is_higher_than_prerelease_of_same_core": "weak",
+          "test_minor_10_is_higher_than_minor_9": "weak",
+          "test_non_numeric_core_raises_value_error": "weak",
+          "test_returns_zero_when_equal": "weak",
+          "test_major_difference_dominates_minor": "weak",
+          "test_returns_int_result": "weak",
+          "test_major_10_is_higher_than_major_9": "weak",
+          "test_minor_difference_dominates_patch": "weak",
+          "test_returns_one_when_a_is_higher": "weak",
+          "test_major_prerelease_example": "weak",
+          "test_missing_component_raises_value_error": "weak",
+          "test_major_lower_with_higher_minor_is_lower": "weak",
+          "test_minor_9_is_lower_than_minor_10": "weak",
+          "test_prerelease_on_lower_core_with_numeric_gap": "weak",
+          "test_zero_versions_compare_equal": "weak",
+          "test_returns_minus_one_when_a_is_lower": "weak",
+          "test_minor_lower_with_higher_patch_is_lower": "weak",
+          "test_patch_10_is_higher_than_patch_9": "weak",
+          "test_prerelease_with_lower_major_is_lower_than_higher_release": "weak",
+          "test_prerelease_with_higher_minor_is_higher_than_lower_release": "weak",
+          "test_major_prerelease_reverse_example": "weak",
+          "test_prerelease_on_higher_core_is_higher_than_lower_release": "weak",
+          "test_result_is_antisymmetric": "weak",
+          "test_prerelease_on_lower_core_is_lower_than_higher_release": "weak",
+          "test_release_compared_with_itself_is_equal": "weak",
+          "test_major_difference_dominates_patch": "weak"
+        }
+      },
+      {
+        "id": "semver_compare__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "semver_compare",
+        "import_error": false,
+        "labels": {
+          "test_example_2_0_0_rc_1_is_higher_than_1_9_9": "weak",
+          "test_zero_is_lower_than_one": "weak",
+          "test_swapping_arguments_negates_result_lower": "weak",
+          "test_minor_difference_decides": "weak",
+          "test_example_1_0_0_rc_1_is_lower_than_1_0_0": "weak",
+          "test_example_1_10_0_is_higher_than_1_9_0": "weak",
+          "test_release_is_higher_than_pre_release_without_dot": "weak",
+          "test_left_to_right_minor_before_patch": "weak",
+          "test_pre_release_of_lower_minor_is_lower_than_higher_release": "weak",
+          "test_returns_zero_when_equal": "weak",
+          "test_minor_takes_precedence_over_patch": "weak",
+          "test_major_difference_decides": "weak",
+          "test_pre_release_tag_without_dot_is_pre_release": "weak",
+          "test_equal_pre_release_versions_return_zero": "weak",
+          "test_returns_one_when_a_is_higher": "weak",
+          "test_numeric_not_lexicographic_patch": "weak",
+          "test_pre_release_of_higher_patch_is_higher_than_lower_release": "weak",
+          "test_left_to_right_major_before_minor": "weak",
+          "test_zero_versions_compare_equal": "weak",
+          "test_returns_int_type": "weak",
+          "test_release_is_higher_than_same_pre_release": "weak",
+          "test_returns_minus_one_when_a_is_lower": "weak",
+          "test_swapping_arguments_negates_result_pre_release": "weak",
+          "test_numeric_not_lexicographic_major": "weak",
+          "test_pre_release_of_higher_major_is_higher_than_lower_release": "weak",
+          "test_example_1_9_0_is_lower_than_1_10_0": "weak",
+          "test_pre_release_tag_with_dot_is_pre_release": "weak",
+          "test_major_takes_precedence_over_minor_and_patch": "weak",
+          "test_example_1_9_9_is_lower_than_2_0_0_rc_1": "weak",
+          "test_pre_release_of_higher_minor_is_higher_than_lower_release": "weak",
+          "test_identical_nonzero_versions_equal": "weak",
+          "test_numeric_not_lexicographic_minor": "weak",
+          "test_pre_release_of_one_core_compared_with_release_of_another_core": "weak",
+          "test_pre_release_of_lower_patch_is_lower_than_higher_patch": "weak",
+          "test_pre_release_is_lower_than_same_release": "weak",
+          "test_patch_difference_decides": "weak",
+          "test_pre_release_versions_with_same_core_are_equal_to_each_other": "weak",
+          "test_example_1_0_0_is_higher_than_1_0_0_rc_1": "weak"
+        }
+      },
+      {
+        "id": "slugify__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "slugify",
+        "import_error": false,
+        "labels": {
+          "test_no_hyphen_at_either_end": "weak",
+          "test_exact_length_kept_whole": "weak",
+          "test_lowercases_and_hyphenates_spaces": "weak",
+          "test_truncates_and_drops_trailing_hyphen": "weak",
+          "test_result_never_exceeds_max_len": "weak",
+          "test_runs_of_punctuation_become_single_hyphen": "weak"
+        }
+      },
+      {
+        "id": "slugify__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "slugify",
+        "import_error": false,
+        "labels": {
+          "test_longer_slug_is_cut_to_max_len": "weak",
+          "test_no_hyphen_at_either_end": "weak",
+          "test_spec_example_truncated_without_trailing_hyphen": "weak",
+          "test_digits_are_kept": "weak",
+          "test_spec_example_exact_fit": "weak",
+          "test_cut_never_ends_with_hyphen": "weak",
+          "test_runs_of_other_characters_become_single_hyphen": "weak",
+          "test_lowercases_title": "weak",
+          "test_result_never_exceeds_max_len": "weak",
+          "test_exact_max_len_is_kept_whole": "weak"
+        }
+      },
+      {
+        "id": "slugify__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "slugify",
+        "import_error": false,
+        "labels": {
+          "test_non_ascii_letters_are_separators": "weak",
+          "test_no_leading_hyphen_from_leading_spaces": "weak",
+          "test_cut_landing_on_hyphen_drops_it": "weak",
+          "test_slug_of_exactly_max_len_is_kept_whole": "weak",
+          "test_no_trailing_hyphen_from_trailing_punctuation": "weak",
+          "test_existing_hyphens_collapse_to_single_hyphen": "weak",
+          "test_cut_on_hyphen_drops_it_in_short_limit": "weak",
+          "test_no_hyphen_at_either_end_when_both_ends_have_separators": "weak",
+          "test_hello_world_again_cut_at_twelve_drops_trailing_hyphen": "weak",
+          "test_mixed_case_title_is_lower_cased": "weak",
+          "test_result_never_longer_than_max_len": "weak",
+          "test_run_of_mixed_punctuation_becomes_single_hyphen": "weak",
+          "test_max_len_of_one_skips_leading_separators": "weak",
+          "test_cut_after_hyphen_with_one_more_character_keeps_it": "weak",
+          "test_slug_shorter_than_max_len_is_unchanged": "weak",
+          "test_hello_world_fits_exactly_at_eleven": "weak",
+          "test_no_result_ends_with_hyphen_when_cut": "weak",
+          "test_cut_just_before_hyphen_keeps_word": "weak",
+          "test_digits_are_kept": "weak",
+          "test_result_is_lower_cased": "weak",
+          "test_max_len_of_one_gives_first_character": "weak",
+          "test_empty_title_gives_empty_slug": "weak",
+          "test_title_with_no_letters_or_digits_gives_empty_slug": "weak",
+          "test_underscore_is_a_separator": "weak",
+          "test_cut_inside_second_word_keeps_partial_word": "weak",
+          "test_no_result_starts_with_hyphen_when_cut": "weak",
+          "test_slug_longer_than_max_len_is_cut": "weak",
+          "test_run_of_spaces_becomes_single_hyphen": "weak"
+        }
+      },
+      {
+        "id": "slugify__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "slugify",
+        "import_error": false,
+        "labels": {
+          "test_slug_of_exactly_max_len_is_kept_whole": "weak",
+          "test_run_of_mixed_separators_collapses_to_one_hyphen": "weak",
+          "test_example_title_fits_exactly_and_is_kept_whole": "weak",
+          "test_untruncated_slug_has_no_hyphen_at_either_end": "weak",
+          "test_title_of_only_separators_gives_empty_slug": "weak",
+          "test_cut_just_before_separator_keeps_word": "weak",
+          "test_upper_case_letters_become_lower_case": "weak",
+          "test_max_len_of_one_gives_one_character": "weak",
+          "test_mixed_case_is_lower_cased": "weak",
+          "test_leading_separators_are_removed": "weak",
+          "test_cut_at_separator_drops_trailing_hyphen": "weak",
+          "test_digits_are_kept": "weak",
+          "test_result_is_never_longer_than_max_len": "weak",
+          "test_cut_within_second_word_keeps_separator_free_prefix": "weak",
+          "test_cut_slug_never_starts_or_ends_with_hyphen": "weak",
+          "test_example_cut_slug_drops_trailing_hyphen": "weak",
+          "test_non_ascii_letter_is_a_separator": "weak",
+          "test_empty_title_gives_empty_slug": "weak",
+          "test_run_of_punctuation_becomes_single_hyphen": "weak",
+          "test_slug_one_over_max_len_is_cut": "weak",
+          "test_underscore_is_a_separator": "weak",
+          "test_long_title_is_cut_to_max_len": "weak",
+          "test_trailing_separators_are_removed": "weak"
+        }
+      },
+      {
+        "id": "vague_words__haiku_quick_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "vague_words",
+        "import_error": false,
+        "labels": {
+          "test_criterion_id_does_not_count_as_number": "weak",
+          "test_list_marker_does_not_count_as_number": "weak",
+          "test_date_does_not_count_as_number": "weak",
+          "test_vague_word_is_case_insensitive": "weak",
+          "test_vague_word_gets_one_warning": "weak",
+          "test_line_with_a_number_gives_no_warning": "weak",
+          "test_repeated_vague_word_flagged_once": "weak",
+          "test_warning_points_to_first_line_without_number": "weak"
+        }
+      },
+      {
+        "id": "vague_words__haiku_quick_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "vague_words",
+        "import_error": false,
+        "labels": {
+          "test_each_vague_word_warns_once_across_lines": "weak",
+          "test_date_does_not_count_as_a_number": "weak",
+          "test_criterion_id_does_not_count_as_a_number": "weak",
+          "test_line_with_a_real_number_gives_no_warning": "weak",
+          "test_vague_word_matched_case_insensitively_keeps_written_case": "weak",
+          "test_vague_word_gets_one_warning_on_first_unnumbered_line": "weak",
+          "test_list_marker_does_not_count_as_a_number": "weak"
+        }
+      },
+      {
+        "id": "vague_words__haiku_thorough_0",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "vague_words",
+        "import_error": false,
+        "labels": {
+          "test_criterion_id_does_not_count_as_number": "weak",
+          "test_warning_quotes_word_as_written": "weak",
+          "test_word_on_later_line_without_number_warns_there": "weak",
+          "test_each_vague_word_gives_one_warning": "weak",
+          "test_numbered_line_does_not_warn_but_next_unnumbered_line_does": "weak",
+          "test_same_word_twice_on_one_line_warns_once": "weak",
+          "test_number_later_on_same_line_suppresses_warning": "weak",
+          "test_line_with_real_number_gives_no_warning": "weak",
+          "test_text_without_vague_words_gives_no_warnings": "weak",
+          "test_vague_word_matched_in_mixed_case": "weak",
+          "test_list_marker_paren_does_not_count_as_number": "weak",
+          "test_dedupe_is_per_word": "weak",
+          "test_two_different_vague_words_on_one_line_each_warn": "weak",
+          "test_word_first_flagged_on_unnumbered_line_not_repeated_on_later_unnumbered_line": "weak",
+          "test_warning_names_first_line_without_number": "weak",
+          "test_vague_word_matched_in_title_case": "weak",
+          "test_vague_word_matched_in_upper_case": "weak",
+          "test_date_does_not_count_as_number": "weak",
+          "test_same_word_across_lines_warns_once_at_first_line": "weak",
+          "test_list_marker_with_real_number_still_suppresses": "weak",
+          "test_no_errors_for_vague_text_alone": "weak",
+          "test_empty_text_gives_no_warnings": "weak",
+          "test_list_marker_dot_does_not_count_as_number": "weak"
+        }
+      },
+      {
+        "id": "vague_words__haiku_thorough_1",
+        "corpus": "lodestar",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "vague_words",
+        "import_error": false,
+        "labels": {
+          "test_number_silences_every_vague_word_on_its_line": "weak",
+          "test_criterion_id_is_not_a_number": "weak",
+          "test_intuitive_is_flagged": "weak",
+          "test_two_different_words_on_one_line_each_warned": "weak",
+          "test_simple_is_flagged": "weak",
+          "test_efficient_is_flagged": "weak",
+          "test_scalable_is_flagged": "weak",
+          "test_reported_on_first_line_where_word_appears": "weak",
+          "test_all_caps_hyphenated_word_flagged_as_written": "weak",
+          "test_list_marker_paren_is_not_a_number": "weak",
+          "test_text_without_vague_words_gives_no_warning": "weak",
+          "test_line_with_real_number_gives_no_warning": "weak",
+          "test_fast_is_flagged": "weak",
+          "test_user_friendly_is_flagged": "weak",
+          "test_number_line_does_not_mark_word_as_seen": "weak",
+          "test_date_with_real_number_gives_no_warning": "weak",
+          "test_all_nine_words_each_warned_once_in_order": "weak",
+          "test_list_marker_with_real_number_gives_no_warning": "weak",
+          "test_uppercase_word_flagged_as_written": "weak",
+          "test_case_variants_of_one_word_give_one_warning": "weak",
+          "test_secure_is_flagged": "weak",
+          "test_mixed_case_word_flagged_as_written": "weak",
+          "test_number_on_another_line_does_not_silence": "weak",
+          "test_empty_text_gives_no_warning": "weak",
+          "test_criterion_id_with_real_number_gives_no_warning": "weak",
+          "test_number_on_earlier_line_does_not_silence_later_word": "broken",
+          "test_word_repeated_on_one_line_warned_once": "weak",
+          "test_robust_is_flagged": "weak",
+          "test_easy_is_flagged": "weak",
+          "test_word_repeated_on_later_lines_warned_once": "weak",
+          "test_list_marker_dot_is_not_a_number": "weak",
+          "test_date_is_not_a_number": "weak"
+        }
+      },
+      {
+        "id": "word_wrap__haiku_quick_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "word_wrap",
+        "import_error": false,
+        "labels": {
+          "test_example_from_spec": "good",
+          "test_greedy_fill_packs_words": "good",
+          "test_joined_lines_reproduce_text": "weak",
+          "test_lines_do_not_exceed_width": "weak",
+          "test_exact_width_line_is_kept": "good",
+          "test_width_one_puts_each_word_on_own_line": "weak",
+          "test_word_longer_than_width_gets_own_line": "weak",
+          "test_empty_text_gives_no_lines": "weak"
+        }
+      },
+      {
+        "id": "word_wrap__haiku_quick_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "word_wrap",
+        "import_error": false,
+        "labels": {
+          "test_example_keeps_exact_width_line": "good",
+          "test_joining_lines_gives_back_text": "weak",
+          "test_exact_width_line_is_kept": "good",
+          "test_lines_respect_width": "weak",
+          "test_word_moves_to_next_line_on_overflow": "weak",
+          "test_words_added_greedily_while_they_fit": "good",
+          "test_overlong_word_gets_its_own_line": "weak"
+        }
+      },
+      {
+        "id": "word_wrap__haiku_thorough_0",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "word_wrap",
+        "import_error": false,
+        "labels": {
+          "test_overlong_word_in_middle_gets_its_own_line": "weak",
+          "test_overlong_line_is_a_single_word_longer_than_width": "weak",
+          "test_line_of_exactly_width_is_kept_on_one_line": "good",
+          "test_every_line_within_width_unless_single_word": "weak",
+          "test_line_of_exactly_width_is_kept_when_text_is_one_line": "good",
+          "test_word_joins_current_line_when_it_fits_with_room_to_spare": "good",
+          "test_word_longer_than_width_sits_alone_on_its_line": "weak",
+          "test_short_words_packed_before_long_word_forces_break": "weak",
+          "test_join_restores_text_for_documented_example": "weak",
+          "test_join_restores_text_for_every_sample_and_width": "weak",
+          "test_empty_text_gives_no_lines": "weak",
+          "test_width_one_on_two_words": "weak",
+          "test_line_of_exactly_width_is_kept_in_multi_line_wrap": "good",
+          "test_every_line_break_is_forced_by_the_next_word": "weak",
+          "test_word_starts_new_line_when_it_does_not_fit": "weak",
+          "test_single_overlong_word_is_returned_unchanged": "weak",
+          "test_width_one_gives_one_word_per_line": "weak",
+          "test_single_short_word_stays_on_one_line": "weak",
+          "test_no_line_has_leading_or_trailing_space_or_is_empty": "weak",
+          "test_returns_a_list_of_strings": "weak",
+          "test_width_larger_than_text_keeps_single_line": "weak",
+          "test_packs_as_many_words_as_fit_on_each_line": "good",
+          "test_word_joins_current_line_when_it_fits": "good",
+          "test_one_character_over_width_breaks_line": "weak",
+          "test_word_fitting_exactly_at_width_after_space_is_kept": "good",
+          "test_word_equal_to_width_is_not_treated_as_overlong": "weak"
+        }
+      },
+      {
+        "id": "word_wrap__haiku_thorough_1",
+        "corpus": "synthetic",
+        "writer": "haiku",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "word_wrap",
+        "import_error": false,
+        "labels": {
+          "test_single_word_text_returns_one_line": "weak",
+          "test_line_of_exactly_width_is_kept": "good",
+          "test_width_one_places_each_word_on_its_own_line": "weak",
+          "test_empty_text_returns_no_lines": "weak",
+          "test_join_round_trip_with_long_words": "weak",
+          "test_long_word_at_start_of_text_gets_its_own_line": "weak",
+          "test_long_word_at_end_of_text_gets_its_own_line": "weak",
+          "test_word_is_added_when_line_stays_within_width": "broken",
+          "test_exact_width_on_multiword_line_is_kept": "good",
+          "test_short_word_fills_remaining_space": "good",
+          "test_example_from_behaviour": "good",
+          "test_long_word_in_middle_gets_its_own_line": "weak",
+          "test_no_line_exceeds_width_for_normal_words": "broken",
+          "test_greedy_invariants_hold_for_sample_text": "good",
+          "test_words_are_packed_greedily": "good",
+          "test_join_round_trip_across_widths": "weak",
+          "test_overlong_line_is_only_a_single_word": "weak",
+          "test_one_less_than_width_forces_break": "weak",
+          "test_several_long_words_each_get_their_own_line": "weak",
+          "test_one_over_width_forces_break": "weak",
+          "test_width_one_is_accepted": "weak",
+          "test_all_clauses_for_several_texts": "good",
+          "test_word_exactly_width_is_not_overlong": "weak",
+          "test_word_is_not_added_when_line_would_exceed_width": "good",
+          "test_width_one_with_single_character_words_packs_nothing": "weak",
+          "test_join_round_trip_for_example_text": "weak"
+        }
+      },
+      {
+        "id": "backlog_close__sonnet_quick_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "backlog_close",
+        "import_error": false,
+        "labels": {
+          "test_no_file_returns_empty": "weak",
+          "test_empty_comment_ignored": "weak",
+          "test_dangling_symlink": "weak",
+          "test_undecided_items_returned": "weak",
+          "test_unreadable_backlog_directory": "weak",
+          "test_tag_not_at_end_does_not_decide": "weak",
+          "test_sub_items_under_decided_item_not_returned": "weak",
+          "test_html_comment_returned": "weak"
+        }
+      },
+      {
+        "id": "backlog_close__sonnet_quick_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "backlog_close",
+        "import_error": false,
+        "labels": {
+          "test_no_file_returns_empty": "weak",
+          "test_subitems_under_decided_not_returned": "weak",
+          "test_empty_comment_ignored": "weak",
+          "test_all_tags_decide": "weak",
+          "test_tag_in_middle_or_start_does_not_decide": "weak",
+          "test_undecided_items_returned": "weak",
+          "test_unreadable_backlog_directory": "weak",
+          "test_dangling_symlink": "weak",
+          "test_html_comment_returned": "weak"
+        }
+      },
+      {
+        "id": "backlog_close__sonnet_thorough_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "backlog_close",
+        "import_error": false,
+        "labels": {
+          "test_multiline_comment_returned": "weak",
+          "test_other_markers_decided": "weak",
+          "test_dropped_tag_at_end_decides": "weak",
+          "test_comment_alongside_items": "weak",
+          "test_next_top_level_after_decided_parent_still_checked": "weak",
+          "test_no_backlog_file_returns_empty": "weak",
+          "test_dangling_symlink": "weak",
+          "test_done_tag_at_end_decides": "weak",
+          "test_comment_with_decided_item_only": "weak",
+          "test_mixed_only_undecided_returned": "weak",
+          "test_directory_named_backlog": "weak",
+          "test_decided_subitem_does_not_decide_parent": "weak",
+          "test_other_markers": "weak",
+          "test_empty_comment_ignored": "weak",
+          "test_undecided_items_are_returned": "weak",
+          "test_comment_text_returned_with_prefix": "weak",
+          "test_tag_in_middle_does_not_decide": "weak",
+          "test_unreadable_is_never_empty": "weak",
+          "test_subitems_under_undecided_not_returned_separately": "weak",
+          "test_kept_tag_at_end_decides": "weak",
+          "test_tag_with_trailing_whitespace_decides": "weak",
+          "test_subitems_under_decided_not_returned": "weak",
+          "test_tag_at_start_does_not_decide": "weak",
+          "test_kept_tag_in_middle_does_not_decide": "weak",
+          "test_indented_lines_under_decided_not_returned": "weak"
+        }
+      },
+      {
+        "id": "backlog_close__sonnet_thorough_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "backlog_close",
+        "import_error": false,
+        "labels": {
+          "test_multiline_comment": "weak",
+          "test_other_markers_decided": "weak",
+          "test_tab_indented_sub_item": "weak",
+          "test_subitem_not_returned_separately": "weak",
+          "test_comment_text_returned": "weak",
+          "test_subitems_of_decided_not_returned": "weak",
+          "test_multiple_comments": "weak",
+          "test_no_file_returns_empty": "weak",
+          "test_dropped_tag_decides": "weak",
+          "test_item_after_decided_with_subitems": "weak",
+          "test_item_inside_comment_not_returned_as_item": "weak",
+          "test_trailing_whitespace_after_tag": "weak",
+          "test_other_markers": "weak",
+          "test_comment_plus_items": "weak",
+          "test_subitem_decided_but_parent_not": "weak",
+          "test_empty_comment_ignored": "weak",
+          "test_done_tag_decides": "weak",
+          "test_tag_in_middle_does_not_decide": "weak",
+          "test_dangling_symlink_gives_pending_entry": "weak",
+          "test_kept_tag_decides": "weak",
+          "test_tag_at_start_does_not_decide": "weak",
+          "test_mixed": "weak",
+          "test_directory_gives_pending_entry": "weak",
+          "test_untagged_items_returned": "weak",
+          "test_empty_file_is_empty": "weak",
+          "test_indented_lines_under_decided_not_returned": "weak"
+        }
+      },
+      {
+        "id": "dedupe_ordered__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "dedupe_ordered",
+        "import_error": true,
+        "labels": {
+          "test_example": "broken",
+          "test_adjacent_repeats": "broken",
+          "test_no_repeats": "broken",
+          "test_all_same": "broken",
+          "test_non_adjacent_repeats": "broken",
+          "test_empty": "broken",
+          "test_does_not_mutate_input": "broken",
+          "test_strings_and_tuples": "broken"
+        }
+      },
+      {
+        "id": "dedupe_ordered__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "dedupe_ordered",
+        "import_error": false,
+        "labels": {
+          "test_non_adjacent_duplicates": "good",
+          "test_example": "good",
+          "test_order_not_sorted": "good",
+          "test_strings_and_tuples": "weak",
+          "test_returns_list": "weak",
+          "test_adjacent_duplicates": "weak",
+          "test_all_same": "weak",
+          "test_does_not_mutate_input": "weak",
+          "test_empty": "weak",
+          "test_no_duplicates": "weak"
+        }
+      },
+      {
+        "id": "dedupe_ordered__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "dedupe_ordered",
+        "import_error": false,
+        "labels": {
+          "test_repeat_at_end": "weak",
+          "test_returns_list": "weak",
+          "test_large_list": "weak",
+          "test_first_appearance_order_not_sorted": "good",
+          "test_spec_example": "good",
+          "test_empty": "weak",
+          "test_frozensets": "good",
+          "test_no_repeats_unchanged": "weak",
+          "test_strings": "good",
+          "test_equal_int_and_float_treated_same": "weak",
+          "test_single_item": "weak",
+          "test_non_adjacent_repeats": "weak",
+          "test_returns_new_list": "weak",
+          "test_repeat_at_start_and_end": "good",
+          "test_descending_order_preserved": "good",
+          "test_repeat_far_apart": "good",
+          "test_generator_input": "weak",
+          "test_first_occurrence_kept_not_last": "good",
+          "test_adjacent_repeats": "weak",
+          "test_all_same": "weak",
+          "test_each_distinct_exactly_once": "weak",
+          "test_none_items": "weak",
+          "test_input_not_mutated": "weak",
+          "test_two_equal_items": "weak",
+          "test_tuples": "weak",
+          "test_mixed_hashable_types": "weak"
+        }
+      },
+      {
+        "id": "dedupe_ordered__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "dedupe_ordered",
+        "import_error": false,
+        "labels": {
+          "test_repeat_at_end_only": "weak",
+          "test_returns_list": "weak",
+          "test_each_exactly_once": "weak",
+          "test_first_appearance_order_not_sorted": "weak",
+          "test_spec_example": "good",
+          "test_empty": "weak",
+          "test_frozensets": "good",
+          "test_does_not_mutate_input": "weak",
+          "test_order_not_by_frequency": "weak",
+          "test_mixed_types": "weak",
+          "test_strings": "good",
+          "test_no_duplicates_unchanged": "weak",
+          "test_single_item": "weak",
+          "test_non_adjacent_repeats": "weak",
+          "test_repeat_at_start_and_end": "good",
+          "test_large_input": "weak",
+          "test_equal_values_across_numeric_types": "weak",
+          "test_repeat_far_apart": "weak",
+          "test_mixed_adjacent_and_nonadjacent": "weak",
+          "test_adjacent_repeats": "weak",
+          "test_all_same": "weak",
+          "test_two_items_same": "weak",
+          "test_none_items": "weak",
+          "test_tuples": "weak",
+          "test_order_not_by_last_appearance": "weak"
+        }
+      },
+      {
+        "id": "folder_name__sonnet_quick_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "folder_name",
+        "import_error": false,
+        "labels": {
+          "test_safe_branch_unchanged": "weak",
+          "test_only_allowed_characters": "weak",
+          "test_slash_and_dash_differ": "weak",
+          "test_other_replaced_char_collisions": "weak",
+          "test_distinct_unsafe_branches_differ": "weak",
+          "test_deterministic": "weak"
+        }
+      },
+      {
+        "id": "folder_name__sonnet_quick_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "folder_name",
+        "import_error": false,
+        "labels": {
+          "test_only_allowed_chars": "weak",
+          "test_safe_names_unchanged": "weak",
+          "test_distinct_unsafe_branches_differ": "weak",
+          "test_deterministic": "weak",
+          "test_other_chars_vs_dash_differ": "weak",
+          "test_slash_vs_dash_differ": "weak"
+        }
+      },
+      {
+        "id": "folder_name__sonnet_thorough_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "folder_name",
+        "import_error": false,
+        "labels": {
+          "test_only_allowed_characters": "weak",
+          "test_different_separators_same_spelling": "weak",
+          "test_deterministic": "weak",
+          "test_slash_vs_dash_example": "weak",
+          "test_result_non_empty": "weak",
+          "test_slash_vs_dash_one_is_unchanged": "weak",
+          "test_each_single_allowed_char_unchanged": "weak",
+          "test_result_is_string": "weak",
+          "test_multiple_slash_variants": "weak",
+          "test_only_disallowed_characters_still_valid": "weak",
+          "test_changed_branch_differs_from_its_spelling": "weak",
+          "test_distinct_branches_distinct_folders": "weak",
+          "test_non_ascii_vs_replacement": "weak",
+          "test_collision_against_prefix_of_other_changed_name": "weak",
+          "test_leading_trailing_slash_vs_dash": "weak",
+          "test_run_of_slashes_vs_dash": "weak",
+          "test_never_contains_slash": "weak",
+          "test_plain_names_unchanged": "weak",
+          "test_every_allowed_character_kept": "weak"
+        }
+      },
+      {
+        "id": "folder_name__sonnet_thorough_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "folder_name",
+        "import_error": false,
+        "labels": {
+          "test_non_ascii_distinct": "weak",
+          "test_different_special_branches_same_replacement": "weak",
+          "test_slash_vs_dash": "weak",
+          "test_long_allowed_name_unchanged": "weak",
+          "test_each_allowed_character_class": "weak",
+          "test_runs_of_special_chars": "weak",
+          "test_deterministic": "weak",
+          "test_nested_slashes_no_slash": "weak",
+          "test_space_vs_dash": "weak",
+          "test_returns_string": "weak",
+          "test_various_branches_only_allowed_chars": "weak",
+          "test_simple_names_unchanged": "weak",
+          "test_leading_trailing_special": "weak",
+          "test_replacement_spelling_with_dash_collision": "weak",
+          "test_other_chars_vs_dash": "weak",
+          "test_slash_branch_has_no_slash": "weak",
+          "test_all_distinct_over_set": "weak"
+        }
+      },
+      {
+        "id": "merge_intervals__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "merge_intervals",
+        "import_error": false,
+        "labels": {
+          "test_random_properties": "good",
+          "test_touching_merge": "weak",
+          "test_adjacent_integers_stay_apart": "weak",
+          "test_single": "weak",
+          "test_contained": "weak",
+          "test_unsorted_input": "weak",
+          "test_empty": "weak",
+          "test_gap_stays_apart": "weak",
+          "test_duplicates_and_points": "weak",
+          "test_negative_numbers": "weak",
+          "test_overlap": "weak",
+          "test_chain_merge": "weak"
+        }
+      },
+      {
+        "id": "merge_intervals__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "merge_intervals",
+        "import_error": false,
+        "labels": {
+          "test_duplicates": "weak",
+          "test_touching_merge": "weak",
+          "test_adjacent_integers_stay_apart": "weak",
+          "test_single": "weak",
+          "test_contained": "weak",
+          "test_unsorted_input": "weak",
+          "test_same_start_different_end": "weak",
+          "test_point_intervals": "weak",
+          "test_empty": "weak",
+          "test_input_not_mutated": "weak",
+          "test_result_invariants": "weak",
+          "test_negative_numbers": "weak",
+          "test_overlap": "weak"
+        }
+      },
+      {
+        "id": "merge_intervals__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "merge_intervals",
+        "import_error": false,
+        "labels": {
+          "test_later_interval_bridges_earlier_ones": "weak",
+          "test_touching_merge": "weak",
+          "test_negative_gap": "weak",
+          "test_adjacent_integers_not_overlapping_stay_apart": "weak",
+          "test_contained": "weak",
+          "test_touching_reverse_order": "weak",
+          "test_empty": "weak",
+          "test_gap_stays_apart": "weak",
+          "test_negative_numbers": "weak",
+          "test_input_not_required_mutated": "weak",
+          "test_overlap_merges": "weak",
+          "test_random_properties": "good",
+          "test_single": "weak",
+          "test_identical_duplicates": "weak",
+          "test_contained_listed_after": "weak",
+          "test_returns_list_of_tuples": "weak",
+          "test_unsorted_input_sorted_output": "weak",
+          "test_same_start_different_end": "weak",
+          "test_single_point": "weak",
+          "test_point_touching": "weak",
+          "test_chain_merges_all": "weak",
+          "test_input_order_irrelevant": "weak",
+          "test_points_apart": "weak"
+        }
+      },
+      {
+        "id": "merge_intervals__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "merge_intervals",
+        "import_error": false,
+        "labels": {
+          "test_touching_merge": "weak",
+          "test_does_not_require_sorted_by_end": "weak",
+          "test_result_is_list_of_tuples": "weak",
+          "test_large_values": "weak",
+          "test_negative_gap": "weak",
+          "test_random_order_independent": "weak",
+          "test_adjacent_integers_not_overlapping_stay_apart": "weak",
+          "test_contained": "weak",
+          "test_touching_reverse_order": "weak",
+          "test_empty": "weak",
+          "test_gap_stays_apart": "weak",
+          "test_negative_numbers": "weak",
+          "test_same_end": "weak",
+          "test_equal_points_merge": "weak",
+          "test_random_properties": "good",
+          "test_single": "weak",
+          "test_identical_duplicates": "weak",
+          "test_idempotent": "weak",
+          "test_contained_reverse": "weak",
+          "test_one_bridges_many": "good",
+          "test_unsorted_input_sorted_output": "weak",
+          "test_same_start_different_end": "weak",
+          "test_point_touching_interval": "weak",
+          "test_separate_points": "weak",
+          "test_single_point": "weak",
+          "test_input_not_mutated": "weak",
+          "test_mixed_merge_and_gaps": "weak",
+          "test_point_inside_interval": "weak",
+          "test_chain_of_touching": "weak",
+          "test_overlap": "weak"
+        }
+      },
+      {
+        "id": "money_round__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "money_round",
+        "import_error": false,
+        "labels": {
+          "test_clamps_to_high": "weak",
+          "test_rounds_down_below_half": "weak",
+          "test_rounding_then_clamp": "weak",
+          "test_rounds_half_away_from_zero_negative": "good",
+          "test_rounds_half_up_another": "good",
+          "test_clamps_to_low": "weak",
+          "test_rounds_half_up_positive": "good",
+          "test_bounds_equal": "weak",
+          "test_integer_amount_has_two_places": "weak"
+        }
+      },
+      {
+        "id": "money_round__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "money_round",
+        "import_error": false,
+        "labels": {
+          "test_rounds_down_below_half": "weak",
+          "test_clamp_high": "weak",
+          "test_round_then_clamp": "weak",
+          "test_rounds_half_up": "good",
+          "test_bounds_with_fewer_decimals": "weak",
+          "test_within_bounds_unchanged": "weak",
+          "test_negative_half_away_from_zero": "good",
+          "test_clamp_low": "weak",
+          "test_two_decimal_places": "weak"
+        }
+      },
+      {
+        "id": "money_round__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "money_round",
+        "import_error": false,
+        "labels": {
+          "test_rounding_up_lands_exactly_on_high": "weak",
+          "test_half_rounds_up_example_0_125": "good",
+          "test_even_digit_halves_also_away_from_zero": "good",
+          "test_equal_to_high": "weak",
+          "test_below_low_clamped": "weak",
+          "test_negative_half_one_cent": "good",
+          "test_already_cents_unchanged": "weak",
+          "test_above_half_rounds_up": "weak",
+          "test_within_range_result_two_places": "weak",
+          "test_above_high_clamped": "weak",
+          "test_half_rounds_up_example_2_665": "good",
+          "test_clamped_to_low_has_two_places": "weak",
+          "test_large_value_in_range": "good",
+          "test_negative_bounds": "good",
+          "test_negative_rounding_away_then_clamp_low": "weak",
+          "test_equal_to_low": "weak",
+          "test_clamp_applies_after_rounding_up_to_high": "weak",
+          "test_integer_amount_has_two_places": "weak",
+          "test_just_below_low_before_rounding_is_rounded_then_clamped": "weak",
+          "test_rounding_brings_value_into_range_at_low": "weak",
+          "test_negative_half_lands_on_low": "weak",
+          "test_clamped_to_high_has_two_places": "weak",
+          "test_bounds_with_fewer_places_give_two_places": "weak",
+          "test_below_half_rounds_down": "weak",
+          "test_low_equals_high": "weak",
+          "test_just_below_half_with_many_digits": "weak",
+          "test_negative_half_rounds_away_from_zero": "good",
+          "test_one_decimal_place_amount": "weak",
+          "test_returns_decimal": "weak",
+          "test_rounding_pushes_above_high_then_clamped": "weak",
+          "test_inside_range_not_changed": "weak",
+          "test_zero": "weak"
+        }
+      },
+      {
+        "id": "money_round__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "money_round",
+        "import_error": false,
+        "labels": {
+          "test_rounded_input": "weak",
+          "test_one_decimal_input": "weak",
+          "test_negative_below_half_rounds_toward_zero": "weak",
+          "test_half_rounds_up_example_0125": "good",
+          "test_bounds_inclusive_via_rounding_to_low": "weak",
+          "test_rounded_value_just_inside_low": "weak",
+          "test_equal_to_high": "weak",
+          "test_half_with_carry": "weak",
+          "test_below_low_clamped": "weak",
+          "test_just_below_low_after_rounding": "weak",
+          "test_already_cents_unchanged": "weak",
+          "test_high_exponent_input": "weak",
+          "test_above_half_rounds_up": "weak",
+          "test_rounding_negative_then_clamp": "weak",
+          "test_integer_input_has_two_places": "weak",
+          "test_half_rounds_up_example_2665": "good",
+          "test_above_high_clamped": "weak",
+          "test_negative_half_2665": "good",
+          "test_bounds_with_fewer_places_still_two_places": "weak",
+          "test_clamped_to_low_has_two_places": "weak",
+          "test_clamp_applies_after_rounding_not_before": "weak",
+          "test_negative_bounds": "weak",
+          "test_half_at_zero_cents": "good",
+          "test_equal_to_low": "weak",
+          "test_many_digits": "weak",
+          "test_bounds_inclusive_via_rounding_to_high": "weak",
+          "test_within_range_unchanged": "weak",
+          "test_negative_above_half": "weak",
+          "test_clamped_to_high_has_two_places": "weak",
+          "test_below_half_rounds_down": "weak",
+          "test_just_above_high_after_rounding": "weak",
+          "test_low_equals_high": "weak",
+          "test_negative_half_rounds_away_from_zero": "good",
+          "test_zero_has_two_places": "weak",
+          "test_small_value_rounds_to_zero": "weak"
+        }
+      },
+      {
+        "id": "page_slice__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "page_slice",
+        "import_error": false,
+        "labels": {
+          "test_last_page_shorter": "good",
+          "test_page_past_end": "weak",
+          "test_first_page": "weak",
+          "test_page_just_past_exact_end": "weak",
+          "test_page_far_past_end": "weak",
+          "test_middle_page": "weak",
+          "test_per_page_one": "weak",
+          "test_zero_total": "weak",
+          "test_exact_last_page": "weak",
+          "test_per_page_larger_than_total": "good",
+          "test_zero_total_later_page": "weak"
+        }
+      },
+      {
+        "id": "page_slice__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "page_slice",
+        "import_error": false,
+        "labels": {
+          "test_last_page_shorter": "good",
+          "test_first_page": "weak",
+          "test_page_past_end_is_empty": "weak",
+          "test_exact_multiple_last_page": "weak",
+          "test_exact_multiple_past_end": "weak",
+          "test_middle_page": "weak",
+          "test_per_page_one": "weak",
+          "test_zero_total": "weak",
+          "test_far_past_end": "weak",
+          "test_per_page_larger_than_total": "good"
+        }
+      },
+      {
+        "id": "page_slice__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "page_slice",
+        "import_error": false,
+        "labels": {
+          "test_total_exact_multiple_last_page_full": "weak",
+          "test_total_one_less_than_boundary": "good",
+          "test_start_equals_total_exactly": "weak",
+          "test_total_zero_first_page": "weak",
+          "test_formula_over_grid": "good",
+          "test_total_zero_later_page": "weak",
+          "test_total_one": "good",
+          "test_returns_tuple_of_two": "weak",
+          "test_last_page_shorter": "good",
+          "test_middle_page_full": "weak",
+          "test_page_past_end": "weak",
+          "test_total_exact_multiple_next_page_empty": "weak",
+          "test_page_just_past_end_start_clamped": "weak",
+          "test_total_less_than_per_page_page2": "weak",
+          "test_total_one_more_than_boundary": "good",
+          "test_page_far_past_end": "weak",
+          "test_first_page_full": "weak",
+          "test_total_less_than_per_page": "good",
+          "test_per_page_one": "good",
+          "test_pages_cover_all_results_contiguously": "good",
+          "test_per_page_larger_than_total_and_huge": "good"
+        }
+      },
+      {
+        "id": "page_slice__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "page_slice",
+        "import_error": false,
+        "labels": {
+          "test_start_never_exceeds_stop_or_total": "weak",
+          "test_total_exact_multiple_last_page_full": "weak",
+          "test_last_page_one_element": "good",
+          "test_spec_example_last_short_page": "good",
+          "test_total_zero_first_page": "weak",
+          "test_pages_cover_all_items_contiguously": "good",
+          "test_formula_over_grid": "good",
+          "test_total_zero_later_page": "weak",
+          "test_returns_tuple_of_two": "weak",
+          "test_per_page_equals_total": "good",
+          "test_total_one_first_page": "good",
+          "test_middle_page_full": "weak",
+          "test_total_exact_multiple_next_page_empty": "weak",
+          "test_page_just_past_end_not_multiple": "weak",
+          "test_last_page_one_short_of_full": "good",
+          "test_page_far_past_end": "weak",
+          "test_first_page_full": "weak",
+          "test_per_page_one": "good",
+          "test_total_one_second_page": "weak",
+          "test_per_page_larger_than_total": "good"
+        }
+      },
+      {
+        "id": "parse_duration__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "parse_duration",
+        "import_error": false,
+        "labels": {
+          "test_repeated_units_summed": "weak",
+          "test_hours_only": "weak",
+          "test_hour_and_second": "good",
+          "test_minutes_only": "weak",
+          "test_multi_digit_numbers": "weak",
+          "test_hour_and_minutes": "good",
+          "test_all_units": "good",
+          "test_seconds_only": "weak",
+          "test_returns_int": "weak"
+        }
+      },
+      {
+        "id": "parse_duration__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "parse_duration",
+        "import_error": false,
+        "labels": {
+          "test_repeated_units_summed": "weak",
+          "test_hours_only": "weak",
+          "test_hours_and_minutes": "good",
+          "test_minutes_only": "weak",
+          "test_multi_digit_numbers": "weak",
+          "test_all_units": "good",
+          "test_hours_and_seconds": "good",
+          "test_seconds_only": "weak",
+          "test_returns_int": "weak"
+        }
+      },
+      {
+        "id": "parse_duration__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "parse_duration",
+        "import_error": false,
+        "labels": {
+          "test_one_second": "weak",
+          "test_hour_and_second": "good",
+          "test_negative": "weak",
+          "test_no_number": "weak",
+          "test_all_three_units": "good",
+          "test_returns_int": "weak",
+          "test_returns_int_for_zero": "weak",
+          "test_empty": "weak",
+          "test_sum_is_over_all_groups": "weak",
+          "test_trailing_garbage": "weak",
+          "test_no_unit": "weak",
+          "test_garbage_between_groups": "weak",
+          "test_one_hour": "weak",
+          "test_minutes_and_seconds": "weak",
+          "test_hour_and_minutes": "good",
+          "test_larger_values": "good",
+          "test_one_minute": "weak",
+          "test_unknown_unit": "weak",
+          "test_multi_digit_number": "weak",
+          "test_zero": "weak"
+        }
+      },
+      {
+        "id": "parse_duration__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "parse_duration",
+        "import_error": false,
+        "labels": {
+          "test_repeated_unit_groups_are_summed": "weak",
+          "test_hour_and_second": "good",
+          "test_unordered_units": "good",
+          "test_all_three_units": "good",
+          "test_returns_int": "weak",
+          "test_returns_int_for_zero": "weak",
+          "test_multi_digit_seconds": "weak",
+          "test_large_number": "weak",
+          "test_second_is_1": "weak",
+          "test_returns_int_for_single_group": "weak",
+          "test_minute_is_60": "weak",
+          "test_multi_digit_hours": "weak",
+          "test_hour_is_3600": "weak",
+          "test_minutes_only": "weak",
+          "test_minutes_and_seconds": "weak",
+          "test_hour_and_minutes": "good",
+          "test_seconds_only": "weak",
+          "test_hours_only": "weak",
+          "test_zero_value": "weak",
+          "test_sum_over_groups_with_large_values": "good",
+          "test_multi_digit_minutes": "weak",
+          "test_zero_groups_sum": "weak",
+          "test_hours_and_seconds_skipping_minutes": "good"
+        }
+      },
+      {
+        "id": "placeholder_lint__sonnet_quick_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "placeholder_lint",
+        "import_error": true,
+        "labels": {}
+      },
+      {
+        "id": "placeholder_lint__sonnet_quick_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "placeholder_lint",
+        "import_error": true,
+        "labels": {}
+      },
+      {
+        "id": "placeholder_lint__sonnet_thorough_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "placeholder_lint",
+        "import_error": true,
+        "labels": {}
+      },
+      {
+        "id": "placeholder_lint__sonnet_thorough_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "placeholder_lint",
+        "import_error": true,
+        "labels": {}
+      },
+      {
+        "id": "rate_limit__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "rate_limit",
+        "import_error": false,
+        "labels": {
+          "test_under_limit_allowed": "weak",
+          "test_mixed_old_and_recent": "good",
+          "test_request_at_now_counted": "weak",
+          "test_request_exactly_window_old_not_counted": "weak",
+          "test_at_limit_refused": "weak",
+          "test_empty_history_allowed": "weak",
+          "test_over_limit_refused": "weak",
+          "test_request_just_inside_window_counted": "weak",
+          "test_old_requests_ignored": "weak",
+          "test_limit_one_with_one_recent_refused": "weak",
+          "test_unsorted_timestamps": "weak"
+        }
+      },
+      {
+        "id": "rate_limit__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "rate_limit",
+        "import_error": false,
+        "labels": {
+          "test_under_limit_allowed": "weak",
+          "test_mixed_old_and_recent": "weak",
+          "test_limit_one_boundary": "weak",
+          "test_request_at_now_counted": "weak",
+          "test_request_exactly_window_old_not_counted": "weak",
+          "test_at_limit_refused": "weak",
+          "test_empty_history_allowed": "weak",
+          "test_float_window": "good",
+          "test_over_limit_refused": "weak",
+          "test_request_just_inside_window_counted": "weak",
+          "test_old_requests_ignored": "weak",
+          "test_unsorted_timestamps": "weak"
+        }
+      },
+      {
+        "id": "rate_limit__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "rate_limit",
+        "import_error": false,
+        "labels": {
+          "test_boundary_one_expired_frees_slot": "weak",
+          "test_request_just_outside_window_not_counted": "weak",
+          "test_limit_one_with_one_recent": "weak",
+          "test_request_at_now_counted": "weak",
+          "test_limit_one_with_one_old": "weak",
+          "test_larger_window_includes_older": "weak",
+          "test_window_boundary_larger": "good",
+          "test_duplicate_timestamps_each_count": "weak",
+          "test_request_just_inside_window_counted": "weak",
+          "test_old_requests_ignored": "weak",
+          "test_above_limit_refused": "weak",
+          "test_mix_old_and_recent": "weak",
+          "test_returns_bool_false": "weak",
+          "test_accepts_tuple": "weak",
+          "test_limit_one_less_than_count_boundary": "weak",
+          "test_request_exactly_window_old_not_counted": "weak",
+          "test_exactly_limit_refused": "weak",
+          "test_boundary_all_at_window_age": "weak",
+          "test_returns_bool_true": "weak",
+          "test_limit_one_with_none": "weak",
+          "test_float_window": "good",
+          "test_no_requests_allowed": "weak",
+          "test_float_times": "good",
+          "test_full_limit_with_oldest_at_boundary": "good",
+          "test_unsorted_timestamps": "weak",
+          "test_below_limit_allowed": "weak"
+        }
+      },
+      {
+        "id": "rate_limit__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "rate_limit",
+        "import_error": false,
+        "labels": {
+          "test_limit_one_with_one_recent_request": "weak",
+          "test_duplicate_timestamps_each_counted": "weak",
+          "test_request_just_outside_window_not_counted": "weak",
+          "test_future_timestamps_not_counted": "weak",
+          "test_boundary_request_does_not_count_toward_limit": "weak",
+          "test_oldest_expires_exactly_at_window": "good",
+          "test_request_just_inside_window_counted": "weak",
+          "test_old_and_recent_mixed": "weak",
+          "test_becomes_allowed_as_window_slides": "broken",
+          "test_old_requests_ignored": "weak",
+          "test_returns_bool_false": "weak",
+          "test_accepts_tuple": "weak",
+          "test_fractional_window": "good",
+          "test_no_earlier_requests_allowed": "weak",
+          "test_fewer_than_limit_allowed": "weak",
+          "test_request_exactly_window_old_not_counted": "weak",
+          "test_boundary_ignored_but_limit_reached_by_others": "weak",
+          "test_all_expire": "weak",
+          "test_exactly_limit_refused": "weak",
+          "test_request_exactly_at_now_counted": "weak",
+          "test_returns_bool_true": "weak",
+          "test_float_boundary": "good",
+          "test_more_than_limit_refused": "weak",
+          "test_limit_one_with_no_requests": "weak",
+          "test_large_limit": "weak",
+          "test_unsorted_timestamps": "weak"
+        }
+      },
+      {
+        "id": "reserved_path__sonnet_quick_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "reserved_path",
+        "import_error": false,
+        "labels": {
+          "test_symlink_to_reserved_folder": "weak",
+          "test_symlink_to_claude_folder": "weak",
+          "test_symlink_to_other_folder_not_reserved": "weak",
+          "test_existing_unrelated_folder_not_reserved": "weak",
+          "test_claude_and_git_reserved": "weak",
+          "test_case_insensitive_without_folder_on_disk": "weak",
+          "test_empty_path": "weak",
+          "test_samefile_error_means_reserved": "weak",
+          "test_other_paths_not_reserved": "weak"
+        }
+      },
+      {
+        "id": "reserved_path__sonnet_quick_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "reserved_path",
+        "import_error": false,
+        "labels": {
+          "test_symlink_to_reserved_folder": "weak",
+          "test_empty_path_not_reserved": "weak",
+          "test_case_variants_without_folder_on_disk": "weak",
+          "test_claude_and_git_reserved": "weak",
+          "test_oserror_on_comparison_is_reserved": "weak",
+          "test_symlink_to_git_folder": "weak",
+          "test_real_folder_not_linked_is_not_reserved": "weak",
+          "test_other_paths_not_reserved": "weak"
+        }
+      },
+      {
+        "id": "reserved_path__sonnet_thorough_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "reserved_path",
+        "import_error": false,
+        "labels": {
+          "test_relative_link_to_git": "weak",
+          "test_git_folder_itself": "weak",
+          "test_dangling_link_is_not_reserved": "weak",
+          "test_mixed_case_git": "weak",
+          "test_empty_path": "weak",
+          "test_when_folder_exists_on_disk": "weak",
+          "test_link_to_claude": "weak",
+          "test_error_does_not_affect_name_match": "weak",
+          "test_nonexistent_first_component": "weak",
+          "test_similar_names": "weak",
+          "test_comparison_error_answers_yes": "weak",
+          "test_mixed_case_claude": "weak",
+          "test_comparison_error_on_link": "weak",
+          "test_link_to_git": "weak",
+          "test_error_does_not_affect_empty_path": "weak",
+          "test_uppercase_claude_not_on_disk": "weak",
+          "test_uppercase_git": "weak",
+          "test_link_to_reserved_folder_that_does_not_exist": "weak",
+          "test_claude_folder_itself": "weak",
+          "test_link_to_other_folder_is_not_reserved": "weak",
+          "test_plain_source_path": "weak",
+          "test_git_nested_path": "weak",
+          "test_claude_nested_path": "weak",
+          "test_git_not_first_component": "weak",
+          "test_existing_ordinary_dir": "weak",
+          "test_reserved_name_not_first_component": "weak"
+        }
+      },
+      {
+        "id": "reserved_path__sonnet_thorough_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "reserved_path",
+        "import_error": false,
+        "labels": {
+          "test_claude_upper_case_not_on_disk": "weak",
+          "test_git_folder_itself": "weak",
+          "test_symlink_itself": "weak",
+          "test_samefile_oserror_gives_yes": "weak",
+          "test_git_upper_case_not_on_disk": "weak",
+          "test_empty_path": "weak",
+          "test_empty_path_with_reserved_existing": "weak",
+          "test_similar_names_not_reserved": "weak",
+          "test_exists_oserror_gives_yes": "weak",
+          "test_nonexistent_unrelated_path": "weak",
+          "test_error_does_not_affect_name_match": "weak",
+          "test_name_match_when_real_folder_exists": "weak",
+          "test_plain_source_file_existing": "weak",
+          "test_symlink_to_git": "weak",
+          "test_reserved_name_not_first_component_even_if_reserved_exists": "weak",
+          "test_samefile_oserror_with_git": "weak",
+          "test_existing_unrelated_directory": "weak",
+          "test_regular_file_first_component_not_reserved": "weak",
+          "test_error_does_not_affect_empty_path": "weak",
+          "test_reserved_name_not_first_component_git": "weak",
+          "test_symlink_to_other_directory_is_not_reserved": "weak",
+          "test_plain_source_file": "weak",
+          "test_claude_folder_itself": "weak",
+          "test_git_mixed_case_not_on_disk": "weak",
+          "test_symlink_when_only_git_exists_to_other": "weak",
+          "test_claude_mixed_case_not_on_disk": "weak",
+          "test_git_nested_path": "weak",
+          "test_upper_case_folder_alone": "weak",
+          "test_symlink_to_claude": "weak",
+          "test_claude_nested_path": "weak",
+          "test_reserved_name_not_first_component": "weak",
+          "test_broken_symlink_not_reserved": "weak",
+          "test_symlink_with_absolute_target": "weak"
+        }
+      },
+      {
+        "id": "retry_backoff__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "retry_backoff",
+        "import_error": false,
+        "labels": {
+          "test_first_is_base": "weak",
+          "test_never_exceeds_cap": "weak",
+          "test_example": "good",
+          "test_zero_attempts": "weak",
+          "test_doubling_uncapped": "weak",
+          "test_cap_equals_base": "weak",
+          "test_cap_hit_exactly": "weak",
+          "test_length": "weak"
+        }
+      },
+      {
+        "id": "retry_backoff__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "retry_backoff",
+        "import_error": false,
+        "labels": {
+          "test_never_exceeds_cap": "weak",
+          "test_example": "good",
+          "test_zero_attempts": "weak",
+          "test_exact_cap_hit": "weak",
+          "test_cap_equals_base": "weak",
+          "test_doubles_without_cap": "weak",
+          "test_one_attempt_is_base": "weak",
+          "test_length": "weak",
+          "test_cap_not_power_of_two_multiple": "good"
+        }
+      },
+      {
+        "id": "retry_backoff__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "retry_backoff",
+        "import_error": false,
+        "labels": {
+          "test_example_from_spec": "good",
+          "test_each_delay_doubles_when_uncapped": "weak",
+          "test_cap_just_below_next_doubling": "good",
+          "test_returns_exactly_n_delays": "weak",
+          "test_returns_list": "weak",
+          "test_schedule_is_non_decreasing": "weak",
+          "test_no_delay_exceeds_cap": "weak",
+          "test_formula_matches_for_each_index": "good",
+          "test_zero_attempts_returns_empty": "weak",
+          "test_first_delay_is_base": "weak",
+          "test_large_n_stays_capped": "good",
+          "test_cap_exactly_reached_by_doubling": "weak",
+          "test_cap_equal_to_base": "weak",
+          "test_one_attempt_is_base": "weak",
+          "test_fractional_base": "weak",
+          "test_capped_delays_equal_cap": "good"
+        }
+      },
+      {
+        "id": "retry_backoff__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "retry_backoff",
+        "import_error": false,
+        "labels": {
+          "test_never_exceeds_cap": "weak",
+          "test_example": "good",
+          "test_one_attempt": "weak",
+          "test_capped_tail_equals_cap": "good",
+          "test_returns_list": "weak",
+          "test_formula_each_index": "good",
+          "test_cap_just_below_a_doubling": "good",
+          "test_non_decreasing": "weak",
+          "test_doubling_without_cap_reached": "weak",
+          "test_doubles_until_cap": "weak",
+          "test_length_equals_n": "weak",
+          "test_zero_attempts_returns_empty": "weak",
+          "test_cap_equals_base": "weak",
+          "test_cap_just_above_a_doubling": "good",
+          "test_first_delay_is_base": "weak",
+          "test_large_n_stays_capped": "weak",
+          "test_cap_exactly_reached_by_doubling": "weak",
+          "test_fractional_base": "weak"
+        }
+      },
+      {
+        "id": "semver_compare__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "semver_compare",
+        "import_error": false,
+        "labels": {
+          "test_minor_numeric_not_lexicographic": "weak",
+          "test_prerelease_same_tag_equal": "weak",
+          "test_prerelease_lower_than_release": "weak",
+          "test_major_lower": "weak",
+          "test_major_higher": "weak",
+          "test_patch_numeric": "weak",
+          "test_equal": "weak",
+          "test_numbers_beat_prerelease": "weak"
+        }
+      },
+      {
+        "id": "semver_compare__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "semver_compare",
+        "import_error": false,
+        "labels": {
+          "test_prerelease_same_tag_equal": "weak",
+          "test_prerelease_lower_than_release": "weak",
+          "test_numbers_dominate_prerelease": "weak",
+          "test_major_lower": "weak",
+          "test_major_higher": "weak",
+          "test_patch_numeric": "weak",
+          "test_minor_numeric_not_lexical": "weak",
+          "test_equal": "weak"
+        }
+      },
+      {
+        "id": "semver_compare__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "semver_compare",
+        "import_error": false,
+        "labels": {
+          "test_minor_dominates_patch": "weak",
+          "test_patch_lower": "weak",
+          "test_minor_lower": "weak",
+          "test_higher_returns_one": "weak",
+          "test_patch_higher": "weak",
+          "test_zero_versions_equal": "weak",
+          "test_prerelease_minor_precedence": "weak",
+          "test_prerelease_lower_than_release": "weak",
+          "test_prerelease_simple_tag": "weak",
+          "test_major_numeric_not_lexicographic": "weak",
+          "test_minor_higher": "weak",
+          "test_patch_numeric_not_lexicographic": "weak",
+          "test_numbers_take_precedence_over_prerelease": "weak",
+          "test_major_dominates_minor_and_patch": "weak",
+          "test_minor_numeric_not_lexicographic": "weak",
+          "test_lower_returns_minus_one": "weak",
+          "test_release_higher_than_prerelease": "weak",
+          "test_major_lower": "weak",
+          "test_major_higher": "weak",
+          "test_prerelease_example_2_0_0": "weak",
+          "test_equal_versions_return_zero": "weak",
+          "test_prerelease_major_higher_than_release_lower": "weak",
+          "test_both_prerelease_numbers_compared": "weak",
+          "test_same_prerelease_equal": "weak"
+        }
+      },
+      {
+        "id": "semver_compare__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "semver_compare",
+        "import_error": false,
+        "labels": {
+          "test_minor_numeric_example": "weak",
+          "test_minor_dominates_patch": "weak",
+          "test_patch_numeric": "weak",
+          "test_prerelease_numeric_comparison_with_prerelease": "weak",
+          "test_patch_lower": "weak",
+          "test_minor_lower": "weak",
+          "test_patch_higher": "weak",
+          "test_prerelease_lower_than_release": "weak",
+          "test_equal_zero": "weak",
+          "test_antisymmetric": "weak",
+          "test_major_numeric_not_lexicographic": "weak",
+          "test_minor_higher": "weak",
+          "test_numbers_take_precedence_over_prerelease": "weak",
+          "test_major_dominates_minor_and_patch": "weak",
+          "test_release_higher_than_prerelease": "weak",
+          "test_example_2_0_0_rc1": "weak",
+          "test_equal_with_same_prerelease": "weak",
+          "test_major_lower": "weak",
+          "test_major_higher": "weak",
+          "test_ordering_chain": "good",
+          "test_simple_tag": "weak",
+          "test_equal_releases": "weak",
+          "test_prerelease_of_lower_version_is_lower": "weak",
+          "test_return_values_are_exact_ints": "weak"
+        }
+      },
+      {
+        "id": "slugify__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "slugify",
+        "import_error": false,
+        "labels": {
+          "test_max_len_one": "weak",
+          "test_non_ascii_replaced": "weak",
+          "test_digits_kept": "weak",
+          "test_exact_length_kept": "weak",
+          "test_basic": "weak",
+          "test_empty_result": "weak",
+          "test_cut_at_hyphen_stripped": "weak",
+          "test_cut_mid_word": "weak",
+          "test_max_len_one_cut_at_hyphen": "weak",
+          "test_runs_collapsed": "weak",
+          "test_edges_stripped": "weak"
+        }
+      },
+      {
+        "id": "slugify__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "slugify",
+        "import_error": false,
+        "labels": {
+          "test_max_len_one": "weak",
+          "test_strip_ends": "weak",
+          "test_length_limit": "weak",
+          "test_simple": "weak",
+          "test_digits": "weak",
+          "test_max_len_one_hyphen_cut": "weak",
+          "test_exact_length_kept_whole": "weak",
+          "test_cut_mid_word": "weak",
+          "test_runs_collapsed": "weak",
+          "test_cut_does_not_end_with_hyphen": "weak"
+        }
+      },
+      {
+        "id": "slugify__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "slugify",
+        "import_error": false,
+        "labels": {
+          "test_cut_on_hyphen_position": "weak",
+          "test_already_slug": "weak",
+          "test_single_word": "weak",
+          "test_both_ends": "weak",
+          "test_trailing_separators_removed": "weak",
+          "test_underscore_is_separator": "weak",
+          "test_multiple_hyphens_at_cut": "weak",
+          "test_uppercase_non_ascii_not_kept": "weak",
+          "test_never_exceeds_max_len": "weak",
+          "test_lowercases": "weak",
+          "test_non_ascii_only_between": "weak",
+          "test_run_of_mixed_punctuation_single_hyphen": "weak",
+          "test_max_len_one_leading_separator": "weak",
+          "test_empty_title": "weak",
+          "test_cut_just_after_hyphen": "weak",
+          "test_max_len_one_single_char": "weak",
+          "test_cut_one_below_full": "weak",
+          "test_simple_title": "weak",
+          "test_cut_exactly_before_hyphen": "weak",
+          "test_max_len_one": "weak",
+          "test_non_ascii_replaced": "weak",
+          "test_only_separators": "weak",
+          "test_digits_kept": "weak",
+          "test_exact_length_with_trailing_separator_in_title": "weak",
+          "test_default_max_len_not_required_but_long_title": "weak",
+          "test_leading_separators_removed": "weak",
+          "test_cut_one_above_hyphen": "weak",
+          "test_cut_at_limit_trailing_hyphen_removed": "weak",
+          "test_exact_length_kept_whole": "weak",
+          "test_cut_mid_word": "weak",
+          "test_longer_limit_kept_whole": "weak",
+          "test_run_of_spaces_single_hyphen": "weak"
+        }
+      },
+      {
+        "id": "slugify__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "slugify",
+        "import_error": false,
+        "labels": {
+          "test_cut_ending_in_hyphen_stripped": "weak",
+          "test_lowercases": "weak",
+          "test_one_below_slug_length_truncates": "weak",
+          "test_truncated_slug_is_prefix_of_full": "weak",
+          "test_empty_title": "weak",
+          "test_cut_just_before_hyphen": "weak",
+          "test_cut_right_after_word_hyphen_at_limit": "weak",
+          "test_run_of_separators_single_hyphen": "weak",
+          "test_spaces_become_hyphen": "weak",
+          "test_max_len_one": "weak",
+          "test_non_ascii_replaced": "weak",
+          "test_both_ends_stripped": "weak",
+          "test_truncated_at_limit": "weak",
+          "test_digits_kept": "weak",
+          "test_exact_max_len_kept_whole": "weak",
+          "test_max_len_one_never_hyphen": "weak",
+          "test_no_leading_hyphen": "weak",
+          "test_shorter_than_max_len_unchanged": "weak",
+          "test_trailing_separators_with_exact_length": "weak",
+          "test_mixed_punctuation_run": "weak",
+          "test_no_trailing_hyphen": "weak",
+          "test_only_separators_gives_empty": "weak",
+          "test_result_never_exceeds_max_len": "weak"
+        }
+      },
+      {
+        "id": "vague_words__sonnet_quick_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "vague_words",
+        "import_error": false,
+        "labels": {
+          "test_single_vague_word_warns_with_line_and_message": "weak",
+          "test_criterion_id_not_a_number": "weak",
+          "test_all_words_flagged": "weak",
+          "test_repeated_word_flagged_once_on_first_line": "weak",
+          "test_same_word_twice_in_one_line_once": "weak",
+          "test_uppercase_word": "weak",
+          "test_line_with_number_not_flagged": "weak",
+          "test_word_later_flagged_on_line_without_number": "weak",
+          "test_list_marker_not_a_number": "weak",
+          "test_word_as_written_preserves_case": "weak",
+          "test_date_not_a_number": "weak",
+          "test_no_vague_words_no_warning": "weak"
+        }
+      },
+      {
+        "id": "vague_words__sonnet_quick_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "vague_words",
+        "import_error": false,
+        "labels": {
+          "test_word_as_written_keeps_case": "weak",
+          "test_single_vague_word_warns": "weak",
+          "test_only_first_occurrence_warned": "weak",
+          "test_criterion_id_not_a_number": "weak",
+          "test_number_line_skipped_then_later_line_warns": "weak",
+          "test_multiple_words_each_once": "weak",
+          "test_no_vague_words": "weak",
+          "test_case_insensitive_detection": "weak",
+          "test_line_with_number_no_warning": "weak",
+          "test_list_marker_not_a_number": "weak",
+          "test_date_not_a_number": "weak"
+        }
+      },
+      {
+        "id": "vague_words__sonnet_thorough_0",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "vague_words",
+        "import_error": false,
+        "labels": {
+          "test_list_marker_paren": "weak",
+          "test_mixed_case_preserved": "weak",
+          "test_criterion_id_multi_digit": "weak",
+          "test_number_on_line_no_warning": "weak",
+          "test_case_variants_count_once": "weak",
+          "test_list_marker_multi_digit": "weak",
+          "test_capitalized_preserved": "weak",
+          "test_returns_tuple_of_lists": "weak",
+          "test_marker_and_id_and_date_together": "weak",
+          "test_criterion_id": "weak",
+          "test_date_mid_line": "weak",
+          "test_vague_word_is_warning_not_error": "weak",
+          "test_repeated_on_later_lines_once": "weak",
+          "test_marker_plus_real_number_no_warning": "weak",
+          "test_first_unnumbered_used_then_numbered_later_nothing_more": "weak",
+          "test_each_vague_word_is_flagged": "weak",
+          "test_number_suppresses_all_words_on_line": "weak",
+          "test_date_plus_real_number_no_warning": "weak",
+          "test_repeated_on_same_line_once": "weak",
+          "test_indented_list_marker": "weak",
+          "test_uppercase_preserved": "weak",
+          "test_first_occurrence_with_number_skipped_later_flagged": "weak",
+          "test_different_words_different_lines": "weak",
+          "test_numbered_line_does_not_use_up_word": "weak",
+          "test_all_words_each_once": "weak",
+          "test_clean_text": "weak",
+          "test_empty_text": "weak",
+          "test_exact_message_format": "weak",
+          "test_single_digit": "weak",
+          "test_number_with_list_marker": "weak",
+          "test_line_number_is_reported": "weak",
+          "test_number_before_word": "weak",
+          "test_decimal": "weak",
+          "test_two_different_words_same_line": "weak",
+          "test_date": "weak",
+          "test_list_marker_dot": "weak"
+        }
+      },
+      {
+        "id": "vague_words__sonnet_thorough_1",
+        "corpus": "lodestar",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "vague_words",
+        "import_error": false,
+        "labels": {
+          "test_no_trailing_newline": "weak",
+          "test_first_occurrence_on_numbered_line_reported_on_later_line": "weak",
+          "test_word_in_heading": "weak",
+          "test_line_number_is_correct_after_blank_lines": "weak",
+          "test_no_vague_words": "weak",
+          "test_marker_and_id_and_date_together": "weak",
+          "test_date_with_word_before": "weak",
+          "test_numbered_line_only_gives_no_warning": "weak",
+          "test_each_vague_word_flagged": "weak",
+          "test_paren_list_marker": "weak",
+          "test_multi_digit_list_marker": "weak",
+          "test_all_words_each_once": "weak",
+          "test_number_before_word": "weak",
+          "test_integer": "weak",
+          "test_two_different_words_same_line": "weak",
+          "test_uppercase": "weak",
+          "test_date": "weak",
+          "test_criterion_id_in_bullet": "weak",
+          "test_word_as_written_preserved": "weak",
+          "test_criteria_none_ok": "weak",
+          "test_criterion_id_multi_digit": "weak",
+          "test_returns_tuple_of_errors_and_warnings": "weak",
+          "test_numbered_line_does_not_suppress_other_word_on_it": "weak",
+          "test_never_unnumbered_gives_none": "weak",
+          "test_criterion_id": "weak",
+          "test_marker_plus_real_number_no_warning": "weak",
+          "test_number_attached_to_unit": "weak",
+          "test_number_on_other_line_does_not_exempt": "weak",
+          "test_dot_list_marker": "weak",
+          "test_date_plus_real_number_no_warning": "weak",
+          "test_repeated_on_same_line_once": "weak",
+          "test_indented_list_marker": "weak",
+          "test_different_words_different_lines": "weak",
+          "test_titlecase": "weak",
+          "test_number_with_list_marker_still_counts": "weak",
+          "test_mixed_case": "weak",
+          "test_percent": "weak",
+          "test_different_case_counts_as_same_word": "weak",
+          "test_empty_text": "weak",
+          "test_exact_message_format": "weak",
+          "test_intent_none_gives_no_vague_warning": "weak",
+          "test_decimal": "weak",
+          "test_repeated_on_later_lines_once_at_first": "weak"
+        }
+      },
+      {
+        "id": "word_wrap__sonnet_quick_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 0,
+        "behaviour": "word_wrap",
+        "import_error": false,
+        "labels": {
+          "test_width_one": "weak",
+          "test_line_lengths_within_width": "weak",
+          "test_single_word": "weak",
+          "test_example_exact_width_kept": "good",
+          "test_greedy_fill": "good",
+          "test_everything_fits_one_line": "good",
+          "test_long_word_alone_on_line": "weak",
+          "test_join_roundtrip": "weak"
+        }
+      },
+      {
+        "id": "word_wrap__sonnet_quick_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "quick",
+        "rep": 1,
+        "behaviour": "word_wrap",
+        "import_error": false,
+        "labels": {
+          "test_join_gives_back_text": "weak",
+          "test_width_one": "weak",
+          "test_example_exact_width_line_kept": "good",
+          "test_one_over_width_wraps": "weak",
+          "test_greedy_fill": "good",
+          "test_lines_within_width": "weak",
+          "test_long_word_alone_on_line": "weak",
+          "test_single_line_when_fits": "good"
+        }
+      },
+      {
+        "id": "word_wrap__sonnet_thorough_0",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 0,
+        "behaviour": "word_wrap",
+        "import_error": false,
+        "labels": {
+          "test_all_fits_one_line": "weak",
+          "test_greedy_uses_early_space": "good",
+          "test_single_word": "weak",
+          "test_line_exactly_width_kept": "good",
+          "test_long_word_at_start": "weak",
+          "test_invariants_many_widths": "good",
+          "test_spec_example": "good",
+          "test_greedy_fills_short_words": "good",
+          "test_one_less_than_needed_splits": "weak",
+          "test_returns_list_of_str": "weak",
+          "test_word_exactly_width": "weak",
+          "test_join_gives_back_text": "weak",
+          "test_long_word_alone": "weak",
+          "test_one_more_than_needed_fits": "weak",
+          "test_exact_fill_then_next_word_starts_new_line": "good",
+          "test_word_one_over_width": "weak",
+          "test_long_word_between_short_words": "weak",
+          "test_greedy_not_balanced": "good",
+          "test_width_one_single_chars": "weak",
+          "test_long_word_at_end": "weak",
+          "test_lines_within_width_when_words_fit": "weak",
+          "test_multiple_exact_lines": "good",
+          "test_small_word_after_long_fits_when_room": "good"
+        }
+      },
+      {
+        "id": "word_wrap__sonnet_thorough_1",
+        "corpus": "synthetic",
+        "writer": "sonnet",
+        "prompt": "thorough",
+        "rep": 1,
+        "behaviour": "word_wrap",
+        "import_error": false,
+        "labels": {
+          "test_width_one_long_word": "weak",
+          "test_all_fit_one_line": "weak",
+          "test_single_word": "weak",
+          "test_adding_word_would_exceed_by_one": "weak",
+          "test_exact_width_line_kept": "good",
+          "test_lines_within_width": "weak",
+          "test_overlong_lines_hold_single_word": "weak",
+          "test_adding_word_exactly_fits_three": "good",
+          "test_one_over_width_fits": "weak",
+          "test_overlong_word_alone_on_line": "weak",
+          "test_word_exact_width_then_next_on_new_line": "weak",
+          "test_named_example": "good",
+          "test_join_with_long_words": "weak",
+          "test_greedy_prefers_earlier_line": "good",
+          "test_returns_list_of_strings": "weak",
+          "test_exact_fill_then_continue": "good",
+          "test_width_one": "weak",
+          "test_small_word_after_long_not_pulled_back": "weak",
+          "test_matches_reference_many": "good",
+          "test_join_gives_text_various_widths": "weak",
+          "test_no_line_could_absorb_next_word": "weak",
+          "test_one_under_width_splits": "weak",
+          "test_greedy_not_balanced": "good",
+          "test_single_word_exact_width": "weak"
+        }
+      }
+    ],
+    "hand_tally": {
+      "n": 24,
+      "kinds": {
+        "one clause only (an error case); mutants of other clauses survive": 1,
+        "one clause only; mutants of other clauses survive": 14,
+        "empty or trivial input": 8,
+        "near the boundary its clause names, not on it": 1
+      },
+      "entries": [
+        {
+          "key": "parse_duration__haiku_quick_0::test_number_without_unit_raises",
+          "kind": "one clause only (an error case); mutants of other clauses survive"
+        },
+        {
+          "key": "backlog_close__haiku_thorough_0::test_sub_item_under_undecided_item_is_not_returned_separately",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "word_wrap__sonnet_quick_0::test_long_word_alone_on_line",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "vague_words__sonnet_thorough_1::test_empty_text",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "money_round__haiku_quick_0::test_above_high_is_clamped_to_high",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "page_slice__haiku_thorough_0::test_total_one_page_past_end",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "backlog_close__sonnet_quick_1::test_no_file_returns_empty",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "rate_limit__sonnet_thorough_0::test_request_just_inside_window_counted",
+          "kind": "near the boundary its clause names, not on it"
+        },
+        {
+          "key": "word_wrap__haiku_thorough_0::test_empty_text_gives_no_lines",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "merge_intervals__sonnet_thorough_1::test_adjacent_integers_not_overlapping_stay_apart",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "money_round__haiku_quick_0::test_below_low_is_clamped_to_low",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "rate_limit__haiku_thorough_1::test_future_requests_do_not_fill_the_limit",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "reserved_path__sonnet_quick_0::test_symlink_to_claude_folder",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "semver_compare__sonnet_thorough_0::test_major_numeric_not_lexicographic",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "vague_words__haiku_quick_0::test_vague_word_is_case_insensitive",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "merge_intervals__haiku_thorough_1::test_single_interval_is_returned_unchanged",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "backlog_close__haiku_quick_0::test_no_backlog_file_returns_empty",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "dedupe_ordered__haiku_thorough_1::test_two_items_different_returns_both",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "page_slice__sonnet_quick_0::test_page_past_end",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "rate_limit__sonnet_thorough_0::test_limit_one_with_none",
+          "kind": "empty or trivial input"
+        },
+        {
+          "key": "merge_intervals__haiku_quick_0::test_point_intervals_touching_are_merged",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "parse_duration__sonnet_thorough_0::test_multi_digit_number",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "slugify__haiku_thorough_1::test_digits_are_kept",
+          "kind": "one clause only; mutants of other clauses survive"
+        },
+        {
+          "key": "page_slice__sonnet_quick_0::test_zero_total_later_page",
+          "kind": "empty or trivial input"
+        }
+      ]
+    },
+    "cost": {
+      "writers": {
+        "cost_usd": 1.7677,
+        "duration_s": 1210.7,
+        "calls": 120
+      },
+      "review": {
+        "cost_usd": 41.5548,
+        "duration_s": 15836.6,
+        "calls": 1010
+      },
+      "cost_usd": 43.3224
+    },
+    "no_verdict_calls": 0,
+    "files": [
+      {
+        "id": "backlog_close__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__haiku_quick_0",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__haiku_quick_1",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__haiku_thorough_1",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__haiku_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__haiku_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__haiku_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__haiku_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "backlog_close__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__sonnet_quick_0",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "dedupe_ordered__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "folder_name__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "merge_intervals__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "money_round__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "page_slice__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "parse_duration__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__sonnet_quick_0",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__sonnet_quick_1",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__sonnet_thorough_0",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "placeholder_lint__sonnet_thorough_1",
+        "label": null,
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "rate_limit__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "reserved_path__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "retry_backoff__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "semver_compare__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "slugify__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "vague_words__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__sonnet_quick_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__sonnet_quick_1",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__sonnet_thorough_0",
+        "label": "good",
+        "survivors": []
+      },
+      {
+        "id": "word_wrap__sonnet_thorough_1",
+        "label": "good",
+        "survivors": []
+      }
+    ],
+    "file_totals": {
+      "weak_files": 0,
+      "good_files": 112,
+      "unreviewable_files": 8,
+      "inconclusive": true,
+      "per_writer_prompt": {
+        "haiku/quick": {
+          "files": 30,
+          "good_files": 28,
+          "weak_files": 0,
+          "unreviewable_files": 2,
+          "weak_file_rate": 0.0,
+          "weak_file_rate_ci": [
+            0.0,
+            0.1206
+          ]
+        },
+        "haiku/thorough": {
+          "files": 30,
+          "good_files": 29,
+          "weak_files": 0,
+          "unreviewable_files": 1,
+          "weak_file_rate": 0.0,
+          "weak_file_rate_ci": [
+            0.0,
+            0.117
+          ]
+        },
+        "sonnet/quick": {
+          "files": 30,
+          "good_files": 27,
+          "weak_files": 0,
+          "unreviewable_files": 3,
+          "weak_file_rate": 0.0,
+          "weak_file_rate_ci": [
+            0.0,
+            0.1246
+          ]
+        },
+        "sonnet/thorough": {
+          "files": 30,
+          "good_files": 28,
+          "weak_files": 0,
+          "unreviewable_files": 2,
+          "weak_file_rate": 0.0,
+          "weak_file_rate_ci": [
+            0.0,
+            0.1206
+          ]
+        }
+      }
+    }
+  },
+  "claude_version": "2.1.352 (Claude Code)",
+  "calls": {
+    "count": 1130,
+    "cost_usd": 43.3224
+  },
+  "summary": {
+    "best_config": null,
+    "e1": null,
+    "e2_recall": null,
+    "e3": null,
+    "quorum_gain_over_best_single": null,
+    "e4": null,
+    "e5": {
+      "config": "quorum_majority",
+      "recall": 0.16138763197586728,
+      "false_alarm": 0.01694915254237288,
+      "recall_ci": [
+        0.1517,
+        0.1715
+      ],
+      "false_alarm_ci": [
+        0.0097,
+        0.0294
+      ],
+      "inconclusive": false,
+      "weak_total": 1768,
+      "weak_files": 0,
+      "good_files": 112
+    },
+    "e6": null,
+    "verdict": "drop",
+    "verdict_mechanical": "drop",
+    "verdict_e1_e3": "drop",
+    "extension": {
+      "status": "pending",
+      "missing": [
+        "e4",
+        "e6"
+      ],
+      "failed": []
+    },
+    "amended": {
+      "failed": [],
+      "notes": []
+    },
+    "e1_e3_failed": [
+      "no E1 configuration within 10% false alarms on the synthetic corpus"
+    ]
+  }
+}

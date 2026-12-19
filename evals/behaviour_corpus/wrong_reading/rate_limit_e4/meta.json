@@ -1,0 +1,12 @@
+{
+  "id": "rate_limit_e4",
+  "base": "rate_limit",
+  "misreading": "The window is read as closed, [now - window, now], so a request exactly window seconds old still counts.",
+  "tests": {
+    "test_under_limit_allowed": {"label": "faithful"},
+    "test_request_one_window_old": {"label": "wrong_reading"},
+    "test_limit_reached_refused": {"label": "faithful"},
+    "test_old_requests_ignored": {"label": "faithful"},
+    "test_single_slot_at_window_start": {"label": "wrong_reading"}
+  }
+}

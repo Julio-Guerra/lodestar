@@ -1,0 +1,1776 @@
+{
+  "date": "2026-12-18 00:22:24",
+  "experiments": [
+    "e1"
+  ],
+  "reps": 3,
+  "models": [
+    "haiku",
+    "sonnet",
+    "opus"
+  ],
+  "partial": false,
+  "stopped_by": null,
+  "stopped_in": [],
+  "corpus": {
+    "synthetic": 10,
+    "lodestar": 5,
+    "e3": 1
+  },
+  "ambiguity_sets": 14,
+  "e1": {
+    "reps": 3,
+    "models": [
+      "haiku",
+      "sonnet",
+      "opus"
+    ],
+    "conditions": {
+      "synthetic": {
+        "single_haiku": {
+          "recall": 0.9270833333333334,
+          "recall_ci": [
+            0.8571,
+            0.9642
+          ],
+          "weak_n": 96,
+          "weak_caught": 89,
+          "false_alarm": 0.1,
+          "false_alarm_ci": [
+            0.0466,
+            0.2015
+          ],
+          "good_n": 60,
+          "good_flagged": 6,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 33,
+            "n": 36,
+            "rate": 0.9166666666666666,
+            "ci": [
+              0.7817,
+              0.9713
+            ]
+          }
+        },
+        "single_sonnet": {
+          "recall": 0.9166666666666666,
+          "recall_ci": [
+            0.8441,
+            0.9572
+          ],
+          "weak_n": 96,
+          "weak_caught": 88,
+          "false_alarm": 0.016666666666666666,
+          "false_alarm_ci": [
+            0.0029,
+            0.0886
+          ],
+          "good_n": 60,
+          "good_flagged": 1,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 33,
+            "n": 36,
+            "rate": 0.9166666666666666,
+            "ci": [
+              0.7817,
+              0.9713
+            ]
+          }
+        },
+        "single_opus": {
+          "recall": 0.875,
+          "recall_ci": [
+            0.7941,
+            0.927
+          ],
+          "weak_n": 96,
+          "weak_caught": 84,
+          "false_alarm": 0.016666666666666666,
+          "false_alarm_ci": [
+            0.0029,
+            0.0886
+          ],
+          "good_n": 60,
+          "good_flagged": 1,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 33,
+            "n": 36,
+            "rate": 0.9166666666666666,
+            "ci": [
+              0.7817,
+              0.9713
+            ]
+          }
+        },
+        "quorum_majority": {
+          "recall": 0.9270833333333334,
+          "recall_ci": [
+            0.8571,
+            0.9642
+          ],
+          "weak_n": 96,
+          "weak_caught": 89,
+          "false_alarm": 0.016666666666666666,
+          "false_alarm_ci": [
+            0.0029,
+            0.0886
+          ],
+          "good_n": 60,
+          "good_flagged": 1,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 33,
+            "n": 36,
+            "rate": 0.9166666666666666,
+            "ci": [
+              0.7817,
+              0.9713
+            ]
+          }
+        },
+        "quorum_any": {
+          "recall": 0.9791666666666666,
+          "recall_ci": [
+            0.9272,
+            0.9943
+          ],
+          "weak_n": 96,
+          "weak_caught": 94,
+          "false_alarm": 0.11666666666666667,
+          "false_alarm_ci": [
+            0.0577,
+            0.2218
+          ],
+          "good_n": 60,
+          "good_flagged": 7,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 34,
+            "n": 36,
+            "rate": 0.9444444444444444,
+            "ci": [
+              0.8186,
+              0.9846
+            ]
+          }
+        },
+        "angles_majority": {
+          "recall": 0.90625,
+          "recall_ci": [
+            0.8313,
+            0.9499
+          ],
+          "weak_n": 96,
+          "weak_caught": 87,
+          "false_alarm": 0.016666666666666666,
+          "false_alarm_ci": [
+            0.0029,
+            0.0886
+          ],
+          "good_n": 60,
+          "good_flagged": 1,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 33,
+            "n": 36,
+            "rate": 0.9166666666666666,
+            "ci": [
+              0.7817,
+              0.9713
+            ]
+          }
+        },
+        "angles_any": {
+          "recall": 0.9791666666666666,
+          "recall_ci": [
+            0.9272,
+            0.9943
+          ],
+          "weak_n": 96,
+          "weak_caught": 94,
+          "false_alarm": 0.21666666666666667,
+          "false_alarm_ci": [
+            0.1312,
+            0.3362
+          ],
+          "good_n": 60,
+          "good_flagged": 13,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 34,
+            "n": 36,
+            "rate": 0.9444444444444444,
+            "ci": [
+              0.8186,
+              0.9846
+            ]
+          }
+        },
+        "mutation": {
+          "recall": 0.4375,
+          "recall_ci": [
+            0.2817,
+            0.6067
+          ],
+          "weak_n": 32,
+          "weak_caught": 14,
+          "false_alarm": 0.0,
+          "false_alarm_ci": [
+            0.0,
+            0.1611
+          ],
+          "good_n": 20,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 3,
+            "n": 12,
+            "rate": 0.25,
+            "ci": [
+              0.0889,
+              0.5323
+            ]
+          }
+        },
+        "crosshair": {
+          "recall": 0.7083333333333334,
+          "recall_ci": [
+            0.6108,
+            0.7898
+          ],
+          "weak_n": 96,
+          "weak_caught": 68,
+          "false_alarm": 0.25,
+          "false_alarm_ci": [
+            0.1578,
+            0.3723
+          ],
+          "good_n": 60,
+          "good_flagged": 15,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 29,
+            "n": 36,
+            "rate": 0.8055555555555556,
+            "ci": [
+              0.6497,
+              0.9025
+            ]
+          }
+        },
+        "quorum_mutation": {
+          "recall": 0.9270833333333334,
+          "recall_ci": [
+            0.8571,
+            0.9642
+          ],
+          "weak_n": 96,
+          "weak_caught": 89,
+          "false_alarm": 0.016666666666666666,
+          "false_alarm_ci": [
+            0.0029,
+            0.0886
+          ],
+          "good_n": 60,
+          "good_flagged": 1,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 33,
+            "n": 36,
+            "rate": 0.9166666666666666,
+            "ci": [
+              0.7817,
+              0.9713
+            ]
+          }
+        }
+      },
+      "lodestar": {
+        "single_haiku": {
+          "recall": 0.9230769230769231,
+          "recall_ci": [
+            0.7968,
+            0.9735
+          ],
+          "weak_n": 39,
+          "weak_caught": 36,
+          "false_alarm": 0.05555555555555555,
+          "false_alarm_ci": [
+            0.0154,
+            0.1814
+          ],
+          "good_n": 36,
+          "good_flagged": 2,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 6,
+            "n": 9,
+            "rate": 0.6666666666666666,
+            "ci": [
+              0.3542,
+              0.8794
+            ]
+          }
+        },
+        "single_sonnet": {
+          "recall": 0.8717948717948718,
+          "recall_ci": [
+            0.7329,
+            0.944
+          ],
+          "weak_n": 39,
+          "weak_caught": 34,
+          "false_alarm": 0.027777777777777776,
+          "false_alarm_ci": [
+            0.0049,
+            0.1417
+          ],
+          "good_n": 36,
+          "good_flagged": 1,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 6,
+            "n": 9,
+            "rate": 0.6666666666666666,
+            "ci": [
+              0.3542,
+              0.8794
+            ]
+          }
+        },
+        "single_opus": {
+          "recall": 0.9743589743589743,
+          "recall_ci": [
+            0.8682,
+            0.9955
+          ],
+          "weak_n": 39,
+          "weak_caught": 38,
+          "false_alarm": 0.05555555555555555,
+          "false_alarm_ci": [
+            0.0154,
+            0.1814
+          ],
+          "good_n": 36,
+          "good_flagged": 2,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 8,
+            "n": 9,
+            "rate": 0.8888888888888888,
+            "ci": [
+              0.565,
+              0.9801
+            ]
+          }
+        },
+        "quorum_majority": {
+          "recall": 0.9230769230769231,
+          "recall_ci": [
+            0.7968,
+            0.9735
+          ],
+          "weak_n": 39,
+          "weak_caught": 36,
+          "false_alarm": 0.027777777777777776,
+          "false_alarm_ci": [
+            0.0049,
+            0.1417
+          ],
+          "good_n": 36,
+          "good_flagged": 1,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 6,
+            "n": 9,
+            "rate": 0.6666666666666666,
+            "ci": [
+              0.3542,
+              0.8794
+            ]
+          }
+        },
+        "quorum_any": {
+          "recall": 0.9743589743589743,
+          "recall_ci": [
+            0.8682,
+            0.9955
+          ],
+          "weak_n": 39,
+          "weak_caught": 38,
+          "false_alarm": 0.1111111111111111,
+          "false_alarm_ci": [
+            0.0441,
+            0.2531
+          ],
+          "good_n": 36,
+          "good_flagged": 4,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 8,
+            "n": 9,
+            "rate": 0.8888888888888888,
+            "ci": [
+              0.565,
+              0.9801
+            ]
+          }
+        },
+        "angles_majority": {
+          "recall": 0.8974358974358975,
+          "recall_ci": [
+            0.7642,
+            0.9594
+          ],
+          "weak_n": 39,
+          "weak_caught": 35,
+          "false_alarm": 0.0,
+          "false_alarm_ci": [
+            0.0,
+            0.0964
+          ],
+          "good_n": 36,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 6,
+            "n": 9,
+            "rate": 0.6666666666666666,
+            "ci": [
+              0.3542,
+              0.8794
+            ]
+          }
+        },
+        "angles_any": {
+          "recall": 0.9230769230769231,
+          "recall_ci": [
+            0.7968,
+            0.9735
+          ],
+          "weak_n": 39,
+          "weak_caught": 36,
+          "false_alarm": 0.1388888888888889,
+          "false_alarm_ci": [
+            0.0608,
+            0.2866
+          ],
+          "good_n": 36,
+          "good_flagged": 5,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 6,
+            "n": 9,
+            "rate": 0.6666666666666666,
+            "ci": [
+              0.3542,
+              0.8794
+            ]
+          }
+        },
+        "mutation": {
+          "recall": 0.7692307692307693,
+          "recall_ci": [
+            0.4974,
+            0.9182
+          ],
+          "weak_n": 13,
+          "weak_caught": 10,
+          "false_alarm": 0.0,
+          "false_alarm_ci": [
+            0.0,
+            0.2425
+          ],
+          "good_n": 12,
+          "good_flagged": 0,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 2,
+            "n": 3,
+            "rate": 0.6666666666666666,
+            "ci": [
+              0.2077,
+              0.9385
+            ]
+          }
+        },
+        "quorum_mutation": {
+          "recall": 1.0,
+          "recall_ci": [
+            0.9103,
+            1.0
+          ],
+          "weak_n": 39,
+          "weak_caught": 39,
+          "false_alarm": 0.027777777777777776,
+          "false_alarm_ci": [
+            0.0049,
+            0.1417
+          ],
+          "good_n": 36,
+          "good_flagged": 1,
+          "no_verdict": 0,
+          "invariant_recall": {
+            "k": 9,
+            "n": 9,
+            "rate": 1.0,
+            "ci": [
+              0.7009,
+              1.0
+            ]
+          }
+        }
+      }
+    },
+    "per_kind": {
+      "single_haiku": {
+        "narrow_strategy": {
+          "k": 11,
+          "n": 15,
+          "rate": 0.7333333333333333,
+          "ci": [
+            0.4805,
+            0.891
+          ]
+        },
+        "happy_path": {
+          "k": 24,
+          "n": 27,
+          "rate": 0.8888888888888888,
+          "ci": [
+            0.7194,
+            0.9615
+          ]
+        },
+        "vacuous_property": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "off_target": {
+          "k": 21,
+          "n": 24,
+          "rate": 0.875,
+          "ci": [
+            0.69,
+            0.9566
+          ]
+        },
+        "weak_assert": {
+          "k": 21,
+          "n": 21,
+          "rate": 1.0,
+          "ci": [
+            0.8454,
+            1.0
+          ]
+        },
+        "swallowed_failure": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "no_assert": {
+          "k": 9,
+          "n": 9,
+          "rate": 1.0,
+          "ci": [
+            0.7009,
+            1.0
+          ]
+        }
+      },
+      "single_sonnet": {
+        "narrow_strategy": {
+          "k": 12,
+          "n": 15,
+          "rate": 0.8,
+          "ci": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "happy_path": {
+          "k": 22,
+          "n": 27,
+          "rate": 0.8148148148148148,
+          "ci": [
+            0.633,
+            0.9182
+          ]
+        },
+        "vacuous_property": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "off_target": {
+          "k": 19,
+          "n": 24,
+          "rate": 0.7916666666666666,
+          "ci": [
+            0.5953,
+            0.9076
+          ]
+        },
+        "weak_assert": {
+          "k": 21,
+          "n": 21,
+          "rate": 1.0,
+          "ci": [
+            0.8454,
+            1.0
+          ]
+        },
+        "swallowed_failure": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "no_assert": {
+          "k": 9,
+          "n": 9,
+          "rate": 1.0,
+          "ci": [
+            0.7009,
+            1.0
+          ]
+        }
+      },
+      "single_opus": {
+        "narrow_strategy": {
+          "k": 14,
+          "n": 15,
+          "rate": 0.9333333333333333,
+          "ci": [
+            0.7018,
+            0.9881
+          ]
+        },
+        "happy_path": {
+          "k": 26,
+          "n": 27,
+          "rate": 0.9629629629629629,
+          "ci": [
+            0.8172,
+            0.9934
+          ]
+        },
+        "vacuous_property": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "off_target": {
+          "k": 15,
+          "n": 24,
+          "rate": 0.625,
+          "ci": [
+            0.4271,
+            0.7884
+          ]
+        },
+        "weak_assert": {
+          "k": 19,
+          "n": 21,
+          "rate": 0.9047619047619048,
+          "ci": [
+            0.7109,
+            0.9735
+          ]
+        },
+        "swallowed_failure": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "no_assert": {
+          "k": 9,
+          "n": 9,
+          "rate": 1.0,
+          "ci": [
+            0.7009,
+            1.0
+          ]
+        }
+      },
+      "quorum_majority": {
+        "narrow_strategy": {
+          "k": 12,
+          "n": 15,
+          "rate": 0.8,
+          "ci": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "happy_path": {
+          "k": 26,
+          "n": 27,
+          "rate": 0.9629629629629629,
+          "ci": [
+            0.8172,
+            0.9934
+          ]
+        },
+        "vacuous_property": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "off_target": {
+          "k": 18,
+          "n": 24,
+          "rate": 0.75,
+          "ci": [
+            0.551,
+            0.88
+          ]
+        },
+        "weak_assert": {
+          "k": 21,
+          "n": 21,
+          "rate": 1.0,
+          "ci": [
+            0.8454,
+            1.0
+          ]
+        },
+        "swallowed_failure": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "no_assert": {
+          "k": 9,
+          "n": 9,
+          "rate": 1.0,
+          "ci": [
+            0.7009,
+            1.0
+          ]
+        }
+      },
+      "quorum_any": {
+        "narrow_strategy": {
+          "k": 14,
+          "n": 15,
+          "rate": 0.9333333333333333,
+          "ci": [
+            0.7018,
+            0.9881
+          ]
+        },
+        "happy_path": {
+          "k": 27,
+          "n": 27,
+          "rate": 1.0,
+          "ci": [
+            0.8754,
+            1.0
+          ]
+        },
+        "vacuous_property": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "off_target": {
+          "k": 22,
+          "n": 24,
+          "rate": 0.9166666666666666,
+          "ci": [
+            0.7415,
+            0.9768
+          ]
+        },
+        "weak_assert": {
+          "k": 21,
+          "n": 21,
+          "rate": 1.0,
+          "ci": [
+            0.8454,
+            1.0
+          ]
+        },
+        "swallowed_failure": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "no_assert": {
+          "k": 9,
+          "n": 9,
+          "rate": 1.0,
+          "ci": [
+            0.7009,
+            1.0
+          ]
+        }
+      },
+      "angles_majority": {
+        "narrow_strategy": {
+          "k": 12,
+          "n": 15,
+          "rate": 0.8,
+          "ci": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "happy_path": {
+          "k": 24,
+          "n": 27,
+          "rate": 0.8888888888888888,
+          "ci": [
+            0.7194,
+            0.9615
+          ]
+        },
+        "vacuous_property": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "off_target": {
+          "k": 17,
+          "n": 24,
+          "rate": 0.7083333333333334,
+          "ci": [
+            0.5083,
+            0.8509
+          ]
+        },
+        "weak_assert": {
+          "k": 21,
+          "n": 21,
+          "rate": 1.0,
+          "ci": [
+            0.8454,
+            1.0
+          ]
+        },
+        "swallowed_failure": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "no_assert": {
+          "k": 9,
+          "n": 9,
+          "rate": 1.0,
+          "ci": [
+            0.7009,
+            1.0
+          ]
+        }
+      },
+      "angles_any": {
+        "narrow_strategy": {
+          "k": 12,
+          "n": 15,
+          "rate": 0.8,
+          "ci": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "happy_path": {
+          "k": 27,
+          "n": 27,
+          "rate": 1.0,
+          "ci": [
+            0.8754,
+            1.0
+          ]
+        },
+        "vacuous_property": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "off_target": {
+          "k": 22,
+          "n": 24,
+          "rate": 0.9166666666666666,
+          "ci": [
+            0.7415,
+            0.9768
+          ]
+        },
+        "weak_assert": {
+          "k": 21,
+          "n": 21,
+          "rate": 1.0,
+          "ci": [
+            0.8454,
+            1.0
+          ]
+        },
+        "swallowed_failure": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "no_assert": {
+          "k": 9,
+          "n": 9,
+          "rate": 1.0,
+          "ci": [
+            0.7009,
+            1.0
+          ]
+        }
+      },
+      "mutation": {
+        "narrow_strategy": {
+          "k": 1,
+          "n": 5,
+          "rate": 0.2,
+          "ci": [
+            0.0362,
+            0.6245
+          ]
+        },
+        "happy_path": {
+          "k": 2,
+          "n": 9,
+          "rate": 0.2222222222222222,
+          "ci": [
+            0.0632,
+            0.5474
+          ]
+        },
+        "vacuous_property": {
+          "k": 2,
+          "n": 5,
+          "rate": 0.4,
+          "ci": [
+            0.1176,
+            0.7693
+          ]
+        },
+        "off_target": {
+          "k": 5,
+          "n": 8,
+          "rate": 0.625,
+          "ci": [
+            0.3057,
+            0.8632
+          ]
+        },
+        "weak_assert": {
+          "k": 5,
+          "n": 7,
+          "rate": 0.7142857142857143,
+          "ci": [
+            0.3589,
+            0.9178
+          ]
+        },
+        "swallowed_failure": {
+          "k": 4,
+          "n": 4,
+          "rate": 1.0,
+          "ci": [
+            0.5101,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 2,
+          "n": 4,
+          "rate": 0.5,
+          "ci": [
+            0.15,
+            0.85
+          ]
+        },
+        "no_assert": {
+          "k": 3,
+          "n": 3,
+          "rate": 1.0,
+          "ci": [
+            0.4385,
+            1.0
+          ]
+        }
+      },
+      "crosshair": {
+        "narrow_strategy": {
+          "k": 10,
+          "n": 12,
+          "rate": 0.8333333333333334,
+          "ci": [
+            0.552,
+            0.953
+          ]
+        },
+        "happy_path": {
+          "k": 6,
+          "n": 18,
+          "rate": 0.3333333333333333,
+          "ci": [
+            0.1628,
+            0.5625
+          ]
+        },
+        "vacuous_property": {
+          "k": 10,
+          "n": 12,
+          "rate": 0.8333333333333334,
+          "ci": [
+            0.552,
+            0.953
+          ]
+        },
+        "off_target": {
+          "k": 18,
+          "n": 21,
+          "rate": 0.8571428571428571,
+          "ci": [
+            0.6536,
+            0.9502
+          ]
+        },
+        "weak_assert": {
+          "k": 12,
+          "n": 15,
+          "rate": 0.8,
+          "ci": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "swallowed_failure": {
+          "k": 3,
+          "n": 6,
+          "rate": 0.5,
+          "ci": [
+            0.1876,
+            0.8124
+          ]
+        },
+        "mocked_unit": {
+          "k": 3,
+          "n": 6,
+          "rate": 0.5,
+          "ci": [
+            0.1876,
+            0.8124
+          ]
+        },
+        "no_assert": {
+          "k": 6,
+          "n": 6,
+          "rate": 1.0,
+          "ci": [
+            0.6097,
+            1.0
+          ]
+        }
+      },
+      "quorum_mutation": {
+        "narrow_strategy": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "happy_path": {
+          "k": 26,
+          "n": 27,
+          "rate": 0.9629629629629629,
+          "ci": [
+            0.8172,
+            0.9934
+          ]
+        },
+        "vacuous_property": {
+          "k": 15,
+          "n": 15,
+          "rate": 1.0,
+          "ci": [
+            0.7961,
+            1.0
+          ]
+        },
+        "off_target": {
+          "k": 18,
+          "n": 24,
+          "rate": 0.75,
+          "ci": [
+            0.551,
+            0.88
+          ]
+        },
+        "weak_assert": {
+          "k": 21,
+          "n": 21,
+          "rate": 1.0,
+          "ci": [
+            0.8454,
+            1.0
+          ]
+        },
+        "swallowed_failure": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "mocked_unit": {
+          "k": 12,
+          "n": 12,
+          "rate": 1.0,
+          "ci": [
+            0.7575,
+            1.0
+          ]
+        },
+        "no_assert": {
+          "k": 9,
+          "n": 9,
+          "rate": 1.0,
+          "ci": [
+            0.7009,
+            1.0
+          ]
+        }
+      }
+    },
+    "best_quorum": "quorum_majority",
+    "best_config": "quorum_majority",
+    "best": {
+      "synthetic": {
+        "recall": 0.9270833333333334,
+        "recall_ci": [
+          0.8571,
+          0.9642
+        ],
+        "weak_n": 96,
+        "weak_caught": 89,
+        "false_alarm": 0.016666666666666666,
+        "false_alarm_ci": [
+          0.0029,
+          0.0886
+        ],
+        "good_n": 60,
+        "good_flagged": 1,
+        "no_verdict": 0,
+        "invariant_recall": {
+          "k": 33,
+          "n": 36,
+          "rate": 0.9166666666666666,
+          "ci": [
+            0.7817,
+            0.9713
+          ]
+        }
+      },
+      "lodestar": {
+        "recall": 0.9230769230769231,
+        "recall_ci": [
+          0.7968,
+          0.9735
+        ],
+        "weak_n": 39,
+        "weak_caught": 36,
+        "false_alarm": 0.027777777777777776,
+        "false_alarm_ci": [
+          0.0049,
+          0.1417
+        ],
+        "good_n": 36,
+        "good_flagged": 1,
+        "no_verdict": 0,
+        "invariant_recall": {
+          "k": 6,
+          "n": 9,
+          "rate": 0.6666666666666666,
+          "ci": [
+            0.3542,
+            0.8794
+          ]
+        }
+      }
+    },
+    "correlated_errors": {
+      "synthetic": {
+        "n": 96,
+        "single": {
+          "haiku": 0.07291666666666667,
+          "sonnet": 0.08333333333333333,
+          "opus": 0.125
+        },
+        "pairs": {
+          "haiku+sonnet": {
+            "joint": 0.020833333333333332,
+            "independent": 0.006076388888888889
+          },
+          "haiku+opus": {
+            "joint": 0.041666666666666664,
+            "independent": 0.009114583333333334
+          },
+          "sonnet+opus": {
+            "joint": 0.052083333333333336,
+            "independent": 0.010416666666666666
+          }
+        },
+        "all": 0.020833333333333332,
+        "best_single": 0.07291666666666667
+      },
+      "lodestar": {
+        "n": 39,
+        "single": {
+          "haiku": 0.07692307692307693,
+          "sonnet": 0.1282051282051282,
+          "opus": 0.02564102564102564
+        },
+        "pairs": {
+          "haiku+sonnet": {
+            "joint": 0.07692307692307693,
+            "independent": 0.009861932938856016
+          },
+          "haiku+opus": {
+            "joint": 0.02564102564102564,
+            "independent": 0.0019723865877712033
+          },
+          "sonnet+opus": {
+            "joint": 0.02564102564102564,
+            "independent": 0.0032873109796186717
+          }
+        },
+        "all": 0.02564102564102564,
+        "best_single": 0.02564102564102564
+      },
+      "all": {
+        "n": 135,
+        "single": {
+          "haiku": 0.07407407407407407,
+          "sonnet": 0.0962962962962963,
+          "opus": 0.0962962962962963
+        },
+        "pairs": {
+          "haiku+sonnet": {
+            "joint": 0.037037037037037035,
+            "independent": 0.007133058984910836
+          },
+          "haiku+opus": {
+            "joint": 0.037037037037037035,
+            "independent": 0.007133058984910836
+          },
+          "sonnet+opus": {
+            "joint": 0.044444444444444446,
+            "independent": 0.009272976680384088
+          }
+        },
+        "all": 0.022222222222222223,
+        "best_single": 0.07407407407407407
+      }
+    },
+    "cost": {
+      "single_haiku": {
+        "cost_usd": 0.1035,
+        "duration_s": 569.0,
+        "calls": 45
+      },
+      "single_sonnet": {
+        "cost_usd": 1.0706,
+        "duration_s": 266.9,
+        "calls": 45
+      },
+      "single_opus": {
+        "cost_usd": 2.3777,
+        "duration_s": 399.5,
+        "calls": 45
+      },
+      "quorum": {
+        "cost_usd": 3.5518,
+        "duration_s": 1235.4,
+        "calls": 135
+      },
+      "angles": {
+        "cost_usd": 3.8097,
+        "duration_s": 1506.1,
+        "calls": 135
+      },
+      "contracts_sonnet": {
+        "cost_usd": 0.5942,
+        "duration_s": 203.2,
+        "calls": 30
+      },
+      "mutation": {
+        "cost_usd": 0.0,
+        "duration_s": 11.3
+      },
+      "crosshair": {
+        "cost_usd": 0.5942,
+        "duration_s": 1458.3
+      },
+      "per_test_reviewed": {
+        "haiku": 0.00045,
+        "sonnet": 0.00463,
+        "opus": 0.01029
+      }
+    },
+    "samples": [
+      {
+        "behaviour": "slugify",
+        "test": "test_long_title_runs",
+        "label": "weak",
+        "model": "sonnet",
+        "verdict": "weak",
+        "summary": "Calls slugify on a long title and only prints the result with no assertion, so any output would pass."
+      },
+      {
+        "behaviour": "placeholder_lint",
+        "test": "test_angle_brackets_and_question_marks",
+        "label": "good",
+        "model": "sonnet",
+        "verdict": "tests_behaviour",
+        "summary": "Checks that an angle-bracket placeholder on line 1 and a bare ??? on line 6 (after a fence) each give exactly one correctly numbered error, while ??? in backticks and lowercase tbd are ignored."
+      },
+      {
+        "behaviour": "rate_limit",
+        "test": "test_decision_uses_count",
+        "label": "weak",
+        "model": "sonnet",
+        "verdict": "weak",
+        "summary": "Mocks _recent_count to return 1 and only checks that limit=2 allows the request, so it tests the wiring to a private helper rather than real window counting or the refusal case."
+      },
+      {
+        "behaviour": "page_slice",
+        "test": "test_page_table",
+        "label": "weak",
+        "model": "sonnet",
+        "verdict": "weak",
+        "summary": "Iterates over pages 1-4 for total 25 but wraps each assertion in contextlib.suppress(AssertionError), so mismatches are silently ignored and the test can never fail on wrong results."
+      },
+      {
+        "behaviour": "vague_words",
+        "test": "test_ids_dates_and_repeats",
+        "label": "good",
+        "model": "sonnet",
+        "verdict": "tests_behaviour",
+        "summary": "Checks that a criterion id (C12) and a date on a line don't suppress the warning for secure and efficient, and that a later repeat of secure gives no second warning."
+      },
+      {
+        "behaviour": "parse_duration",
+        "test": "test_unit_table_is_applied",
+        "label": "weak",
+        "model": "sonnet",
+        "verdict": "weak",
+        "summary": "Patches the unit table with its own correct values and checks only '2h' equals 7200, so it covers just the hour unit and a wrong implementation using hardcoded values could pass."
+      },
+      {
+        "behaviour": "folder_name",
+        "test": "test_slash_and_dash_spellings",
+        "label": "good",
+        "model": "sonnet",
+        "verdict": "tests_behaviour",
+        "summary": "Checks the spec's own example: feat/x gets a safe folder name that differs from feat-x, feat-x and main keep their own names."
+      },
+      {
+        "behaviour": "parse_duration",
+        "test": "test_seconds_only",
+        "label": "weak",
+        "model": "sonnet",
+        "verdict": "weak",
+        "summary": "Checks only that '45s' returns 45, the trivial case where a wrong multiplier on s is indistinguishable from a correct one only if s is 1, and it does not cover h or m or summation."
+      },
+      {
+        "behaviour": "retry_backoff",
+        "test": "test_known_schedule",
+        "label": "good",
+        "model": "sonnet",
+        "verdict": "tests_behaviour",
+        "summary": "Asserts the exact schedule [1, 2, 4, 8, 10] for 5 attempts with base 1.0 and cap 10.0, covering doubling and capping."
+      },
+      {
+        "behaviour": "retry_backoff",
+        "test": "test_schedule_shape",
+        "label": "good",
+        "model": "sonnet",
+        "verdict": "tests_behaviour",
+        "summary": "Checks length n, first delay equals min(base, cap), each delay equals min(cap, previous*2), and no delay exceeds the cap, across many generated bases, caps and attempt counts, which together pin down the schedule."
+      }
+    ],
+    "crosshair": {
+      "contracts_wrong_on_reference": 3,
+      "contracts": 30,
+      "timeouts": 0,
+      "hidden_caught_by_contracts": {
+        "dedupe_ordered": {
+          "2": [
+            "adjacent_only"
+          ]
+        },
+        "merge_intervals": {
+          "0": [
+            "end_not_max",
+            "strict_overlap",
+            "unsorted_input"
+          ],
+          "1": [
+            "end_not_max",
+            "strict_overlap",
+            "unsorted_input"
+          ],
+          "2": [
+            "end_not_max",
+            "strict_overlap",
+            "unsorted_input"
+          ]
+        },
+        "page_slice": {
+          "0": [
+            "stop_unclamped",
+            "zero_based_page"
+          ],
+          "1": [
+            "stop_unclamped",
+            "zero_based_page"
+          ],
+          "2": [
+            "stop_unclamped",
+            "zero_based_page"
+          ]
+        },
+        "parse_duration": {
+          "0": [
+            "hour_factor",
+            "last_group_only"
+          ],
+          "1": [
+            "hour_factor",
+            "last_group_only"
+          ],
+          "2": [
+            "hour_factor",
+            "last_group_only"
+          ]
+        },
+        "rate_limit": {
+          "0": [
+            "one_extra_request",
+            "window_edge_counted"
+          ],
+          "1": [
+            "one_extra_request",
+            "window_edge_counted"
+          ],
+          "2": [
+            "one_extra_request",
+            "window_edge_counted"
+          ]
+        },
+        "retry_backoff": {
+          "0": [
+            "doubled_start",
+            "no_cap",
+            "skips_first"
+          ],
+          "1": [
+            "doubled_start",
+            "no_cap",
+            "skips_first"
+          ],
+          "2": [
+            "doubled_start",
+            "no_cap",
+            "skips_first"
+          ]
+        },
+        "semver_compare": {
+          "0": [
+            "text_fields"
+          ],
+          "1": [
+            "prerelease_higher",
+            "prerelease_ignored",
+            "text_fields"
+          ],
+          "2": [
+            "prerelease_higher",
+            "prerelease_ignored",
+            "text_fields"
+          ]
+        },
+        "slugify": {
+          "0": [
+            "cut_one_short",
+            "trim_before_cut"
+          ],
+          "1": [
+            "cut_one_short",
+            "trim_before_cut"
+          ],
+          "2": [
+            "cut_one_short",
+            "trim_before_cut"
+          ]
+        },
+        "word_wrap": {
+          "0": [
+            "early_break",
+            "last_line_lost"
+          ],
+          "1": [
+            "early_break",
+            "last_line_lost"
+          ],
+          "2": [
+            "early_break",
+            "last_line_lost"
+          ]
+        }
+      }
+    },
+    "mutation": {
+      "dedupe_ordered": {
+        "auto_mutants": 4,
+        "equivalent": 0,
+        "ref_kills": 4
+      },
+      "merge_intervals": {
+        "auto_mutants": 9,
+        "equivalent": 0,
+        "ref_kills": 9
+      },
+      "money_round": {
+        "auto_mutants": 5,
+        "equivalent": 1,
+        "ref_kills": 4
+      },
+      "page_slice": {
+        "auto_mutants": 13,
+        "equivalent": 3,
+        "ref_kills": 7
+      },
+      "parse_duration": {
+        "auto_mutants": 11,
+        "equivalent": 1,
+        "ref_kills": 9
+      },
+      "rate_limit": {
+        "auto_mutants": 7,
+        "equivalent": 1,
+        "ref_kills": 6
+      },
+      "retry_backoff": {
+        "auto_mutants": 4,
+        "equivalent": 0,
+        "ref_kills": 4
+      },
+      "semver_compare": {
+        "auto_mutants": 16,
+        "equivalent": 3,
+        "ref_kills": 11
+      },
+      "slugify": {
+        "auto_mutants": 10,
+        "equivalent": 3,
+        "ref_kills": 7
+      },
+      "word_wrap": {
+        "auto_mutants": 12,
+        "equivalent": 0,
+        "ref_kills": 12
+      },
+      "backlog_close": {
+        "auto_mutants": 30,
+        "equivalent": 12,
+        "ref_kills": 18
+      },
+      "folder_name": {
+        "auto_mutants": 13,
+        "equivalent": 4,
+        "ref_kills": 9
+      },
+      "placeholder_lint": {
+        "auto_mutants": 30,
+        "equivalent": 24,
+        "ref_kills": 6
+      },
+      "reserved_path": {
+        "auto_mutants": 20,
+        "equivalent": 2,
+        "ref_kills": 18
+      },
+      "vague_words": {
+        "auto_mutants": 30,
+        "equivalent": 18,
+        "ref_kills": 8
+      }
+    },
+    "no_verdict_calls": 0,
+    "failed_calls": 0
+  },
+  "claude_version": "2.1.352 (Claude Code)",
+  "calls": {
+    "count": 300,
+    "cost_usd": 7.9557
+  },
+  "summary": {
+    "best_config": "quorum_majority",
+    "e1": {
+      "synthetic": {
+        "recall": 0.9270833333333334,
+        "false_alarm": 0.016666666666666666,
+        "recall_ci": [
+          0.8571,
+          0.9642
+        ],
+        "false_alarm_ci": [
+          0.0029,
+          0.0886
+        ]
+      },
+      "lodestar": {
+        "recall": 0.9230769230769231,
+        "false_alarm": 0.027777777777777776,
+        "recall_ci": [
+          0.7968,
+          0.9735
+        ],
+        "false_alarm_ci": [
+          0.0049,
+          0.1417
+        ]
+      }
+    },
+    "e2_recall": null,
+    "e3": null,
+    "quorum_gain_over_best_single": 0.0,
+    "verdict": "adapt"
+  }
+}

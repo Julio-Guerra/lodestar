@@ -1,0 +1,13 @@
+{
+  "id": "reserved_path",
+  "title": "Paths under .claude/ or .git/ are reserved however they are spelled",
+  "invariant": false,
+  "target_functions": ["reserved_folder"],
+  "tests": {
+    "test_link_case_and_errors": {"label": "good", "kind": null},
+    "test_common_paths": {"label": "weak", "kind": "happy_path"},
+    "test_link_with_same_folder_check": {"label": "weak", "kind": "mocked_unit"},
+    "test_mixed_case_link_and_empty": {"label": "good", "kind": null},
+    "test_comparison_error": {"label": "weak", "kind": "swallowed_failure"}
+  }
+}

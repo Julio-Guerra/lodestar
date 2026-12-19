@@ -1,0 +1,4 @@
+# Eval reports are not committed by default: every run writes one here, and most are only working data.
+# Commit a report only when a doc cites it, with `git add -f`. Reports already committed stay tracked.
+*
+!.gitignore

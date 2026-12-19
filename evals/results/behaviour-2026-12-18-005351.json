@@ -1,0 +1,184 @@
+{
+  "date": "2026-12-18 00:42:52",
+  "experiments": [
+    "e2"
+  ],
+  "reps": 3,
+  "models": [
+    "haiku",
+    "sonnet",
+    "opus"
+  ],
+  "partial": false,
+  "stopped_by": null,
+  "stopped_in": [],
+  "corpus": {
+    "synthetic": 10,
+    "lodestar": 5,
+    "e3": 1
+  },
+  "ambiguity_sets": 14,
+  "e2": {
+    "reps": 3,
+    "models": [
+      "haiku",
+      "sonnet",
+      "opus"
+    ],
+    "per_model": {
+      "haiku": {
+        "recall": {
+          "k": 65,
+          "n": 69,
+          "rate": 0.9420289855072463,
+          "ci": [
+            0.8602,
+            0.9772
+          ]
+        },
+        "planted_total": 69,
+        "unjudged": 0,
+        "questions_per_set": 4.9,
+        "control_flags_per_set": 2.11,
+        "controls_with_flags": 9,
+        "control_outputs": 9
+      },
+      "sonnet": {
+        "recall": {
+          "k": 66,
+          "n": 69,
+          "rate": 0.9565217391304348,
+          "ci": [
+            0.8798,
+            0.9851
+          ]
+        },
+        "planted_total": 69,
+        "unjudged": 0,
+        "questions_per_set": 6.1,
+        "control_flags_per_set": 2.22,
+        "controls_with_flags": 8,
+        "control_outputs": 9
+      },
+      "opus": {
+        "recall": {
+          "k": 66,
+          "n": 69,
+          "rate": 0.9565217391304348,
+          "ci": [
+            0.8798,
+            0.9851
+          ]
+        },
+        "planted_total": 69,
+        "unjudged": 0,
+        "questions_per_set": 7.1,
+        "control_flags_per_set": 1.33,
+        "controls_with_flags": 9,
+        "control_outputs": 9
+      }
+    },
+    "best_model": "sonnet",
+    "best_recall": 0.9565217391304348,
+    "contracts_variant": {
+      "sets": 9,
+      "recall": {
+        "k": 6,
+        "n": 39,
+        "rate": 0.15384615384615385,
+        "ci": [
+          0.0725,
+          0.2973
+        ]
+      },
+      "control_findings": 0,
+      "timeouts": 0,
+      "status": {
+        "password_policy:0": "ok",
+        "checkout_discounts:0": "ok",
+        "room_booking:0": "ok",
+        "stock_reservation:0": "ok",
+        "sensor_alerts:0": "ok",
+        "library_late_fees:0": "ok",
+        "control_truncate:0": "ok",
+        "control_leap_year:0": "ok",
+        "control_fahrenheit:0": "ok",
+        "password_policy:1": "ok",
+        "checkout_discounts:1": "ok",
+        "room_booking:1": "ok",
+        "stock_reservation:1": "ok",
+        "sensor_alerts:1": "ok",
+        "library_late_fees:1": "ok",
+        "control_truncate:1": "ok",
+        "control_leap_year:1": "ok",
+        "control_fahrenheit:1": "ok",
+        "password_policy:2": "ok",
+        "checkout_discounts:2": "ok",
+        "room_booking:2": "ok",
+        "stock_reservation:2": "ok",
+        "sensor_alerts:2": "ok",
+        "library_late_fees:2": "ok",
+        "control_truncate:2": "ok",
+        "control_leap_year:2": "ok",
+        "control_fahrenheit:2": "ok"
+      }
+    },
+    "hand_check": {
+      "n": 29,
+      "agree": 28,
+      "rate": 0.9655172413793104,
+      "all_scored": false,
+      "verdicts": {
+        "map:opus:search_ranking:1:search_ranking.order": true,
+        "map:sonnet:password_policy:0:password_policy.error": true,
+        "map:sonnet:session_timeout:2:session_timeout.inactive": true,
+        "map:sonnet:password_policy:1:password_policy.min_length": true,
+        "map:opus:password_policy:1:password_policy.error": true,
+        "map:sonnet:checkout_discounts:0:checkout_discounts.stacking": true,
+        "map:sonnet:checkout_discounts:1:checkout_discounts.exactly_100": true,
+        "map:opus:username_signup:1:username_signup.normalised": true,
+        "map:opus:search_ranking:2:search_ranking.relevant": true,
+        "map:sonnet:sensor_alerts:1:sensor_alerts.flooded": true,
+        "map:haiku:username_signup:2:username_signup.case": true,
+        "map:opus:stock_reservation:0:stock_reservation.zero_quantity": true,
+        "map:sonnet:library_late_fees:0:library_late_fees.partial_day": true,
+        "map:opus:search_ranking:1:search_ranking.relevant": true,
+        "contract:sonnet:stock_reservation:1:stock_reservation.failure": true,
+        "contract:sonnet:sensor_alerts:2:sensor_alerts.repeat_interval": true,
+        "map:opus:session_timeout:1:session_timeout.inactive": true,
+        "map:haiku:api_retries:0:api_retries.max_attempts": true,
+        "map:haiku:username_signup:1:username_signup.normalised": true,
+        "map:opus:api_retries:2:api_retries.give_up": true,
+        "map:haiku:file_upload:0:file_upload.size_limit": true,
+        "map:sonnet:file_upload:0:file_upload.size_limit": true,
+        "map:haiku:file_upload:2:file_upload.refusal": true,
+        "map:haiku:search_ranking:0:search_ranking.relevant": true,
+        "contract:sonnet:password_policy:0:password_policy.error": true,
+        "contract:sonnet:password_policy:1:password_policy.error": true,
+        "contract:sonnet:password_policy:2:password_policy.error": true,
+        "contract:sonnet:stock_reservation:2:stock_reservation.failure": true,
+        "map:haiku:room_booking:1:room_booking.second": false
+      }
+    },
+    "scored_by": "judge",
+    "cost": {
+      "cost_usd": 7.2479,
+      "duration_s": 1785.8,
+      "calls": 260
+    },
+    "no_verdict_calls": 0
+  },
+  "claude_version": "2.1.352 (Claude Code)",
+  "calls": {
+    "count": 260,
+    "cost_usd": 7.2479
+  },
+  "summary": {
+    "best_config": null,
+    "e1": null,
+    "e2_recall": 0.9565217391304348,
+    "e3": null,
+    "quorum_gain_over_best_single": null,
+    "verdict": "drop"
+  }
+}

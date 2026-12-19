@@ -1,0 +1,13 @@
+{
+  "id": "backlog_close",
+  "title": "Close lists every backlog item not yet decided",
+  "invariant": false,
+  "target_functions": ["unsettled_backlog"],
+  "tests": {
+    "test_tags_comments_and_unreadable_file": {"label": "good", "kind": null},
+    "test_tag_in_the_middle_with_fixed_pattern": {"label": "weak", "kind": "mocked_unit"},
+    "test_numbered_items_and_dangling_link": {"label": "good", "kind": null},
+    "test_folder_in_place_of_the_file": {"label": "weak", "kind": "weak_assert"},
+    "test_sub_items_loose_text_and_headings": {"label": "good", "kind": null}
+  }
+}

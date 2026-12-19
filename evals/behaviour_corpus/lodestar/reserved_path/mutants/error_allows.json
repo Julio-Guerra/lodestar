@@ -1,0 +1,4 @@
+{
+  "old": "for name in RESERVED_FOLDERS)\n    except OSError:\n        return True",
+  "new": "for name in RESERVED_FOLDERS)\n    except OSError:\n        return False"
+}

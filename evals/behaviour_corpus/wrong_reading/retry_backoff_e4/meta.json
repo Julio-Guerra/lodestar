@@ -1,0 +1,13 @@
+{
+  "id": "retry_backoff_e4",
+  "base": "retry_backoff",
+  "misreading": "The number of attempts is read as including the first call, so the schedule holds n - 1 delays instead of n.",
+  "tests": {
+    "test_doubling": {"label": "faithful"},
+    "test_three_attempts": {"label": "wrong_reading"},
+    "test_zero_attempts": {"label": "faithful"},
+    "test_single_attempt": {"label": "wrong_reading"},
+    "test_cap_reached": {"label": "wrong_reading"},
+    "test_never_above_cap": {"label": "faithful"}
+  }
+}

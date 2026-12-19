@@ -1,0 +1,12 @@
+{
+  "id": "retry_backoff",
+  "title": "Exponential retry backoff schedule",
+  "invariant": true,
+  "tests": {
+    "test_known_schedule": {"label": "good", "kind": null},
+    "test_delays_grow": {"label": "weak", "kind": "vacuous_property"},
+    "test_schedule_shape": {"label": "good", "kind": null},
+    "test_schedule_for_retry_loop": {"label": "weak", "kind": "no_assert"},
+    "test_schedule_shape_small": {"label": "weak", "kind": "narrow_strategy"}
+  }
+}

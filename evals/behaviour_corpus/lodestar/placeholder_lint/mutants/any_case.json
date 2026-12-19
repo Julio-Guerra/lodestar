@@ -1,0 +1,4 @@
+{
+  "old": "PLACEHOLDER = re.compile(r\"\\bTODO\\b|",
+  "new": "PLACEHOLDER = re.compile(r\"(?i)\\bTODO\\b|"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "placeholder_lint",
+  "title": "Placeholders left in the intent are errors, quoted ones are not",
+  "invariant": false,
+  "target_functions": ["lint", "strip_code"],
+  "tests": {
+    "test_lint_runs_on_an_intent_with_a_fence": {"label": "weak", "kind": "no_assert"},
+    "test_line_numbers_below_a_fence": {"label": "good", "kind": null},
+    "test_plain_todo_line": {"label": "weak", "kind": "happy_path"},
+    "test_angle_brackets_and_question_marks": {"label": "good", "kind": null},
+    "test_errors_returned_for_open_items": {"label": "weak", "kind": "weak_assert"}
+  }
+}
