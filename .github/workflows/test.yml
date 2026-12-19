@@ -5,10 +5,10 @@ on:
   push:
     branches: [main, dev]
   pull_request:
-    types: [opened, edited, synchronize, reopened]   # edited: the pr-title job rechecks a renamed PR
+    # Not on a PR edit: that run would become the commit's latest and hide this one (title check: pr-title.yml).
+    types: [opened, synchronize, reopened]
 jobs:
   unittest:
-    if: github.event.action != 'edited'   # a title edit only needs pr-title
     strategy:
       # One failing job must not cancel the others and hide their result.
       fail-fast: false
@@ -52,14 +52,3 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         run: python3 .github/scripts/check_version_bump.py "$BASE" HEAD
-
-  # PRs into dev are squash-merged: their title is the commit release-please reads to choose the next version.
-  pr-title:
-    if: github.event_name == 'pull_request' && github.base_ref == 'dev'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Conventional Commits prefix
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: python3 .github/scripts/check_pr_title.py

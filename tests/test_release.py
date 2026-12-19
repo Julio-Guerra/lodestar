@@ -154,6 +154,8 @@ class TestWorkflows(unittest.TestCase):
     def setUp(self):
         self.test = (ROOT / ".github" / "workflows" / "test.yml").read_text()
         self.release = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        title = ROOT / ".github" / "workflows" / "pr-title.yml"
+        self.title = title.read_text() if title.exists() else ""
 
     def job(self, text, name):
         """The text of one job in a workflow, up to the next job at the same indentation."""
@@ -179,7 +181,29 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("pushes to `main` and `dev`", ci)
 
     def test_a_title_edit_does_not_rerun_the_matrix(self):
-        self.assertIn("if: github.event.action != 'edited'", self.job(self.test, "unittest"))
+        # An `edited` run of test.yml (unittest skipped) became the commit's latest run and hid the full one,
+        # so the dev ruleset refused the merge: test.yml must not run on `edited` at all.
+        on = re.search(r"^on:\n(.*?)^jobs:", self.test, re.M | re.S).group(1)
+        types = re.search(r"types:\s*\[([^\]]*)\]", on)
+        self.assertIsNotNone(types, "test.yml: pull_request must list its types")
+        self.assertEqual([t.strip() for t in types.group(1).split(",")], ["opened", "synchronize", "reopened"])
+        self.assertNotIn("edited", self.test)
+        self.assertNotIn("if:", self.job(self.test, "unittest"))
+        self.assertIsNone(re.search(r"^  pr-title:", self.test, re.M), "pr-title must leave test.yml")
+
+    def test_title_check_has_its_own_workflow(self):
+        on = re.search(r"^on:\n(.*?)^(?:permissions|jobs):", self.title, re.M | re.S)
+        self.assertIsNotNone(on, "pr-title.yml's on: block")
+        self.assertNotIn("push:", on.group(1))
+        types = re.search(r"types:\s*\[([^\]]*)\]", on.group(1))
+        self.assertIsNotNone(types, "pr-title.yml: pull_request must list its types")
+        self.assertEqual([t.strip() for t in types.group(1).split(",")],
+                         ["opened", "edited", "synchronize", "reopened"])
+        self.assertRegex(self.title, r"(?m)^permissions:\n  contents: read\n(?!  \S)")
+        self.assertEqual(re.findall(r"(?m)^  (\S+):\n", self.title.split("\njobs:\n", 1)[1]), ["pr-title"])
+        ci = flat(section((ROOT / "CONTRIBUTING.md").read_text(), "Pull requests"))
+        self.assertIn("`.github/workflows/pr-title.yml`", ci)
+        self.assertIn("editing a PR never reruns the tests", ci)
 
     def test_version_bump_job_guards_main(self):
         job = self.job(self.test, "version-bump")
@@ -192,7 +216,7 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("pull_request:", self.test)
 
     def test_pr_title_job_reads_the_title_from_env(self):
-        job = self.job(self.test, "pr-title")
+        job = self.job(self.title, "pr-title")   # the dev ruleset requires a check named pr-title
         self.assertIn("github.base_ref == 'dev'", job)
         self.assertIn("PR_TITLE: ${{ github.event.pull_request.title }}", job)
         self.assertIn(".github/scripts/check_pr_title.py", job)
@@ -201,7 +225,7 @@ class TestWorkflows(unittest.TestCase):
         for line in run_lines:   # never interpolated into the shell
             self.assertNotIn("github.event.pull_request.title", line)
         for kind in ("opened", "edited", "synchronize", "reopened"):
-            self.assertIn(kind, self.test)
+            self.assertIn(kind, self.title)
 
     def test_release_runs_release_please_on_dev_and_moves_main(self):
         r = self.release
