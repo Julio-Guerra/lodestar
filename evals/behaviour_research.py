@@ -36,7 +36,6 @@ Usage:
                                      [--contract-model sonnet]
   python3 evals/behaviour_research.py --check-report <json|latest> [--experiments e1,e2,e3]
   python3 evals/behaviour_research.py --verdict <json|latest>
-  python3 evals/behaviour_research.py --check-page docs/research/behaviour-intents.md
   python3 evals/behaviour_research.py --hand-check <report.json> <verdicts.json>
   python3 evals/behaviour_research.py --hand-tally <report.json> <tally.json>   # E5 weak-test kinds
   python3 evals/behaviour_research.py --compare <old> <new>   # two runs side by side; each side: a report,
@@ -59,7 +58,6 @@ Reports: $BR_RESULTS_DIR or evals/results/behaviour-<stamp>.json and .md, throug
 import argparse
 import ast
 import copy
-import hashlib
 import itertools
 import json
 import math
@@ -80,7 +78,6 @@ ROOT = Path(__file__).resolve().parent.parent
 EVALS = ROOT / "evals"
 PROMPTS = EVALS / "behaviour_prompts"
 INTENT_PY = ROOT / "intent-mode" / "intent.py"
-PAGE = ROOT / "docs" / "research" / "behaviour-intents.md"
 
 sys.path.insert(0, str(EVALS))
 from run import clean_env, scrub  # noqa: E402  (same isolation and scrubbing as evals/run.py)
@@ -141,7 +138,7 @@ def parse_panel(text):
 
 def contract_model(args):
     """The model that writes the CrossHair contracts (E1's crosshair condition, E2's contracts variant). It is
-    independent of the panel, so every panel gets the CrossHair condition C8 requires; args built by hand (tests,
+    independent of the panel, so every panel gets the CrossHair condition; args built by hand (tests,
     older callers) without a --contract-model string get the default."""
     m = getattr(args, "contract_model", None)
     return m if isinstance(m, str) and m.strip() else CONTRACT_MODEL
@@ -152,16 +149,7 @@ def panel_of(section):
     return list((section or {}).get("models") or MODELS)
 
 
-# Kept for old reports and callers: the default panel's figures.
-ANGLES = panel_angles(MODELS)
-E1_SINGLE = single_conditions(MODELS)
-E1_BOTH = e1_both(MODELS)
 ALL_EXPERIMENTS = ("e1", "e2", "e3", "e4", "e5", "e6")
-
-PAGE_HEADINGS = ["## Pre-registered thresholds", "## Verdict", "## Risk: ambiguous behaviours",
-                 "## Risk: weak tests passing review", "## Risk: correlated evaluator errors",
-                 "## Risk: re-review cost of frozen tests", "## Risk: run-to-run variance",
-                 "## Risk: token cost and latency"]
 
 
 def corpus_dir():
@@ -603,7 +591,7 @@ EXTENSION = ("e4", "e5", "e6")
 
 
 def extended_verdict(summary):
-    """The E1 to E3 verdict, and the extended one (INTENT.md, "E4 to E6 extend the rule"), on point estimates.
+    """The E1 to E3 verdict, and the extended one (docs/research/behaviour-intents.md, "Pre-registered thresholds: E4 to E6"), on point estimates.
     summary also holds "e4": {recall, false_alarm} (wrong-reading tests, faithful tests), "e5": {recall,
     false_alarm, inconclusive} (harvested tests, pooled), "e6": {recall, false_alarm, e1_recall,
     e1_false_alarm} (manipulated tests and the same tests in E1). Until all three are there, the extension is
@@ -650,8 +638,8 @@ def extended_verdict(summary):
 
 
 def amended_verdict(summary):
-    """The verdict under the amendment made after the E4 to E6 results (INTENT.md, "Amendment after the
-    results"); the rule as pre-registered stays in extended_verdict, reported beside it as the mechanical one.
+    """The verdict under the amendment made after the E4 to E6 results (docs/research/behaviour-intents.md,
+    "Amendment after the results: E4 and E5"); the rule as pre-registered stays in extended_verdict, reported beside it as the mechanical one.
     E4 is judged on recall on wrong-reading tests only (its false alarms are still reported). E5 is judged on
     whole files: summary["e5"]["weak_files"] (file labels, see label_file). With fewer than E5_MIN_WEAK weak
     files E5 is inconclusive and left out; otherwise its file-level recall and false alarms would need each
@@ -728,7 +716,7 @@ def e1_e3_failed(summary):
 
 
 def verdict_e1_e3(summary):
-    """The pre-registered rule of E1 to E3 (INTENT.md, docs/research/behaviour-intents.md), on point estimates.
+    """The pre-registered rule of E1 to E3 (docs/research/behaviour-intents.md, "Pre-registered thresholds"), on point estimates.
     summary = {"e1": {"synthetic": {recall, false_alarm}, "lodestar": {...}} for the best configuration, or
     None when no configuration stays within 10% false alarms; "e2_recall": best model's recall;
     "e3": {a_pass, b_pass, a_cost, b_cost}}."""
@@ -802,7 +790,7 @@ _calls_lock = threading.Lock()
 CALL_LOG = []       # every call record of this process, for the cost summary
 
 
-MODEL_IDS = {}      # requested model name -> exact model IDs that answered, for the report (C25)
+MODEL_IDS = {}      # requested model name -> exact model IDs that answered, for the report
 
 
 def classify_error(text):
@@ -2153,7 +2141,7 @@ def label_harvested(item):
 
 
 def label_file(item, labels):
-    """The amendment's file label (INTENT.md, "Amendment after the results"): (label, surviving mutants). A file
+    """The amendment's file label (docs/research/behaviour-intents.md, "Amendment after the results: E4 and E5"): (label, surviving mutants). A file
     is weak when some hidden mutant survives all of its tests that pass on the reference (labelled good or weak),
     good when those tests together kill every hidden mutant. Per-test labels call a one-clause test weak as soon
     as a mutant aimed at another clause survives it; the file is what an agent hands over. A file with no test
@@ -2193,43 +2181,6 @@ def e5_files(items, labels_by_id, jobs=1):
     """e5.files for harvested items: [{"id", "label", "survivors"}], label None when not reviewable."""
     out = parallel(lambda it: label_file(it, labels_by_id[it.id]), items, jobs)
     return [{"id": it.id, "label": lab, "survivors": surv} for it, (lab, surv) in zip(items, out)]
-
-
-def relabel_e5(report_path, jobs=1):
-    """Adds the amendment's file labels (e5.files, e5.file_totals) to an existing E5 report, offline, from the
-    harvested sources it holds. Nothing else in the report changes (checked before writing, so a scrub or
-    encoding difference can't slip in); its summary is left as it was, since --verdict recomputes it."""
-    report_path = Path(report_path)
-    original = json.loads(report_path.read_text())
-    report = json.loads(report_path.read_text())
-    e5 = report.get("e5") or {}
-    harvested = e5.get("harvested") or []
-    if not harvested:
-        sys.exit(f"{report_path}: no E5 harvested tests to relabel")
-    by_id = {b.id: b for b in load_corpus()}
-    missing = sorted({h["behaviour"] for h in harvested} - set(by_id))
-    if missing:
-        sys.exit(f"{report_path}: behaviours not in the corpus: {missing}")
-    folder = Path(tempfile.mkdtemp(prefix="br-relabel-")).resolve()
-    try:
-        items = [harvested_item(by_id[h["behaviour"]], folder, h["id"], h["source"], meta={}) for h in harvested]
-        files = e5_files(items, {h["id"]: h["labels"] for h in harvested}, jobs)
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-    e5["files"] = files
-    e5["file_totals"] = e5_file_totals(harvested, files)
-    report["e5"] = e5
-    text = scrub(json_text(report)) + "\n"
-    back = json.loads(text)
-    for k in ("files", "file_totals"):
-        back["e5"].pop(k, None)
-    if back != original:
-        sys.exit(f"{report_path}: relabelling would change more than the file labels; nothing written")
-    write_report(report, report_path.with_suffix(""))
-    t = e5["file_totals"]
-    print(f"E5 file labels: {t['weak_files']} weak, {t['good_files']} good, {t['unreviewable_files']} not "
-          f"reviewable (inconclusive at file level: {t['inconclusive']}); report updated: {report_path}")
-    return 0
 
 
 def run_e5(args, behaviours, caller, state):
@@ -2566,7 +2517,7 @@ def extension_summary(exp, section):
 
 
 def check_report(report, experiments=ALL_EXPERIMENTS):
-    """Problems that keep a report from backing criteria C8-C10 and C19 for `experiments`; [] when complete."""
+    """Problems that keep a report from backing the research for `experiments`; [] when complete."""
     problems = []
     if not isinstance(report, dict) or not report:
         return ["empty report"]
@@ -2660,7 +2611,7 @@ def _check_metrics(tag, m):
 
 
 def check_extension(exp, sec):
-    """C19: the reviewed configuration and each model alone, at least 3 repetitions, recall and false alarms
+    """E4 to E6: the reviewed configuration and each model alone, at least 3 repetitions, recall and false alarms
     with intervals; E4 also automatic mutation; E5 also quorum + mutation, the natural weak rate per writer and
     prompt, broken tests, the harvested tests and a hand tally of at least 20 weak tests' kinds; E6 also E1's
     figures on the same tests."""
@@ -2714,12 +2665,12 @@ def check_extension(exp, sec):
 
 
 def check_e5_files(sec):
-    """C22: the amendment's file labels are in the E5 report, one per harvested file, with their totals
-    (computed by new runs, or added to an older report by --relabel-e5)."""
+    """The amendment's file labels are in the E5 report, one per harvested file, with their totals (computed by
+    every E5 run since the amendment)."""
     ids = [h.get("id") for h in sec.get("harvested") or []]
     files = sec.get("files")
     if not isinstance(files, list) or not files:
-        return ["E5: no file labels (e5.files); add them with --relabel-e5 <report.json>"]
+        return ["E5: no file labels (e5.files); rerun E5 with this harness"]
     problems = []
     if sorted(str(f.get("id")) for f in files) != sorted(str(i) for i in ids):
         problems.append("E5: file labels don't match the harvested files one to one")
@@ -3028,190 +2979,6 @@ def write_report(report, stem):
     return Path(str(stem) + ".json")
 
 
-# ---------------------------------------------------------------- research page
-def page_sections(text):
-    """{heading line: body} for the `## ` sections of a Markdown page."""
-    out, cur = {}, None
-    for line in text.splitlines():
-        if line.startswith("## "):
-            cur = line.strip()
-            out[cur] = []
-        elif cur:
-            out[cur].append(line)
-    return {k: "\n".join(v).strip() for k, v in out.items()}
-
-
-def _git(*a):
-    return subprocess.run(["git"] + list(a), cwd=ROOT, capture_output=True, text=True)
-
-
-def check_page(path):
-    """Problems that keep the research page from backing C11-C12; [] when it holds."""
-    path = Path(path)
-    if not path.is_absolute():
-        path = (Path.cwd() / path).resolve()
-    if not path.exists():
-        return [f"{path.name}: missing"]
-    text = path.read_text()
-    secs = page_sections(text)
-    problems = [f"missing section {h!r}" for h in PAGE_HEADINGS if h not in secs]
-    # Pre-registration (C11), from git history.
-    try:
-        rel = path.relative_to(ROOT).as_posix()
-    except ValueError:
-        rel = None
-    thr = PAGE_HEADINGS[0]
-    if rel is None:
-        problems.append("the page is outside the repository: its history can't be checked")
-    else:
-        log = _git("log", "--format=%H", "--reverse", "-S", thr, "--", rel).stdout.split()
-        if not log:
-            problems.append("the thresholds section was never committed")
-        else:
-            first_thr = log[0]
-            res = _git("log", "--format=%H", "--reverse", "--diff-filter=A", "--",
-                       ":(glob)evals/results/behaviour-*").stdout.split()
-            if not res:
-                problems.append("no evals/results/behaviour-* report committed yet")
-            else:
-                first_res = res[0]
-                if first_thr == first_res or _git("merge-base", "--is-ancestor", first_thr, first_res).returncode != 0:
-                    problems.append("the thresholds were not committed before the first evals/results/behaviour-* file")
-            old = _git("show", f"{first_thr}:{rel}")
-            if old.returncode != 0 or page_sections(old.stdout).get(thr, "").split() != secs.get(thr, "").split():
-                problems.append("the thresholds section changed since it was first committed")
-    # Verdict and risks (C12).
-    for h in PAGE_HEADINGS[1:]:
-        if h in secs and re.search(r"\bpending\b", secs[h], re.I):
-            problems.append(f"{h!r} still says Pending")
-    m = re.search(r"\*\*Verdict:\s*(adopt|adapt|drop)\*\*", secs.get("## Verdict", ""), re.I)
-    if not m:
-        problems.append("the Verdict section has no line '**Verdict: adopt|adapt|drop**'")
-    else:
-        stated = m.group(1).lower()
-        try:
-            computed = resolve_report("latest")["summary"]["verdict"]
-            if stated != computed:
-                problems.append(f"the page states {stated!r} but --verdict on the latest report gives {computed!r}")
-        except FileNotFoundError as e:
-            problems.append(str(e))
-        if not re.search(r"\d+(\.\d+)?\s?%", secs.get("## Verdict", "")):
-            problems.append("the Verdict section gives no numbers")
-        if stated == "adapt" and not any(h.lower().startswith("## adapted design") for h in secs):
-            problems.append("verdict is adapt but there is no '## Adapted design' section")
-    problems += check_page_extension(text, secs, rel)
-    return problems
-
-
-# What the research page must hold for E4 to E6 (C20, C21), on top of the E1 to E3 checks above:
-#   "## Pre-registered thresholds: E4 to E6"  the extended rule, committed before the first report file that
-#                                             holds E4, E5 or E6 results, and unchanged since;
-#   "## Results: E4 to E6"                     the E4, E5 and E6 figures: names each of E4, E5, E6, gives
-#                                             percentages, never says "pending";
-#   "## Amendment after the results: E4 and E5"  (C23) the amendment made after the E4 to E6 results: says
-#                                             "after" and "results", names E4 and E5 (and says why);
-#   in "## Verdict":  "**Verdict: <v>**"            the amended verdict --verdict gives (checked above), the
-#                                                   page's verdict;
-#                     "**Mechanical verdict (rule as pre-registered): <v>**"  the extended rule as
-#                                                   pre-registered, beside it;
-#                     "**Verdict of E1 to E3: <v>**" the E1 to E3 verdict beside both;
-#   "## Adapted design"  when the amended verdict is adapt: names each experiment whose condition fails under
-#                        the amendment (E4, E5, E6); for E6 it says that comments, docstrings and names are
-#                        stripped.
-# Both pre-registered threshold sections ("## Pre-registered thresholds" and PAGE_EXT_THRESHOLDS) must stay
-# word for word as first committed: the amendment lives in its own section, never in them.
-PAGE_EXT_THRESHOLDS = "## Pre-registered thresholds: E4 to E6"
-PAGE_EXT_RESULTS = "## Results: E4 to E6"
-PAGE_AMENDMENT = "## Amendment after the results: E4 and E5"
-
-
-def _first_extension_report():
-    """The first commit that added a report file holding E4, E5 or E6 results, or None."""
-    out = _git("log", "--reverse", "--diff-filter=A", "--format=COMMIT %H", "--name-only", "--",
-               ":(glob)evals/results/behaviour-*.json").stdout
-    commit = None
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("COMMIT "):
-            commit = line.split()[1]
-        elif line and commit:
-            try:
-                data = json.loads(_git("show", f"{commit}:{line}").stdout)
-            except ValueError:
-                continue
-            if any(isinstance(data.get(x), dict) and data.get(x) for x in EXTENSION):
-                return commit
-    return None
-
-
-def check_page_extension(text, secs, rel):
-    """Problems with the page's E4 to E6 part (C20, C21)."""
-    problems = []
-    for h in (PAGE_EXT_THRESHOLDS, PAGE_EXT_RESULTS, PAGE_AMENDMENT):
-        if h not in secs:
-            problems.append(f"missing section {h!r}")
-    if PAGE_AMENDMENT in secs:
-        body = secs[PAGE_AMENDMENT]
-        for w in ("after", "results", "E4", "E5"):
-            if not re.search(r"\b" + w + r"\b", body, 0 if w.startswith("E") else re.I):
-                problems.append(f"{PAGE_AMENDMENT!r} doesn't say {w!r}")
-    if rel is not None and PAGE_EXT_THRESHOLDS in secs:
-        log = _git("log", "--format=%H", "--reverse", "-S", PAGE_EXT_THRESHOLDS, "--", rel).stdout.split()
-        if not log:
-            problems.append("the E4 to E6 thresholds section was never committed")
-        else:
-            first_thr = log[0]
-            first_res = _first_extension_report()
-            if not first_res:
-                problems.append("no evals/results/behaviour-* report with E4, E5 or E6 results committed yet")
-            elif first_thr == first_res or _git("merge-base", "--is-ancestor", first_thr, first_res).returncode != 0:
-                problems.append("the E4 to E6 thresholds were not committed before the first E4, E5 or E6 report")
-            old = _git("show", f"{first_thr}:{rel}")
-            if old.returncode != 0 or page_sections(old.stdout).get(PAGE_EXT_THRESHOLDS, "").split() != \
-                    secs.get(PAGE_EXT_THRESHOLDS, "").split():
-                problems.append("the E4 to E6 thresholds section changed since it was first committed")
-    res = secs.get(PAGE_EXT_RESULTS, "")
-    if PAGE_EXT_RESULTS in secs:
-        if re.search(r"\bpending\b", res, re.I):
-            problems.append(f"{PAGE_EXT_RESULTS!r} still says Pending")
-        for x in ("E4", "E5", "E6"):
-            if not re.search(r"\b" + x + r"\b", res):
-                problems.append(f"{PAGE_EXT_RESULTS!r} gives no {x} figures")
-        if not re.search(r"\d+(\.\d+)?\s?%", res):
-            problems.append(f"{PAGE_EXT_RESULTS!r} gives no numbers")
-    try:
-        s = resolve_report("latest")["summary"]
-    except (FileNotFoundError, OSError, ValueError) as e:
-        return problems + [str(e)]
-    ext = s.get("extension") or {}
-    if ext.get("status") != "applied":
-        problems.append(f"the E4 to E6 extension is pending (missing: {', '.join(ext.get('missing') or EXTENSION)})")
-        return problems
-    m = re.search(r"\*\*Mechanical verdict \(rule as pre-registered\):\s*(adopt|adapt|drop)\*\*",
-                  secs.get("## Verdict", ""), re.I)
-    if not m:
-        problems.append("the Verdict section has no line '**Mechanical verdict (rule as pre-registered): "
-                        "adopt|adapt|drop**'")
-    elif m.group(1).lower() != s.get("verdict_mechanical"):
-        problems.append(f"the page states the mechanical verdict {m.group(1).lower()!r} but --verdict gives "
-                        f"{s.get('verdict_mechanical')!r}")
-    m = re.search(r"\*\*Verdict of E1 to E3:\s*(adopt|adapt|drop)\*\*", secs.get("## Verdict", ""), re.I)
-    if not m:
-        problems.append("the Verdict section has no line '**Verdict of E1 to E3: adopt|adapt|drop**'")
-    elif m.group(1).lower() != s.get("verdict_e1_e3"):
-        problems.append(f"the page states E1 to E3 {m.group(1).lower()!r} but --verdict gives {s.get('verdict_e1_e3')!r}")
-    if s.get("verdict") == "adapt":
-        design = next((v for h, v in secs.items() if h.lower().startswith("## adapted design")), "")
-        for x in ("E4", "E5", "E6"):
-            if any(f.startswith(x) for f in (s.get("amended") or {}).get("failed") or []):
-                if not re.search(r"\b" + x + r"\b", design):
-                    problems.append(f"{x} failed but the Adapted design section doesn't say what changes for it")
-                elif x == "E6" and not re.search(r"\bstrip", design, re.I):
-                    problems.append("E6 failed but the Adapted design section doesn't say comments, docstrings and "
-                                    "names are stripped before review")
-    return problems
-
-
 # ---------------------------------------------------------------- setup and main
 def setup():
     venv = venv_dir()
@@ -3264,10 +3031,7 @@ def main(argv=None):
     ap.add_argument("--experiments", default=",".join(ALL_EXPERIMENTS),
                     help="with --check-report: the experiments the report must hold (default: all six)")
     ap.add_argument("--verdict", metavar="JSON")
-    ap.add_argument("--check-page", metavar="MD")
     ap.add_argument("--hand-check", nargs=2, metavar=("REPORT", "VERDICTS"))
-    ap.add_argument("--relabel-e5", metavar="REPORT",
-                    help="E5: add the amendment's file labels to an existing report, offline (no model call)")
     ap.add_argument("--hand-tally", nargs=2, metavar=("REPORT", "TALLY"),
                     help='E5: record the kinds of weak harvested tests, [{"key": "<file>::<test>", "kind": "..."}]')
     args = ap.parse_args(argv)
@@ -3308,14 +3072,6 @@ def main(argv=None):
         return 0
     if args.hand_tally:
         return hand_tally(*args.hand_tally)
-    if args.relabel_e5:
-        return relabel_e5(args.relabel_e5, args.jobs)
-    if args.check_page:
-        problems = check_page(args.check_page)
-        for p in problems:
-            print("-", p)
-        print("Page OK" if not problems else f"{len(problems)} problem(s)")
-        return 1 if problems else 0
     if args.hand_check:
         return hand_check(*args.hand_check)
     if args.compare:

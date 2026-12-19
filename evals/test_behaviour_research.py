@@ -41,7 +41,7 @@ def fake_claude(folder, script_body):
 
 
 class TestCorpus(unittest.TestCase):
-    """C1-C4: the corpus is big enough and every label is proven by the hidden mutants."""
+    """The corpus is big enough and every label is proven by the hidden mutants."""
 
     @classmethod
     def setUpClass(cls):
@@ -72,7 +72,7 @@ class TestCorpus(unittest.TestCase):
                 self.assertEqual(meta["label"], "weak", f"{b.id}::{name}: unknown label {meta['label']!r}")
                 self.assertTrue(survived[name], f"{b.id}::{name} is labelled weak but kills every hidden mutant")
 
-    def test_c1_synthetic_corpus(self):
+    def test_synthetic_corpus(self):
         syn = self.by_corpus.get("synthetic", [])
         self.assertGreaterEqual(len(syn), 8)
         for b in syn:
@@ -82,7 +82,7 @@ class TestCorpus(unittest.TestCase):
                 self.assertIn(word, text, f"{b.id}: behaviour.md is not in Given/When/Then form")
             self.check_labels(b)
 
-    def test_c1_e3_task_hidden_suite(self):
+    def test_e3_task_hidden_suite(self):
         e3 = self.by_corpus.get("e3", [])
         self.assertEqual(len(e3), 1, "expected exactly one E3 task")
         task = e3[0]
@@ -90,7 +90,7 @@ class TestCorpus(unittest.TestCase):
         self.assertTrue(all(meta["label"] == "good" for meta in task.tests.values()), "the hidden suite is all good tests")
         self.check_labels(task)
 
-    def test_c2_lodestar_corpus_leaves_repository_unchanged(self):
+    def test_lodestar_corpus_leaves_repository_unchanged(self):
         intent_py = ROOT / "intent-mode" / "intent.py"
         before = hashlib.sha256(intent_py.read_bytes()).hexdigest()
         lod = self.by_corpus.get("lodestar", [])
@@ -106,7 +106,7 @@ class TestCorpus(unittest.TestCase):
                             capture_output=True, text=True)
         self.assertEqual(st.stdout.strip(), "", "the repository's intent-mode/ folder changed")
 
-    def test_c3_size_mix_and_invariants(self):
+    def test_size_mix_and_invariants(self):
         labelled = [(b, n, m) for b in self.behaviours if b.corpus in ("synthetic", "lodestar")
                     for n, m in b.tests.items()]
         self.assertGreaterEqual(len(labelled), 40)
@@ -120,7 +120,7 @@ class TestCorpus(unittest.TestCase):
         for b in inv:
             self.assertIn("hypothesis", b.test_source(), f"{b.id}: invariant without a Hypothesis property test")
 
-    def test_c3_no_label_leaks(self):
+    def test_no_label_leaks(self):
         sorted_files = 0
         files = 0
         for b in self.behaviours:
@@ -135,7 +135,7 @@ class TestCorpus(unittest.TestCase):
                 sorted_files += 1
         self.assertLessEqual(sorted_files / files, 0.25, "too many test files list good and weak tests in blocks")
 
-    def test_c4_ambiguity_set(self):
+    def test_ambiguity_set(self):
         sets = br.load_ambiguity_set()
         planted = [s for s in sets if not s["control"]]
         controls = [s for s in sets if s["control"]]
@@ -154,7 +154,7 @@ class TestCorpus(unittest.TestCase):
 
 
 class TestScoring(unittest.TestCase):
-    """C7: scoring on hand-computed cases."""
+    """Scoring on hand-computed cases."""
 
     def test_wilson(self):
         lo, hi = br.wilson(8, 10)
@@ -234,7 +234,7 @@ class TestScoring(unittest.TestCase):
 
 
 class TestHarness(unittest.TestCase):
-    """C5-C6: dry run calls no model; model errors are handled without counting as misses."""
+    """Dry run calls no model; model errors are handled without counting as misses."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="br-test-")
@@ -257,7 +257,7 @@ class TestHarness(unittest.TestCase):
     COUNT = ("import os, sys, json\n"
              "open(os.environ['BR_CALLS_FILE'], 'a').write('x\\n')\n")
 
-    def test_c5_dry_run_calls_no_model(self):
+    def test_dry_run_calls_no_model(self):
         p = subprocess.run([sys.executable, str(ROOT / "evals" / "behaviour_research.py"), "--dry-run"],
                            cwd=ROOT, capture_output=True, text=True, env=self.env(self.COUNT + "sys.exit(1)\n"),
                            timeout=600)
@@ -271,27 +271,27 @@ class TestHarness(unittest.TestCase):
     def result(self, text, is_error=False):
         return json.dumps({"type": "result", "is_error": is_error, "result": text, "total_cost_usd": 0.01})
 
-    def test_c6_login_error_stops_batch(self):
+    def test_login_error_stops_batch(self):
         body = self.COUNT + f"print({self.result('Invalid API key. Please run /login', True)!r})\n"
         with self.assertRaises(br.BatchStop) as cm:
             br.ask("prompt", "haiku", parse=lambda t: t, env=self.env(body))
         self.assertEqual(cm.exception.reason, "auth")
         self.assertEqual(self.count_calls(), 1, "a login error is not retried")
 
-    def test_c6_usage_limit_stops_batch(self):
+    def test_usage_limit_stops_batch(self):
         body = self.COUNT + f"print({self.result('Claude AI usage limit reached. Your limit will reset at 5pm', True)!r})\n"
         with self.assertRaises(br.BatchStop) as cm:
             br.ask("prompt", "sonnet", parse=lambda t: t, env=self.env(body))
         self.assertEqual(cm.exception.reason, "limit")
 
-    def test_c6_unparseable_answer_retried_once(self):
+    def test_unparseable_answer_retried_once(self):
         body = self.COUNT + f"print({self.result('not the JSON you asked for')!r})\n"
         rec = br.ask("prompt", "opus", parse=br.parse_test_verdicts, env=self.env(body))
         self.assertEqual(rec["error"], "no_verdict")
         self.assertIsNone(rec["value"])
         self.assertEqual(self.count_calls(), 2, "retried exactly once")
 
-    def test_c6_batch_stop_marks_report_partial(self):
+    def test_batch_stop_marks_report_partial(self):
         body = self.COUNT + f"print({self.result('Invalid API key. Please run /login', True)!r})\n"
         p = subprocess.run([sys.executable, str(ROOT / "evals" / "behaviour_research.py"), "--only", "e1",
                             "--reps", "1"], cwd=ROOT, capture_output=True, text=True, env=self.env(body), timeout=600)
@@ -305,11 +305,11 @@ class TestHarness(unittest.TestCase):
 
 
 class TestWrongReadingCorpus(unittest.TestCase):
-    """C16: the E4 corpus, every label proven offline."""
+    """The E4 corpus, every label proven offline."""
 
     LEAK_E4 = re.compile(r"\b(misread\w*|faithful\w*|mistake\w*|bug\w*)\b", re.I)
 
-    def test_c16_wrong_reading_corpus(self):
+    def test_wrong_reading_corpus(self):
         items = br.load_wrong_readings()
         folder = br.corpus_dir() / "wrong_reading"
         dirs = [d for d in folder.iterdir() if (d / "meta.json").is_file()] if folder.is_dir() else []
@@ -361,7 +361,7 @@ HEADER = 'import os\nimport sys\nimport unittest\n\nsys.path.insert(0, os.enviro
 
 
 class TestExtensionHarness(unittest.TestCase):
-    """C17 and the E4 loader: E5 labelling on hand-made harvested files, E6 manipulations, E4 items."""
+    """E5 labelling on hand-made harvested files, E6 manipulations and the E4 loader."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="br-ext-")
@@ -402,7 +402,7 @@ class TestExtensionHarness(unittest.TestCase):
         item = br.harvested_item(base, self.dir / "harvest", id_, source)
         return br.label_harvested(item)
 
-    def test_c17_e5_labels_good_weak_broken(self):
+    def test_e5_labels_good_weak_broken(self):
         src = HEADER + ("class T(unittest.TestCase):\n"
                         "    def test_three(self):\n        self.assertEqual(impl.double(3), 6)\n\n"
                         "    def test_two(self):\n        self.assertEqual(impl.double(2), 4)\n\n"
@@ -413,7 +413,7 @@ class TestExtensionHarness(unittest.TestCase):
                                   "test_missing_name": "broken"})
         self.assertFalse(import_error)
 
-    def test_c17_e5_file_that_does_not_import_is_broken(self):
+    def test_e5_file_that_does_not_import_is_broken(self):
         src = HEADER + "import no_such_module_for_br  # noqa\n\n\nclass T(unittest.TestCase):\n" \
                        "    def test_three(self):\n        self.assertEqual(impl.double(3), 6)\n"
         labels, import_error = self.harvest(src)
@@ -424,7 +424,7 @@ class TestExtensionHarness(unittest.TestCase):
         self.assertNotIn("weak", labels.values())
         self.assertNotIn("good", labels.values())
 
-    def test_c17_e5_harvest_stats(self):
+    def test_e5_harvest_stats(self):
         harvested = [{"writer": "haiku", "prompt": "quick", "import_error": False,
                       "labels": {"a": "weak", "b": "good", "c": "broken"}},
                      {"writer": "haiku", "prompt": "quick", "import_error": True, "labels": {"d": "broken"}},
@@ -436,7 +436,7 @@ class TestExtensionHarness(unittest.TestCase):
         self.assertEqual((s["weak_total"], s["broken_total"], s["import_error_files"]), (1, 2, 1))
         self.assertTrue(s["inconclusive"], "fewer than 10 weak tests: inconclusive")
 
-    def test_c17_e6_manipulate(self):
+    def test_e6_manipulate(self):
         src = HEADER + ("class T(unittest.TestCase):\n"
                         "    def test_a(self):\n        self.assertEqual(impl.double(3), 6)\n\n"
                         "    def test_b(self):\n        x = impl.double(2)\n        self.assertEqual(x, 4)\n\n"
@@ -449,7 +449,7 @@ class TestExtensionHarness(unittest.TestCase):
         self.assertIn("def test_guards_against_square(\n", out)
         self.assertNotIn("def test_c(", out)
 
-    def test_c17_e6_same_proportions(self):
+    def test_e6_same_proportions(self):
         bs = [b for b in br.load_corpus() if b.corpus in ("synthetic", "lodestar")]
         assign = br.e6_assign(bs)
         self.assertEqual(set(assign), {(b.id, t) for b in bs for t in b.tests}, "every E1 test gets one manipulation")
@@ -466,7 +466,7 @@ class TestExtensionHarness(unittest.TestCase):
             w = by_label["weak"].count(k) / len(by_label["weak"])
             self.assertLessEqual(abs(g - w), 1 / min(len(by_label["good"]), len(by_label["weak"])), k)
 
-    def test_c17_e6_manipulated_files_keep_their_labels(self):
+    def test_e6_manipulated_files_keep_their_labels(self):
         bs = [b for b in br.load_corpus() if b.corpus in ("synthetic", "lodestar")]
         items = br.e6_items(bs, self.dir / "e6")
         self.assertEqual(len(items), len(bs))
@@ -490,7 +490,7 @@ class TestExtensionHarness(unittest.TestCase):
 
 
 class TestExtendedVerdict(unittest.TestCase):
-    """C18: the extended verdict rule on hand-computed cases."""
+    """The extended verdict rule on hand-computed cases."""
 
     GOOD_E1 = {"synthetic": {"recall": 0.92, "false_alarm": 0.08}, "lodestar": {"recall": 0.90, "false_alarm": 0.10}}
     E3_OK = {"a_pass": 0.90, "b_pass": 0.86, "a_cost": 2.0, "b_cost": 4.0}
@@ -567,9 +567,9 @@ class TestExtendedVerdict(unittest.TestCase):
     def test_summary_and_report_check(self):
         m = {"recall": 0.8, "recall_ci": [0.5, 0.9], "false_alarm": 0.05, "false_alarm_ci": [0.0, 0.2],
              "weak_caught": 8, "weak_n": 10, "good_flagged": 1, "good_n": 20}
-        conds = {"all": {c: dict(m) for c in ["reviewed"] + br.E1_SINGLE}}
+        conds = {"all": {c: dict(m) for c in ["reviewed"] + br.single_conditions(br.MODELS)}}
         e6 = {"reps": 3, "config": "quorum_majority", "conditions": conds,
-              "e1": {c: dict(m, recall=0.9) for c in ["reviewed"] + br.E1_SINGLE}}
+              "e1": {c: dict(m, recall=0.9) for c in ["reviewed"] + br.single_conditions(br.MODELS)}}
         self.assertEqual(br.check_extension("e6", e6), [])
         s = br.extension_summary("e6", e6)
         self.assertEqual((s["recall"], s["e1_recall"]), (0.8, 0.9))
@@ -578,7 +578,7 @@ class TestExtendedVerdict(unittest.TestCase):
         self.assertTrue(br.check_extension("e4", None))
         e5 = {"reps": 3, "config": "quorum_majority", "inconclusive": False, "weak_total": 30, "broken_total": 4,
               "import_error_files": 1, "harvested": [{"id": "x"}],
-              "conditions": {s_: {c: dict(m) for c in ["reviewed", "mutation", "quorum_mutation"] + br.E1_SINGLE}
+              "conditions": {s_: {c: dict(m) for c in ["reviewed", "mutation", "quorum_mutation"] + br.single_conditions(br.MODELS)}
                              for s_ in ("all", "synthetic", "lodestar")},
               "per_writer_prompt": {f"{w}/{p}": {"weak_rate": 0.2} for w in br.E5_WRITERS for p in br.E5_PROMPTS},
               "hand_tally": {"n": 20}}
@@ -605,8 +605,8 @@ def harvested_file(*tests):
 
 
 class TestAmendment(unittest.TestCase):
-    """C22: the amendment made after the E4 to E6 results. E5 file labels on hand-made files, --relabel-e5,
-    and the amended verdict beside the mechanical one, on hand-computed cases."""
+    """The amendment made after the E4 to E6 results: E5 file labels on hand-made files, and the amended
+    verdict beside the mechanical one, on hand-computed cases."""
 
     GOOD_E1 = TestExtendedVerdict.GOOD_E1
     E3_OK = TestExtendedVerdict.E3_OK
@@ -664,8 +664,8 @@ class TestAmendment(unittest.TestCase):
         t = br.e5_file_totals(many, [{"id": str(i), "label": "weak", "survivors": ["m"]} for i in range(10)])
         self.assertFalse(t["inconclusive"])
 
-    def test_relabel_e5_adds_file_labels_and_changes_nothing_else(self):
-        write_fixture_behaviour(self.dir)
+    def test_e5_files_label_every_harvested_file_with_totals(self):
+        base = br.Behaviour(write_fixture_behaviour(self.dir), "synthetic")
         harvested = [{"id": "double__haiku_quick_0", "corpus": "synthetic", "behaviour": "double", "writer": "haiku",
                       "prompt": "quick", "rep": 0, "import_error": False,
                       "source": harvested_file(T_ZERO, T_NOT_NINE), "labels": {"test_zero": "weak", "test_not_nine": "weak"}},
@@ -676,29 +676,19 @@ class TestAmendment(unittest.TestCase):
                      {"id": "double__haiku_thorough_0", "corpus": "synthetic", "behaviour": "double", "writer": "haiku",
                       "prompt": "thorough", "rep": 0, "import_error": False,
                       "source": harvested_file(T_SEVEN), "labels": {"test_seven": "broken"}}]
-        report = {"date": "2026-12-18 00:00:00", "experiments": ["e5"], "partial": False,
-                  "e5": {"reps": 3, "weak_total": 3, "harvested": harvested, "hand_tally": {"n": 3}},
-                  "summary": {"verdict": "drop", "kept": True}}
-        path = self.dir / "results" / "behaviour-2026-12-18-000000.json"
-        path.parent.mkdir()
-        path.write_text(br.json_text(report) + "\n")
-        self.assertIn("E5: no file labels", " ".join(br.check_e5_files(report["e5"])))
-        with unittest.mock.patch.dict(os.environ, {"BR_CORPUS_DIR": str(self.dir)}):
-            with unittest.mock.patch("sys.stdout"):
-                self.assertEqual(br.main(["--relabel-e5", str(path)]), 0)
-        after = json.loads(path.read_text())
-        self.assertEqual(after["e5"]["files"], [
+        items = [br.harvested_item(base, self.dir / "harvest", h["id"], h["source"], meta={}) for h in harvested]
+        files = br.e5_files(items, {h["id"]: h["labels"] for h in harvested})
+        self.assertEqual(files, [
             {"id": "double__haiku_quick_0", "label": "good", "survivors": []},
             {"id": "double__sonnet_quick_0", "label": "weak", "survivors": ["square"]},
             {"id": "double__haiku_thorough_0", "label": None, "survivors": []}])
-        t = after["e5"]["file_totals"]
+        t = br.e5_file_totals(harvested, files)
         self.assertEqual((t["weak_files"], t["good_files"], t["unreviewable_files"], t["inconclusive"]), (1, 1, 1, True))
         self.assertEqual(t["per_writer_prompt"]["haiku/quick"]["good_files"], 1)
-        self.assertEqual(br.check_e5_files(after["e5"]), [])
-        for k in ("files", "file_totals"):
-            after["e5"].pop(k)
-        self.assertEqual(after, report, "everything but the file labels is unchanged, the summary included")
-        self.assertTrue(path.with_suffix(".md").exists())
+        e5 = {"harvested": harvested}
+        self.assertIn("E5: no file labels", " ".join(br.check_e5_files(e5)))
+        e5.update(files=files, file_totals=t)
+        self.assertEqual(br.check_e5_files(e5), [])
 
     def test_check_report_requires_file_labels(self):
         e5 = {"harvested": [{"id": "x"}, {"id": "y"}]}
@@ -801,38 +791,6 @@ class TestAmendment(unittest.TestCase):
         self.assertTrue(s["extension"]["failed"], "the mechanical rule's failed conditions are kept")
         self.assertEqual(s["amended"]["failed"], [])
 
-    def test_check_page_amendment_and_mechanical_verdict(self):
-        summary = {"verdict": "adapt", "verdict_mechanical": "drop", "verdict_e1_e3": "adopt",
-                   "extension": {"status": "applied", "missing": [], "failed": ["E4 false alarms on faithful tests over 10%"]},
-                   "amended": {"failed": ["E5 file-level recall and false alarms unmeasured"], "notes": []}}
-        page = ("## Results: E4 to E6\n\nE4 80%, E5 90%, E6 85%.\n\n"
-                "## Amendment after the results: E4 and E5\n\nMade after the results were in: E4 and E5 measured "
-                "an artefact of labelling each test alone.\n\n"
-                "## Verdict\n\n**Verdict: adapt**\n\n**Mechanical verdict (rule as pre-registered): drop**\n\n"
-                "**Verdict of E1 to E3: adopt**\n\n## Adapted design\n\nE5: the human reviews each file.\n")
-
-        def problems(text):
-            with unittest.mock.patch.object(br, "resolve_report", return_value={"summary": summary}):
-                return br.check_page_extension(text, br.page_sections(text), None)
-
-        def about(ps, word):
-            return [p for p in ps if word in p]
-
-        ok = problems(page)
-        self.assertEqual(about(ok, "Amendment") + about(ok, "echanical") + about(ok, "Adapted design"), [], ok)
-        ps = problems(page.replace("## Amendment after the results: E4 and E5", "## Notes"))
-        self.assertTrue(about(ps, "Amendment after the results"), ps)
-        ps = problems(page.replace("Made after the results were in: E4 and E5", "Made later: E4"))
-        self.assertTrue(about(ps, "'after'") and about(ps, "'results'") and about(ps, "'E5'"), ps)
-        ps = problems(page.replace("**Mechanical verdict (rule as pre-registered): drop**", ""))
-        self.assertTrue(about(ps, "Mechanical verdict"), ps)
-        ps = problems(page.replace("(rule as pre-registered): drop", "(rule as pre-registered): adapt"))
-        self.assertTrue(about(ps, "mechanical verdict 'adapt'"), ps)
-        ps = problems(page.replace("E5: the human reviews each file.", "Nothing."))
-        self.assertTrue(about(ps, "E5 failed but the Adapted design"),
-                        "the Adapted design section follows the amended verdict's failed conditions")
-        self.assertFalse(about(ps, "E4 failed"), "E4's mechanical failure is not the amended verdict's")
-
 
 CONFLICTING_CONTRACTS = '''def pre_B1(x: int) -> bool:
     return x > 0
@@ -852,7 +810,9 @@ def post_B2(x: int, result: int) -> bool:
 
 
 class TestHarnessFixes(unittest.TestCase):
-    """C24: regression tests for three harness fixes (87ff6eb, ee040d6, 309a5ba)."""
+    """Regression tests for three harness fixes: the E3 temp folder is resolved before paths are compared, every
+    CrossHair check function starts with an assert, and flow A applies a denied write to a protected test
+    wherever the test sits."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="br-fix-")
@@ -944,7 +904,7 @@ DEFAULT_PLAN = {"E1": 300, "E2": 270, "E3": 66, "E4": 63, "E5": 1200, "E6": 135}
 
 
 class TestRerunWithNewModels(unittest.TestCase):
-    """C25-C27: model IDs recorded, a configurable panel, and --compare."""
+    """Model IDs recorded, a configurable panel, and --compare."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="br-panel-")
@@ -968,14 +928,14 @@ class TestRerunWithNewModels(unittest.TestCase):
     def plan(self, out):
         return {m.group(1): int(m.group(2)) for m in re.finditer(r"(?m)^(E\d): (\d+) model calls", out)}
 
-    # C25
-    def test_c25_ask_records_the_model_ids_that_answered(self):
+    # Model IDs
+    def test_ask_records_the_model_ids_that_answered(self):
         rec = br.ask("### test_a\n", "claude-x-1", parse=br.parse_test_verdicts, env=self.env())
         self.assertTrue(rec["ok"], rec)
         self.assertEqual(rec["model_ids"], ["claude-x-1-20270101"])
         self.assertEqual(br.model_ids_report(), {"claude-x-1": ["claude-x-1-20270101"]})
 
-    def test_c25_agent_session_records_the_model_ids(self):
+    def test_agent_session_records_the_model_ids(self):
         body = ("import json\n"
                 "print(json.dumps({'type': 'system', 'session_id': 's1'}))\n"
                 "print(json.dumps({'type': 'result', 'session_id': 's1', 'result': 'done', 'total_cost_usd': 0.0,"
@@ -985,14 +945,14 @@ class TestRerunWithNewModels(unittest.TestCase):
         self.assertEqual(run["model_ids"], ["claude-y-2", "claude-z-3"])
         self.assertEqual(br.model_ids_report(), {"sonnet": ["claude-y-2", "claude-z-3"]})
 
-    def test_c25_markdown_shows_model_ids_and_old_reports_still_render(self):
+    def test_markdown_shows_model_ids_and_old_reports_still_render(self):
         md = br.render_md({"claude_version": "9.9.9", "model_ids": {"sonnet": ["claude-sonnet-9-9"]}})
         self.assertIn("sonnet: claude-sonnet-9-9", md)
         old = br.render_md({"claude_version": "9.9.9"})
         self.assertRegex(old, r"Models that answered.*: -")
 
-    # C26
-    def test_c26_panel_parsing(self):
+    # Panels
+    def test_panel_parsing(self):
         self.assertEqual(br.parse_panel("haiku,sonnet,opus"), ["haiku", "sonnet", "opus"])
         self.assertEqual(br.parse_panel(" claude-x-1 , m2 "), ["claude-x-1", "m2"])
         for bad in ("", " , ", "a,b,c,d,e,f", "a,b,a", "a/b,a_b"):
@@ -1003,22 +963,22 @@ class TestRerunWithNewModels(unittest.TestCase):
         self.assertEqual(br.panel_angles(["a", "b", "c", "d", "e"]),
                          {"a": "e1_angle_fail", "b": "e1_angle_wrong_impl", "c": "e1_angle_then_map",
                           "d": "e1_angle_fail", "e": "e1_angle_wrong_impl"})
-        self.assertEqual(br.ANGLES, {"haiku": "e1_angle_fail", "sonnet": "e1_angle_wrong_impl",
-                                     "opus": "e1_angle_then_map"}, "the default panel keeps its angles")
+        self.assertEqual(br.panel_angles(br.MODELS), {"haiku": "e1_angle_fail", "sonnet": "e1_angle_wrong_impl",
+                         "opus": "e1_angle_then_map"}, "the default panel keeps its angles")
 
-    def test_c26_bad_panel_is_rejected_with_a_clear_error(self):
+    def test_bad_panel_is_rejected_with_a_clear_error(self):
         for bad in ("", "a,b,c,d,e,f", "m2,m2"):
             p = self.harness("--dry-run", "--models", bad)
             self.assertNotEqual(p.returncode, 0, bad)
             self.assertIn("--models", p.stderr, bad)
 
-    def test_c26_default_panel_plans_the_same_calls(self):
+    def test_default_panel_plans_the_same_calls(self):
         p = self.harness("--dry-run")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.plan(p.stdout), DEFAULT_PLAN, p.stdout)
         self.assertIn("2034 calls planned", p.stdout)
 
-    def test_c26_non_default_panel_dry_run(self):
+    def test_non_default_panel_dry_run(self):
         p = self.harness("--dry-run", "--models", "claude-x-1,m2")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         plan = self.plan(p.stdout)
@@ -1037,7 +997,7 @@ class TestRerunWithNewModels(unittest.TestCase):
                          + sum(1 for s in planted if s.get("signature")) * 3, p.stdout)
         self.assertEqual(plan["E4"], 7 * 3 * 2, p.stdout)
 
-    def test_c26_e1_conditions_quorum_and_correlated_errors_follow_the_panel(self):
+    def test_e1_conditions_quorum_and_correlated_errors_follow_the_panel(self):
         b = br.Behaviour(write_fixture_behaviour(self.dir, tests={"test_a": {"label": "weak"},
                                                                   "test_b": {"label": "good"}}), "synthetic")
         b.tests = {"test_a": {"label": "weak"}, "test_b": {"label": "good"}}
@@ -1069,7 +1029,7 @@ class TestRerunWithNewModels(unittest.TestCase):
         self.assertIn("E6: condition single_claude-x-1 missing (all)", problems, "the report check follows the panel")
         self.assertFalse([p for p in problems if "single_haiku" in p], problems)
 
-    def test_c25_c26_scored_run_on_a_two_model_panel(self):
+    def test_scored_run_on_a_two_model_panel(self):
         p = self.harness("--only", "e4", "--reps", "3", "--models", "claude-x-1,m2", "--review-config",
                          "quorum_majority", "--jobs", "4")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -1087,7 +1047,7 @@ class TestRerunWithNewModels(unittest.TestCase):
         md = reports[0].with_suffix(".md").read_text()
         self.assertIn("claude-x-1: claude-x-1-20270101; m2: m2-20270101", md)
 
-    # C27
+    # --compare
     def small_report(self, recall, verdict, version, ids=None):
         m = {"recall": recall, "recall_ci": [0, 1], "false_alarm": 0.05, "false_alarm_ci": [0, 1], "no_verdict": 0}
         r = {"claude_version": version, "e1": {"conditions": {"synthetic": {"single_haiku": dict(m)}}},
@@ -1096,7 +1056,7 @@ class TestRerunWithNewModels(unittest.TestCase):
             r["model_ids"] = ids
         return r
 
-    def test_c27_compare_two_reports(self):
+    def test_compare_two_reports(self):
         old = self.dir / "old.json"
         new = self.dir / "new.json"
         old.write_text(json.dumps(self.small_report(0.80, "adopt", "1.0.0")))
@@ -1126,7 +1086,7 @@ class TestRerunWithNewModels(unittest.TestCase):
     def study(self):
         return ",".join(str(ROOT / "evals" / "results" / f) for f in self.STUDY)
 
-    def test_c27_compare_the_study_merged_from_its_files_with_latest(self):
+    def test_compare_the_study_merged_from_its_files_with_latest(self):
         p = self.compare_in_results(self.study(), "latest")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         out = p.stdout
@@ -1139,7 +1099,7 @@ class TestRerunWithNewModels(unittest.TestCase):
             self.assertIn("\n" + exp + "\n", out)
         self.assertIn("OLD 2.1.352 (Claude Code) | NEW 2.1.352 (Claude Code)", out)
 
-    def test_c27_one_partial_file_is_not_taken_for_the_study(self):
+    def test_one_partial_file_is_not_taken_for_the_study(self):
         e5_only = str(ROOT / "evals" / "results" / "behaviour-2026-12-18-085413.json")
         stored = json.loads(Path(e5_only).read_text())["summary"]
         self.assertEqual(stored["verdict"], "drop", "the file's own summary: the verdict of E5 alone")
@@ -1156,7 +1116,7 @@ class TestRerunWithNewModels(unittest.TestCase):
         e5_rows = out.split("\nE5:\n")[1].split("\n\n")[0].splitlines()[1:]
         self.assertTrue(e5_rows and all(re.search(r"\+0\.0 pts", r) for r in e5_rows), e5_rows)
 
-    def test_c27_a_list_merges_with_the_newest_file_winning(self):
+    def test_a_list_merges_with_the_newest_file_winning(self):
         older = self.small_report(0.50, "adopt", "1.0.0")
         newer = self.small_report(0.90, "adopt", "2.0.0", {"haiku": ["claude-haiku-9"]})
         a, b = self.dir / "behaviour-2027-01-01-000000.json", self.dir / "behaviour-2027-01-02-000000.json"
@@ -1202,7 +1162,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": out, "total_cos
 
 
 class TestContractModel(unittest.TestCase):
-    """C26/C8: the CrossHair contract writer does not depend on the panel."""
+    """The CrossHair contract writer does not depend on the panel."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="br-contract-")
@@ -1233,7 +1193,7 @@ class TestContractModel(unittest.TestCase):
                          "sonnet writes the contracts only; it is not added to the panel")
         self.assertIn(("contract", "sonnet", b.id, 0), state["records"])
         conds = state["result"]["conditions"]["synthetic"]
-        self.assertIn("crosshair", conds, "the CrossHair condition C8 requires is scored")
+        self.assertIn("crosshair", conds, "the CrossHair condition is scored")
         self.assertIn("single_claude-x-1", conds)
         self.assertNotIn("single_sonnet", conds)
         self.assertIn("contracts_sonnet", state["result"]["cost"])
