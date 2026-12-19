@@ -235,6 +235,9 @@ class TestReleaseConfig(unittest.TestCase):
         self.assertIs(merged["bump-minor-pre-major"], True)
         self.assertIn({"type": "json", "path": ".claude-plugin/plugin.json", "jsonpath": "$.version"},
                       merged["extra-files"])
+        # Refresh the release PR on every push to dev, even when its notes don't change, so its branch and
+        # CI match what would ship. release-please reads this one only at the top level, never per package.
+        self.assertIs(config.get("always-update"), True)
 
     def test_versions_agree(self):
         plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())

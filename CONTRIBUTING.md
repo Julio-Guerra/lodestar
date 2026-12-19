@@ -72,8 +72,8 @@ There is no changelog file (it conflicted on every merge): the PR title and desc
 
 How a release happens (`.github/workflows/release.yml`):
 
-1. On every push to `dev`, release-please keeps a release PR open against `dev`. It raises `version` in `.claude-plugin/plugin.json` and `.release-please-manifest.json` according to the PR titles since the last release, and its description is the release notes.
-2. When you want a release, review the notes (edit the PR description if needed) and merge the release PR.
+1. On every push to `dev`, release-please keeps a release PR open against `dev`. It raises `version` in `.claude-plugin/plugin.json` and `.release-please-manifest.json` according to the PR titles since the last release, and its description is the release notes. The release PR is refreshed on every push to `dev`, even one that leaves the notes unchanged (a `test:` or `ci:` PR), so its branch and CI always match what would ship (`always-update` in `release-please-config.json`).
+2. When you decide to stop adding to the release, review the notes (edit the PR description if needed) and merge the release PR.
 3. release-please tags that commit `vX.Y.Z` and creates the GitHub release. The workflow then checks the version went up and fast-forwards `main` to it, never forcing: if `main` has diverged from `dev`, the job fails and you fix `main` by hand.
 
 To try `dev` before a release, run it from a clone with `claude --plugin-dir .`: no install and no version bump needed.
