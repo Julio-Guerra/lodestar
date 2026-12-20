@@ -42,8 +42,15 @@ class BRepo(Repo):
         if cover:
             ids = sorted(set(re.findall(r"^- (B\d+)", text, re.M)))
             self.write_file("tests/test_behaviours.py", "# covers " + " ".join(ids) + "\n")
-            self.commit("tests/test_behaviours.py")
-            self.write_map({"tests/test_behaviours.py": {"behaviours": ids, "command": "true"}})
+            entry = {"behaviours": ids, "command": "true"}
+            paths = ["tests/test_behaviours.py"]
+            critical = critical_ids(text)
+            if critical:   # a critical behaviour needs a target (its mutation report comes with accept_all)
+                self.write_file("calc.py", CALC)
+                entry["targets"] = {b: "calc.py::add" for b in critical}
+                paths.append("calc.py")
+            self.commit(*paths)
+            self.write_map({"tests/test_behaviours.py": entry})
 
     def write_file(self, rel, text):
         f = self.path / rel
@@ -97,12 +104,28 @@ class BRepo(Repo):
             self.hook("post-tool", payload)
         return d
 
+    def mutants(self, rel, env=None):
+        return run([sys.executable, str(ROOT / "intent-mode" / "intent.py"), "mutants", rel], self.path, env=env)
+
     def accept_all(self, models=("haiku", "sonnet")):
-        """Two sealed ACCEPT reviews for every mapped file that exists (the quorum a done task needs)."""
-        for rel in json.loads((self.work / "test-map.json").read_text()):
+        """Two sealed ACCEPT reviews for every mapped file that exists (the quorum a done task needs). A file
+        claiming a critical behaviour with a Python target gets its mutation report first, as a review of it
+        counts only when written after the report."""
+        critical = critical_ids((self.work / "INTENT.md").read_text())
+        tmap = json.loads((self.work / "test-map.json").read_text())
+        for rel, entry in tmap.items():
             if (self.path / rel).is_file():
+                targets = entry.get("targets", {})
+                if any(b in critical and re.search(r"\.py::.+$", targets.get(b, ""))
+                       for b in entry.get("behaviours", [])):
+                    self.mutants(rel)   # a broken target fails here and in check: tests expecting done see it
                 for m in models:
                     assert self.review(rel, m) != "deny", (rel, m)
+
+
+def critical_ids(intent):
+    """The ids marked (critical) in an INTENT.md text."""
+    return re.findall(r"^[-*]\s+(B\d+)\s*\(critical\):", intent, re.M)
 
 
 def key_of(rel):
@@ -943,8 +966,8 @@ def two_files():
     r.write_file(TEST_A, "# B1\n")
     r.write_file(TEST_B, "# B2\n")
     r.commit(".")
-    r.write_map({TEST_A: {"behaviours": ["B1"], "command": "true"},
-                 TEST_B: {"behaviours": ["B2"], "command": "true"}})
+    r.write_map({TEST_A: {"behaviours": ["B1"], "command": "true", "targets": {"B1": "calc.py::add"}},
+                 TEST_B: {"behaviours": ["B2"], "command": "true", "targets": {"B2": "calc.py::Calc.sub"}}})
     r.approve()
     r.accept_all()
     r.eval_pass()
@@ -1155,6 +1178,210 @@ class Quorum(unittest.TestCase):
         self.assertTrue(failing_lines(res.stdout, "tests/conftest.py"), res.stdout)
         r.accept_all()
         self.assertEqual(r.check().returncode, 0)
+
+
+PY = sys.executable
+MCALC = ("def add(a, b):\n    return a + b\n\n\ndef sign(x):\n    if x < 0:\n        return -1\n    return 1\n\n\n"
+         "def step(n):\n    while n > 0:\n        n = n - 1\n    return n\n")
+MTEST = ("import sys\nsys.path.insert(0, '.')\nimport calc\n# B1 B2\n"
+         "assert calc.add(2, 3) == 5\nassert calc.sign(-5) == -1\nassert calc.sign(5) == 1\n")
+TEST_M = "tests/test_calc.py"
+
+
+def intent_module(name):
+    sys.path.insert(0, str(ROOT / "intent-mode"))
+    import importlib
+    return importlib.import_module(name)
+
+
+class Mutation(unittest.TestCase):
+    def setup(self, target="calc.py::sign", command=None, test=MTEST, files=None):
+        """A behaviour-flow task: B1 and critical B2 in tests/test_calc.py, whose command really runs it."""
+        r = BRepo()
+        r.write_behaviours(behaviours=(B1, B2), cover=False)
+        r.write_file("calc.py", MCALC)
+        r.write_file(TEST_M, test)
+        for rel, text in (files or {}).items():
+            r.write_file(rel, text)
+        r.commit(".")
+        r.write_map({TEST_M: {"behaviours": ["B1", "B2"], "command": command or f'"{PY}" {TEST_M}',
+                              "targets": {"B2": target}}})
+        r.approve()
+        return r
+
+    def report_path(self, r):
+        return r.work / ".mutants" / (key_of(TEST_M) + ".json")
+
+    def snapshot(self, r):
+        """What must not change in the working tree: git's view and every file's bytes outside .claude/work."""
+        files = {str(p.relative_to(r.path)): p.read_bytes() for p in sorted(r.path.rglob("*"))
+                 if p.is_file() and ".git" not in p.relative_to(r.path).parts[:1]
+                 and not str(p.relative_to(r.path)).startswith(".claude/work")}
+        return r.git("status", "--porcelain", "--untracked-files=all").stdout, files
+
+    def test_mutants_generated_for_python_target(self):
+        r = self.setup()
+        res = r.mutants(TEST_M)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        report = json.loads(self.report_path(r).read_text())
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["baseline"], "ok")
+        self.assertEqual(report["test"], TEST_M)
+        self.assertTrue(report["mutants"])
+        self.assertEqual({m["target"] for m in report["mutants"]}, {"calc.py::sign"})
+        results = [m["result"] for m in report["mutants"]]
+        self.assertLessEqual(set(results), {"killed", "survived", "timeout"})
+        self.assertIn("killed", results)
+        self.assertIn("survived", results)   # sign(0) is never tested: x < 0 -> x <= 0 survives
+        self.assertTrue(any("Lt->LtE" in m["description"] and m["result"] == "survived" for m in report["mutants"]))
+        self.assertIn("survived", res.stdout)
+        # only the target function is mutated, with the harness's operators
+        mod = intent_module("mutants")
+        orig = [ast_dump_of(MCALC, n) for n in ("add", "step")]
+        found = mod.mutate(MCALC, "sign")
+        self.assertTrue(found)
+        for mid, desc, src in found:
+            self.assertEqual([ast_dump_of(src, n) for n in ("add", "step")], orig, desc)
+            self.assertNotEqual(ast_dump_of(src, "sign"), ast_dump_of(MCALC, "sign"), desc)
+        descs = " ".join(d for _, d, _ in found)
+        for op in ("Lt->LtE", "return None", "0->1"):
+            self.assertIn(op, descs)
+        self.assertIn("Sub->Add", " ".join(d for _, d, _ in mod.mutate(CALC, "Calc.sub")))
+        self.assertIn("And->Or", " ".join(d for _, d, _ in mod.mutate("def f(a, b):\n    return a and b\n", "f")))
+        self.assertIn("True->False", " ".join(d for _, d, _ in mod.mutate("def f():\n    return True\n", "f")))
+
+    def test_cap_per_target(self):
+        mod = intent_module("mutants")
+        self.assertEqual(mod.MAX_PER_TARGET, 30)
+        many = "def f():\n    return [" + ", ".join(str(i) for i in range(40)) + "]\n"
+        self.assertEqual(len(mod.mutate(many, "f")), 30)
+        r = self.setup()
+        res = r.mutants(TEST_M, env={"INTENT_MUTANT_MAX": "2"})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(json.loads(self.report_path(r).read_text())["mutants"]), 2)
+
+    def test_runs_in_temp_copy_tree_untouched(self):
+        marker = f'"{PY}" -c "open(\'ran-here\', \'w\').close()"'
+        r = self.setup(command=f'"{PY}" {TEST_M} && {marker}')
+        r.write_file("notes.txt", "untracked, copied too\n")
+        r.write_file(TEST_M, MTEST + "assert open('notes.txt').read()\n")   # changed, uncommitted: copied as is
+        before = self.snapshot(r)
+        res = r.mutants(TEST_M)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(json.loads(self.report_path(r).read_text())["baseline"], "ok")
+        self.assertFalse((r.path / "ran-here").exists())   # the command ran elsewhere
+        self.assertEqual(self.snapshot(r), before)
+
+    def test_timeout_counts_killed_tree_untouched(self):
+        test = "import sys\nsys.path.insert(0, '.')\nimport calc\n# B1 B2\nassert calc.step(3) == 0\n"
+        r = self.setup(target="calc.py::step", test=test)
+        before = self.snapshot(r)
+        res = r.mutants(TEST_M, env={"INTENT_MUTANT_TIMEOUT": "1"})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        report = json.loads(self.report_path(r).read_text())
+        hung = [m for m in report["mutants"] if m["result"] == "timeout"]
+        self.assertTrue(hung, report)   # n - 1 -> n + 1 never ends
+        self.assertTrue(any("Sub->Add" in m["description"] for m in hung), hung)
+        self.assertNotIn("survived", [m["result"] for m in report["mutants"]])   # a timeout counts as killed
+        self.assertIn("0 survived", res.stdout)
+        self.assertEqual(self.snapshot(r), before)
+
+    def test_crash_leaves_no_partial_report(self):
+        r = self.setup()
+        before = self.snapshot(r)
+        res = r.mutants(TEST_M, env={"INTENT_MUTANT_CRASH_AFTER": "1"})
+        self.assertNotEqual(res.returncode, 0, res.stdout)
+        self.assertFalse(self.report_path(r).exists())
+        folder = r.work / ".mutants"
+        self.assertEqual(list(folder.iterdir()) if folder.exists() else [], [])   # no temp file left either
+        self.assertEqual(self.snapshot(r), before)
+        # a crash never replaces a complete report with a partial one
+        self.assertEqual(r.mutants(TEST_M).returncode, 0)
+        complete = self.report_path(r).read_bytes()
+        self.assertNotEqual(r.mutants(TEST_M, env={"INTENT_MUTANT_CRASH_AFTER": "1"}).returncode, 0)
+        self.assertEqual(self.report_path(r).read_bytes(), complete)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), [key_of(TEST_M) + ".json"])
+
+    def test_broken_baseline_flagged(self):
+        r = self.setup(test=MTEST + "assert calc.add(1, 1) == 3\n")
+        res = r.mutants(TEST_M)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("baseline", res.stdout + res.stderr)
+        report = json.loads(self.report_path(r).read_text())
+        self.assertEqual(report["baseline"], "broken")
+        self.assertEqual(report["mutants"], [])
+        self.assertTrue(report["complete"])
+
+    def test_unmapped_file_exits_1(self):
+        r = self.setup()
+        r.write_file("tests/test_other.py", "# nothing\n")
+        res = r.mutants("tests/test_other.py")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("test-map.json", res.stdout + res.stderr)
+        self.assertFalse((r.work / ".mutants").exists())
+
+    def test_report_is_kit_only(self):
+        r = self.setup()
+        name = r.rel_work(f".mutants/{key_of(TEST_M)}.json")
+        self.assertEqual(r.decision(r.hook("pre-tool", r.edit(name, "Write"))), "deny")
+        reviewer = dict(r.edit(name, "Write"), agent_type="test-reviewer-opus")
+        self.assertEqual(r.decision(r.hook("pre-tool", reviewer)), "deny")
+        bash = {"tool_name": "Bash", "tool_input": {"command": f"echo '{{}}' > {name}"}}
+        self.assertEqual(r.decision(r.hook("pre-tool", bash)), "deny")
+
+    def test_review_without_report_does_not_count_for_critical_python(self):
+        r = self.setup()
+        r.review(TEST_M, "haiku"); r.review(TEST_M, "sonnet"); r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        joined = " ".join(failing_lines(res.stdout, TEST_M))
+        self.assertIn("review predates the mutation report: run intent.py mutants", joined)
+        self.assertEqual(r.hook("stop").returncode, 2)
+        self.assertEqual(r.hook("stop").returncode, 2)   # and it stays held
+        self.assertEqual(r.mutants(TEST_M).returncode, 0)
+        res = r.check()   # the reviews were written before the report: they still don't count
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("review predates the mutation report", " ".join(failing_lines(res.stdout, TEST_M)))
+        r.accept_all()
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        # a report regenerated later, with a different content, makes those reviews stale too
+        r.write_file("calc.py", MCALC.replace("return -1", "return -1 * 1"))
+        self.assertEqual(r.mutants(TEST_M).returncode, 0)
+        r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("review predates the mutation report", " ".join(failing_lines(res.stdout, TEST_M)))
+        self.assertEqual(r.hook("stop").returncode, 2)
+
+    def test_non_python_target_noted_not_failed(self):
+        r = self.setup(target="src/app.js::add", files={"src/app.js": "function add(a, b) { return a + b }\n"})
+        res = r.mutants(TEST_M)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("nothing to mutate", res.stdout)
+        self.assertFalse(self.report_path(r).exists())
+        r.accept_all(); r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertTrue(any(l.startswith("•") and "no mutation (not Python)" in l and "src/app.js::add" in l
+                            for l in res.stdout.splitlines()), res.stdout)
+
+    def test_critical_without_target_fails(self):
+        r = self.setup()
+        r.write_map({TEST_M: {"behaviours": ["B1", "B2"], "command": f'"{PY}" {TEST_M}'}})
+        r.accept_all(); r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(any(l.startswith("✗") and "B2 is critical but test-map.json names no target for it "
+                            "(path.py::function, or the non-Python file under test)" in l
+                            for l in res.stdout.splitlines()), res.stdout)
+        self.assertEqual(r.hook("stop").returncode, 2)
+
+
+def ast_dump_of(source, name):
+    """ast.dump of the top-level function `name` in source."""
+    import ast
+    return next(ast.dump(n) for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == name)
 
 
 if __name__ == "__main__":

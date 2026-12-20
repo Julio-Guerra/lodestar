@@ -111,7 +111,12 @@ def behaviours_module():
     """(module, None) or (None, why): the behaviour flow's module, loaded from the file next to this script and
     nowhere else. INTENT_BEHAVIOURS_MODULE names another module there (tests use it to simulate a missing file).
     Any failure (missing file, syntax error, crash at import) is returned, never raised."""
-    name = os.environ.get("INTENT_BEHAVIOURS_MODULE") or "behaviours"
+    return kit_module(os.environ.get("INTENT_BEHAVIOURS_MODULE") or "behaviours")
+
+
+def kit_module(name):
+    """(module, None) or (None, why) for a sibling module of this script, loaded from its own file (see
+    behaviours_module), once per process."""
     if name not in _MODULES:
         try:
             if not MODULE_NAME.match(name):
@@ -1951,6 +1956,51 @@ def branch_advice(ctx):
     return ["", head + ":"] + ["  " + s for s in steps]
 
 
+def repo_rel(ctx, arg):
+    """A path given on the command line (relative to the current folder, or absolute) as a repository-relative
+    POSIX path; the argument unchanged when it lies outside the repository (it then matches no map entry)."""
+    p = Path(os.path.abspath(arg))
+    for base in (ctx.root, ctx.root.resolve()):
+        for cand in (p, p.parent.resolve() / p.name):
+            try:
+                return cand.relative_to(base).as_posix()
+            except ValueError:
+                continue
+    return arg
+
+
+def cmd_mutants(ctx, args):
+    """`intent.py mutants <test-file>`: the mutation report for one mapped test file (a command, never a hook).
+    Exit 0 with a summary; 1 when the file isn't mapped, the baseline is broken or the run fails (an interrupted
+    or crashing run writes no report)."""
+    if len(args) != 1:
+        print(f"Usage: {script_cmd()} mutants <test-file>")
+        return 1
+    mod, why = kit_module("mutants")
+    bmod, bwhy = behaviours_module()
+    if mod is None or bmod is None:
+        print(f"[Intent mode] mutants can't run: {why or bwhy}")
+        return 1
+    rel = repo_rel(ctx, args[0])
+    print(f"[Intent mode] mutants for {rel} (each mutant runs in a temporary copy; this can take a while)...",
+          file=sys.stderr, flush=True)
+    try:
+        report = mod.run_mutants(ctx, rel, bmod)
+    except mod.MutantsError as e:
+        print(f"[Intent mode] mutants: {e}")
+        return 1
+    except Exception as e:
+        print(f"[Intent mode] mutants failed, no report written: {type(e).__name__}: {e}")
+        return 1
+    if report is None:
+        print(f"[Intent mode] {rel}: nothing to mutate (no critical behaviour with a Python target "
+              "`path.py::function`); no report needed.")
+        return 0
+    shown = ctx.rel(ctx.work / ".mutants" / (bmod.key_of(rel) + ".json"))
+    print(mod.summary(report, shown))
+    return 0 if report["baseline"] == "ok" else 1
+
+
 def cmd_close(ctx, yes, force=False, reuse=False):
     """`reuse`: take the last stored check result when nothing it reads has changed (close --if-finished, which
     Claude Code aborts after 2 minutes); plain close always runs the checks."""
@@ -2395,6 +2445,8 @@ def run_hook(cmd, data, ctx):
         ctx.relock()
         print("Approved.")
         return
+    if cmd == "mutants":
+        sys.exit(cmd_mutants(ctx, sys.argv[2:]))
     if cmd == "close":
         if "--if-finished" in sys.argv:
             return cmd_close_if_finished(ctx, "--yes" in sys.argv)

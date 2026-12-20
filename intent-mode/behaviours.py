@@ -212,7 +212,7 @@ def target_problem(root, target):
     if not f.is_file():
         return f"target {target}: {path} doesn't exist", None
     if not path.endswith(".py"):
-        return None, f"target {target} is not Python: no mutation testing for it"
+        return None, f"no mutation (not Python): {target}"
     try:
         tree = ast.parse(f.read_text())
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as e:
@@ -226,7 +226,8 @@ def coverage_report(root, intent, tmap):
     """(problems, notes) for the behaviours against the map. Problems: a behaviour no file covers, a listed file
     that is missing or unreadable, a file lacking an id it claims, an id INTENT.md doesn't have, an entry with no
     behaviour that isn't "supporting" (or a supporting one that claims behaviours), and a critical behaviour whose
-    target is malformed or missing. Notes: a critical behaviour with no target, or a non-Python one."""
+    target is missing, malformed or doesn't exist. Notes: a critical behaviour with a non-Python target (no
+    mutation testing for it)."""
     problems, notes = [], []
     root = Path(root)
     behaviours = {b["id"]: b for b in intent.get("behaviours", [])}
@@ -264,7 +265,8 @@ def coverage_report(root, intent, tmap):
             if bid not in behaviours or not behaviours[bid].get("critical"):
                 continue
             if bid not in targets:
-                notes.append(f"critical {bid} in {rel} has no target (`path.py::function`): no mutation testing")
+                problems.append(f"{rel}: {bid} is critical but {MAP_NAME} names no target for it "
+                                "(path.py::function, or the non-Python file under test)")
                 continue
             problem, note = target_problem(root, targets[bid])
             if problem:
@@ -407,6 +409,22 @@ def requirements_fp(intent, rel, entry):
     return h.hexdigest()
 
 
+def is_python_target(target):
+    """True for a target the mutation command can work on: `path.py::function`."""
+    path, sep, func = target.partition("::")
+    return bool(sep and func) and path.endswith(".py")
+
+
+def python_targets(intent, entry):
+    """{behaviour id: target} for the critical behaviours the map entry claims whose target is Python: the file's
+    reviews then count only when written after its mutation report."""
+    critical = {b["id"] for b in intent.get("behaviours", []) if b.get("critical")}
+    targets = entry.get("targets", {})
+    targets = targets if isinstance(targets, dict) else {}
+    return {bid: targets[bid] for bid in entry.get("behaviours", [])
+            if bid in critical and isinstance(targets.get(bid), str) and is_python_target(targets[bid])}
+
+
 def mutants_fp(work, rel):
     """The mutation report's fingerprint for this test file, or None when there is none."""
     return _read_fp(Path(work) / MUTANTS_DIR / (key_of(rel) + ".json"))
@@ -502,13 +520,18 @@ _UNREAD = object()
 def review_status(root, work, intent, tmap, rel, seals=_UNREAD):
     """("accepted"|"rejected"|"pending", reasons) for one mapped file. A review counts only when its seal matches
     now on every field: the review's own bytes, the test file, the claimed behaviours and map entry, and the
-    mutation report. 2 fresh ACCEPTs: accepted. 2 fresh REJECTs: rejected, the reasons being the review paths.
+    mutation report; for a file claiming a critical behaviour with a Python target, a review sealed before any
+    report (or against an older one) doesn't count. 2 fresh ACCEPTs: accepted. 2 fresh REJECTs: rejected, the reasons being the review paths.
     Anything else is pending, the reasons naming each missing or stale review. `seals`: read_seals(work)'s result,
     passed in to read the record once for many files (None: unreadable, so no review counts)."""
     if seals is _UNREAD:
         seals = read_seals(work)
     entry = tmap.get(rel, {})
     now = {"file": file_fp(root, rel), "req": requirements_fp(intent, rel, entry), "mutants": mutants_fp(work, rel)}
+    # A file claiming a critical behaviour with a Python target: a review counts only when written after the
+    # mutation report it was sealed with (the reviewer saw the survivors), and while that report is the current one.
+    needs_report = bool(python_targets(intent, entry))
+    predates = f"review predates the mutation report: run intent.py mutants {rel}, then review again"
     try:
         work_rel = Path(work).resolve().relative_to(Path(root).resolve()).as_posix()
     except (OSError, ValueError):
@@ -531,8 +554,13 @@ def review_status(root, work, intent, tmap, rel, seals=_UNREAD):
             why.append("the test file changed")
         if seal.get("req") != now["req"]:
             why.append("its behaviours or map entry changed")
+        if needs_report and (seal.get("mutants") is None or
+                             (now["mutants"] is not None and seal.get("mutants") != now["mutants"])):
+            others.append(f"{model}: {predates}" + (f" (also: {' and '.join(why)})" if why else ""))
+            continue
         if seal.get("mutants") != now["mutants"]:
-            why.append("the mutation report changed")
+            why.append("the mutation report changed" if now["mutants"] is not None else
+                       "the mutation report is gone (run intent.py mutants " + rel + ")")
         if why:
             others.append(f"{model}: stale, {' and '.join(why)} since the review")
             continue
