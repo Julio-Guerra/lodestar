@@ -12,8 +12,9 @@ B2 = "- B2 (critical): Given a negative number, when it is added, then the sign 
 
 
 def intent_text(behaviours=(B1,), checks=("true",), size="S", status="active", flow="behaviours",
-                behaviours_section=True, extra=""):
-    """An INTENT.md in the behaviour flow's format; flow=None leaves the Flow line out."""
+                behaviours_section=True, checks_section=True, extra=""):
+    """An INTENT.md in the behaviour flow's format; flow=None leaves the Flow line out, checks_section=False
+    the ## Checks section."""
     head = ["# Intent: add two numbers", ""]
     if flow:
         head.append(f"Flow: {flow}")
@@ -24,7 +25,8 @@ def intent_text(behaviours=(B1,), checks=("true",), size="S", status="active", f
     body = ["", "## Goal", "Add two numbers.", ""]
     if behaviours_section:
         body += ["## Behaviours", *behaviours, ""]
-    body += ["## Checks", *[f"- `{c}`" for c in checks], ""]
+    if checks_section:
+        body += ["## Checks", *[f"- `{c}`" for c in checks], ""]
     return "\n".join(head + body) + extra
 
 
@@ -241,6 +243,33 @@ class FailSafe(unittest.TestCase):
         r = BRepo()
         r.write_behaviours(behaviours=()); r.approve(); r.eval_pass()
         self.assert_blocked(r, "empty")
+
+    def assert_held_without_checks(self, r):
+        """No command to run is not done: check fails on its own ✗ line and the Stop hook keeps holding."""
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("✗", res.stdout)
+        self.assertIn("## Checks names no command: list the commands the task needs, e.g. the full test suite",
+                      res.stdout)
+        for _ in range(2):
+            stop = r.hook("stop")
+            self.assertEqual(stop.returncode, 2, stop.stderr)
+            self.assertIn("Not done", stop.stderr)
+
+    def test_no_checks_section_blocks(self):
+        r = BRepo()
+        r.write_behaviours(checks_section=False); r.approve(); r.accept_all(); r.eval_pass()
+        self.assert_held_without_checks(r)
+
+    def test_empty_checks_blocks(self):
+        r = BRepo()
+        r.write_behaviours(checks=()); r.approve(); r.accept_all(); r.eval_pass()
+        self.assert_held_without_checks(r)
+        # the approval prompt shows it as an error, not a warning
+        write = r.edit(".claude/work/main/INTENT.md", "Write")
+        write["tool_input"]["content"] = intent_text(checks=())
+        reason = json.loads(r.hook("pre-tool", write).stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("✗ INTENT.md: ## Checks names no command", reason)
 
     def test_duplicate_ids_block(self):
         r = BRepo()

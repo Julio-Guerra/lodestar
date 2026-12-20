@@ -139,7 +139,7 @@ Spec: specs/004-rate-limit/spec.md
 
 - Header lines come before the first `##` heading. `Flow: behaviours` selects the flow (a `## Behaviours` section with no `criteria.json` does too; `Flow: criteria`, or a `criteria.json`, selects the criteria flow; `Flow: behaviours` with a `criteria.json` fails `check`). `Size` is required (`S`, `M` or `L`, as in `criteria.json`). `Status` is `active` (the default) or `done`; changing it alone asks for approval but keeps the verdict. `Spec` only in repositories that keep specs.
 - `## Behaviours`: one list item per behaviour, `- B<n>: …` or `- B<n> (critical): …`, ids unique. A missing or empty section, a malformed item or a duplicate id blocks the finish. Lint warns when an item doesn't read as Given…, when…, then….
-- `## Checks`: list items with commands in backticks; each must exit 0 (they run as `K1`, `K2`… in `check`). Lint warns when there is none.
+- `## Checks`: list items with commands in backticks; each must exit 0 (they run as `K1`, `K2`… in `check`). A missing section, or one with no command, is a lint error: `check` fails until it names at least one.
 - The other sections are as in the criteria flow: Goal, Context, Imposed design, Out of scope, Edge cases, Clarifications, Decisions.
 
 ## `test-map.json` format

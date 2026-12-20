@@ -103,15 +103,14 @@ def parse_intent(text):
         if not behaviours and not any("malformed" in e for e in errors):
             errors.append("the ## Behaviours section is empty: list at least one behaviour")
 
+    # No command means check would run nothing (test-map commands included), so a task could be "done" untested:
+    # a missing or empty ## Checks section blocks the finish.
     checks = []
-    if "checks" not in sections:
-        warnings.append("INTENT.md: no ## Checks section (the commands that must exit 0, in backticks)")
-    else:
-        for line in sections["checks"]:
-            if ITEM.match(line):
-                checks += [c.strip() for c in COMMAND.findall(line) if c.strip()]
-        if not checks:
-            warnings.append("INTENT.md: ## Checks names no command in backticks")
+    for line in sections.get("checks", []):
+        if ITEM.match(line):
+            checks += [c.strip() for c in COMMAND.findall(line) if c.strip()]
+    if not checks:
+        errors.append("## Checks names no command: list the commands the task needs, e.g. the full test suite")
     return {"flow": flow, "size": size, "status": status, "spec": spec, "behaviours": behaviours,
             "checks": checks, "errors": errors, "warnings": warnings}
 
