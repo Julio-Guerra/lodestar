@@ -2774,6 +2774,37 @@ class RoadmapKeepsVerdict(unittest.TestCase):
                     self.assertEqual(runs(), 2, "the cached check is not reused")
                     self.assertIn("PASS verdict is stale", r.check().stdout)
 
+    def full_tree_seal(self, r):
+        """Rewrites the evaluator's seal as a kit from before this rule wrote it: the fingerprint of every file,
+        ROADMAP.md included (an older plugin, or the copy a repository's settings run, sealing the verdict)."""
+        ctx = intent_module("intent").Ctx(str(r.path))
+        seal = r.work / ".eval-seal"
+        data = json.loads(seal.read_text())
+        data["tree"] = ctx.tree()
+        seal.write_text(json.dumps(data))
+
+    def test_seal_from_an_older_kit_stays_valid_with_a_roadmap(self):
+        """A PASS sealed with the full fingerprint (before ROADMAP.md was set aside) stays fresh while nothing
+        changed, even when the repository keeps a ROADMAP.md; any change, the roadmap included, makes it stale."""
+        for flow in self.FLOWS:
+            for change in (None, "ROADMAP.md", "app.py"):
+                with self.subTest(flow=flow, change=change):
+                    r = self.done_repo(flow, "true")
+                    r.write_file("ROADMAP.md", "# Roadmap\n")
+                    r.commit("ROADMAP.md")
+                    r.eval_pass()
+                    self.full_tree_seal(r)
+                    if change is None:
+                        res = r.check()
+                        self.assertEqual(res.returncode, 0, res.stdout)
+                        self.assertIn("independent evaluator: PASS", res.stdout)
+                        self.assertEqual(r.hook("stop").returncode, 0)
+                    else:   # an old seal never knew the verdict-only fingerprint: fail safe, stale
+                        self.edit(r, change, "# changed\n")
+                        self.assertIn("PASS verdict is stale", r.check().stdout)
+                        res = r.hook("stop")
+                        self.assertEqual(res.returncode, 2, res.stderr)
+
     def test_held_session_stays_held_after_roadmap_edit(self):
         for flow in self.FLOWS:
             with self.subTest(flow=flow):

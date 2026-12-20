@@ -1166,7 +1166,10 @@ def run_check(ctx, progress=None, found=None):
             ok = False
             found["evaluator"] = "unsealed"
             lines.append("✗ PASS verdict not recorded by the intent-evaluator agent: run it again")
-        elif seal.get("tree") != ctx.verdict_tree():   # a roadmap-only change keeps the PASS
+        elif seal.get("tree") not in (ctx.verdict_tree(), ctx.tree()):
+            # A roadmap-only change keeps the PASS (verdict_tree). The full tree also matches a seal written by a kit
+            # from before ROADMAP.md was set aside (an older plugin, or the copy a repository's settings run): it
+            # means nothing at all changed, so it is never looser than the verdict fingerprint.
             ok = False
             found["evaluator"] = "stale"
             lines.append("✗ PASS verdict is stale: the code changed since, run the evaluator again")
