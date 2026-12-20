@@ -1905,6 +1905,34 @@ class Metrics(unittest.TestCase):
         body = src[src.index("def check_key("):src.index("def guard_start(")]
         self.assertNotIn("metrics", body)
 
+    def test_review_metric_carries_fingerprint_and_agreement_uses_it(self):
+        """The review event names the test file's fingerprint (the seal's `file`), and pair agreement compares
+        verdicts on the same fingerprint; events without one fall back to rounds."""
+        r = BRepo()
+        r.write_behaviours(); r.approve()
+        rel = "tests/test_behaviours.py"
+        r.review(rel, "haiku")
+        seal = json.loads((r.work / ".review-seals.json").read_text())[f"haiku/{key_of(rel)}"]
+        (got,) = events(r, "review")
+        self.assertEqual(got["fingerprint"], seal["file"])
+        self.assertTrue(got["fingerprint"])
+        stats = intent_module("metrics").flow_stats
+
+        def rev(model, verdict, fp=None):
+            e = {"event": "review", "model": model, "file": "tests/a.py", "verdict": verdict}
+            if fp is not None:
+                e["fingerprint"] = fp
+            return e
+        # haiku rejected version 1, then accepted version 2; sonnet reviewed version 2 only, and accepted it
+        same = [rev("haiku", "REJECT", "fp1"), rev("haiku", "ACCEPT", "fp2"), rev("sonnet", "ACCEPT", "fp2")]
+        pair = stats(same)["agreement"]["haiku/sonnet"]
+        self.assertEqual((pair["files"], pair["agreed"]), (1, 1))   # same version, same verdict
+        rounds = [rev("haiku", "REJECT"), rev("haiku", "ACCEPT"), rev("sonnet", "ACCEPT")]
+        pair = stats(rounds)["agreement"]["haiku/sonnet"]
+        self.assertEqual((pair["files"], pair["agreed"]), (1, 0))   # no fingerprint: round 1 against round 1
+        apart = [rev("haiku", "ACCEPT", "fp1"), rev("sonnet", "ACCEPT", "fp2")]
+        self.assertNotIn("haiku/sonnet", stats(apart)["agreement"])   # never the same version: not compared
+
 
 
 MARK = "--- insights json ---"
@@ -2171,6 +2199,352 @@ class Insights(unittest.TestCase):
             res = self.compare(*paths)
             self.assertEqual(res.returncode, 2, (paths, res.stdout, res.stderr))
             self.assertTrue(res.stderr.strip(), paths)
+
+BEL, OSC = "\u0007", "\u001b]777;notify;Lodestar;"
+STAGE_LINE = re.compile(r"^\[(done|pending|failing)\] (\S.*)$")
+NO_BELL = {"CLAUDE_PLUGIN_OPTION_BELL": ""}   # whatever the caller's environment says
+
+
+def out_json(res):
+    """A hook's JSON output, or {} when it printed nothing."""
+    return json.loads(res.stdout) if res.stdout.strip() else {}
+
+
+def stage_lines(out):
+    return [l for l in out.splitlines() if STAGE_LINE.match(l)]
+
+
+class Interface(unittest.TestCase):
+    """§11 / C20: progress, notifications and context through Claude Code's interface. None of it is a gate:
+    a failure in any of it never blocks, and a held session stays held."""
+
+    def held_criteria(self, verify="false"):
+        r = Repo()
+        r.write_intent(verify=verify); r.approve()
+        r.hook("post-tool", dict(r.edit("calc.py"), **SID))   # this session changed something: it is held
+        return r
+
+    def held_behaviours(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        r.hook("post-tool", dict(r.edit("app.py"), **SID))
+        return r
+
+    # ------------------------------------------------------------ hooks.json and plugin.json
+    def test_every_hook_has_status_message(self):
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+        seen = 0
+        for event, entries in hooks.items():
+            for entry in entries:
+                for h in entry["hooks"]:
+                    seen += 1
+                    msg = h.get("statusMessage")
+                    self.assertTrue(isinstance(msg, str) and msg.startswith("Lodestar: "), (event, h))
+                    self.assertLessEqual(len(msg), 50, msg)
+                    self.assertNotIn("\n", msg)
+        self.assertGreaterEqual(seen, 9)
+        cmd = 'python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" '
+        self.assertEqual(hooks["SubagentStart"][0]["hooks"][0]["command"], cmd + "subagent-start")
+        (note,) = hooks["Notification"]
+        self.assertEqual(note["hooks"][0]["command"], cmd + "notification")
+        self.assertEqual(set(note["matcher"].split("|")), {"permission_prompt", "idle_prompt", "agent_needs_input"})
+        self.assertIn("checking done conditions", hooks["Stop"][0]["hooks"][0]["statusMessage"])
+
+    def test_plugin_declares_bell_option_off_by_default(self):
+        plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
+        bell = plugin["userConfig"]["bell"]
+        self.assertEqual(bell["type"], "boolean")
+        self.assertIs(bell["default"], False)
+        self.assertTrue(bell["title"] and bell["description"])
+
+    def test_new_hook_commands_are_known_to_the_script(self):
+        mod = intent_module("intent")
+        for cmd, event in (("subagent-start", "SubagentStart"), ("notification", "Notification")):
+            self.assertIn(cmd, mod.HOOKS)
+            self.assertEqual(mod.HOOK_EVENTS[cmd], event)
+        self.assertEqual(set(mod.HOOK_EVENTS), set(mod.HOOKS))
+
+    # ------------------------------------------------------------ PreToolUse
+    def test_deny_carries_system_message(self):
+        r = Repo()
+        res = r.hook("pre-tool", r.edit("app.py"))
+        out = out_json(res)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        msg = out["systemMessage"]
+        self.assertTrue(msg.startswith("[Lodestar] denied: "), msg)
+        self.assertNotIn("\n", msg)
+        self.assertLess(len(msg), len(out["hookSpecificOutput"]["permissionDecisionReason"]))
+        r.write_intent()
+        out = out_json(r.hook("pre-tool", r.edit(".claude/work/main/INTENT.md")))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.assertTrue(out["systemMessage"].startswith("[Lodestar] approval asked: "), out["systemMessage"])
+        self.assertNotIn("\n", out["systemMessage"])
+
+    # ------------------------------------------------------------ Stop
+    def assert_held_then_handed_back(self, r, needle, env=None):
+        env = dict(NO_BELL, INTENT_MAX_BLOCKS="3", **(env or {}))
+        for i in (1, 2, 3):
+            res = r.hook("stop", SID, env=env)
+            self.assertEqual(res.returncode, 2, f"stop {i} let through: {res.stdout}")
+            first = res.stderr.splitlines()[0]
+            self.assertTrue(first.startswith("[Lodestar] not done: "), first)
+            self.assertIn(needle, first)
+            self.assertIn(f"restart {i}/3", res.stderr)            # Claude still gets the full reason
+            self.assertIn("NOT DONE.", res.stderr)
+        res = r.hook("stop", SID, env=env)                          # the hand-back
+        self.assertEqual(res.returncode, 0)
+        out = out_json(res)
+        self.assertTrue(out["systemMessage"].startswith("[Lodestar] "), out)
+        self.assertNotIn("\n", out["systemMessage"])
+        self.assertIn("needs-human", out["systemMessage"])
+        self.assertTrue(out["terminalSequence"].startswith(OSC) and out["terminalSequence"].endswith(BEL), out)
+        self.assertIn("Stopped after 3 restarts", (r.work / "needs-human").read_text())
+        return res
+
+    def test_stop_block_one_line_message_and_still_held_criteria_flow(self):
+        r = self.held_criteria()
+        self.assert_held_then_handed_back(r, "C1")
+
+    def test_stop_block_one_line_message_and_still_held_behaviour_flow(self):
+        r = self.held_behaviours()
+        self.assert_held_then_handed_back(r, "review pending")
+
+    def test_hand_back_rings_only_with_the_option(self):
+        r = self.held_criteria()
+        env = {"INTENT_MAX_BLOCKS": "1", "CLAUDE_PLUGIN_OPTION_BELL": "true"}
+        self.assertEqual(r.hook("stop", SID, env=env).returncode, 2)
+        seq = out_json(r.hook("stop", SID, env=env))["terminalSequence"]
+        self.assertTrue(seq.startswith(BEL + OSC), repr(seq))
+
+    # ------------------------------------------------------------ SubagentStart and SessionStart
+    def runs_marker(self):
+        """A file outside the repository that the task's check command appends to: proof of a check run."""
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name).resolve() / "check-runs"
+
+    def test_subagent_start_adds_context(self):
+        r = BRepo()
+        runs = self.runs_marker()
+        r.write_behaviours(behaviours=(B1, B2.replace(" (critical)", "")), checks=(f"echo ran >> {runs}",))
+        r.approve(); r.eval_pass()
+        r.hook("post-tool", dict(r.edit("app.py"), **SID))
+        start = {"hook_event_name": "SubagentStart", "agent_type": "test-reviewer-haiku", **SID}
+        out = out_json(r.hook("subagent-start", start))   # no check has run yet
+        ctx = out["hookSpecificOutput"]
+        self.assertEqual(ctx["hookEventName"], "SubagentStart")
+        text = ctx["additionalContext"]
+        self.assertIn("behaviours", text)
+        self.assertIn(B1[2:], text)
+        self.assertIn("B2: Given a negative number", text)
+        self.assertIn("no check has run yet", text)
+        self.assertFalse(runs.exists())                             # it never runs the checks
+        self.assertEqual(r.hook("stop", SID).returncode, 2)         # the Stop hook's check fills the cache
+        before = runs.read_text()
+        cache = (r.work / ".check-cache").read_text()
+        text = out_json(r.hook("subagent-start", start))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("review pending", text)                        # the open conditions, from the last check
+        self.assertIn("[pending] reviews: 0/1 files accepted", text)
+        self.assertEqual(runs.read_text(), before)
+        self.assertEqual((r.work / ".check-cache").read_text(), cache)
+        self.assertEqual(len(events(r, "check")), 1)
+
+    def test_subagent_start_criteria_flow_and_no_task(self):
+        r = Repo()
+        self.assertEqual(r.hook("subagent-start", {"agent_type": "x"}).stdout.strip(), "")   # no task: nothing
+        self.assertFalse(r.work.exists())
+        r.write_intent(); r.approve()
+        text = out_json(r.hook("subagent-start", {"agent_type": "x"}))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("criteria", text)
+        self.assertIn("C1: add(2,3)==5", text)
+        (r.work / ".check-cache").write_text("{not json")             # an unreadable cache never breaks it
+        res = r.hook("subagent-start", {"agent_type": "x"})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("C1", out_json(res)["hookSpecificOutput"]["additionalContext"])
+
+    def test_session_start_adds_open_conditions(self):
+        r = self.held_behaviours()
+        self.assertEqual(r.hook("stop", SID).returncode, 2)
+        out = r.hook("session-start", {"source": "resume"}).stdout
+        self.assertIn('## State for branch "main"', out)              # the text it always gave
+        tail = out.split('## State for branch "main"', 1)[1]
+        self.assertIn("Flow: behaviours", tail)
+        self.assertIn("review pending", tail)
+        self.assertIn("[pending] reviews: 0/1 files accepted", tail)
+
+    # ------------------------------------------------------------ Notification
+    def test_notification_sends_osc_no_bell_by_default(self):
+        r = Repo()
+        res = r.hook("notification", {"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                                      "message": "Claude needs your permission to use Bash"}, env=NO_BELL)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(out_json(res), {"terminalSequence": OSC + "Claude needs your permission to use Bash" + BEL})
+        self.assertFalse(r.work.exists())   # nothing written
+        # a message can't smuggle its own escape sequence, and stays short
+        seq = out_json(r.hook("notification", {"message": "a\u001b]0;x\u0007b;c" + "z" * 300}, env=NO_BELL))
+        seq = seq["terminalSequence"]
+        self.assertEqual(seq.count("\u001b"), 1)
+        self.assertEqual(seq.count(BEL), 1)
+        self.assertLessEqual(len(seq), len(OSC) + 120)
+        empty = out_json(r.hook("notification", {}, env=NO_BELL))["terminalSequence"]
+        self.assertTrue(empty.startswith(OSC) and len(empty) > len(OSC) + 1)
+
+    def test_bell_when_option_on(self):
+        r = Repo()
+        for value, rings in (("true", True), ("1", True), ("TRUE", True), ("false", False), ("0", False)):
+            res = r.hook("notification", {"message": "idle"}, env={"CLAUDE_PLUGIN_OPTION_BELL": value})
+            seq = out_json(res)["terminalSequence"]
+            self.assertEqual(seq, (BEL if rings else "") + OSC + "idle" + BEL, value)
+
+    def test_new_hooks_are_cheap(self):
+        import tempfile
+        r = self.held_behaviours()
+        self.assertEqual(r.hook("stop", SID).returncode, 2)
+        for sub, cap in (("notification", 2), ("subagent-start", 3)):
+            with tempfile.TemporaryDirectory() as d:
+                trace = Path(d) / "trace"
+                r.hook(sub, {"message": "x"}, env={"GIT_TRACE": str(trace)})
+                n = sum(1 for l in trace.read_text().splitlines() if "built-in: git" in l) if trace.exists() else 0
+            self.assertLessEqual(n, cap, sub)
+
+    # ------------------------------------------------------------ the stage list
+    def test_check_ends_with_stage_list_both_flows(self):
+        r = Repo()
+        r.write_intent(); r.approve(); r.eval_pass()
+        out = r.cli("check").stdout
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[-1], "EVERYTHING MATCHES THE INTENT.")
+        stages = stage_lines(out)
+        self.assertEqual(stages, ["[done] approval", "[done] checks: 1/1 passing", "[done] evaluator"])
+        self.assertEqual(lines[-1 - len(stages):-1], stages)          # the last block before the verdict
+        r.write_intent(verify="false", status="active"); r.approve()
+        r.hook("post-tool", r.edit(".claude/work/main/criteria.json"))
+        stages = stage_lines(r.cli("check").stdout)
+        self.assertIn("[failing] checks: 0/1 passing", stages)
+        self.assertIn("[pending] evaluator: no verdict yet", stages)
+        # the behaviour flow: two mapped files, one accepted
+        b = BRepo()
+        b.write_behaviours()
+        b.write_file("tests/test_more.py", "# B1\n")
+        b.commit("tests/test_more.py")
+        tmap = json.loads((b.work / "test-map.json").read_text())
+        tmap["tests/test_more.py"] = {"behaviours": ["B1"], "command": "true"}
+        b.write_map(tmap)
+        b.approve()
+        b.review("tests/test_behaviours.py", "haiku"); b.review("tests/test_behaviours.py", "sonnet")
+        out = b.check().stdout
+        stages = stage_lines(out)
+        names = [STAGE_LINE.match(l).group(2).split(":")[0] for l in stages]
+        self.assertEqual(names, ["draft", "Example Mapping", "approval", "tests", "reviews", "mutants", "checks",
+                                 "evaluator"])
+        self.assertIn("[pending] reviews: 1/2 files accepted", stages)
+        self.assertIn("[done] checks: 1/1 passing", stages)
+        self.assertEqual(out.strip().splitlines()[-1], "NOT DONE.")
+        unapproved = BRepo()
+        unapproved.write_behaviours()
+        stages = stage_lines(unapproved.check().stdout)
+        self.assertTrue([l for l in stages if l.startswith("[failing] approval")], stages)
+
+    def test_interface_failure_never_blocks(self):
+        crash = dict(NO_BELL, INTENT_STAGE_CRASH="1")
+        r = Repo()
+        r.write_intent(); r.approve(); r.eval_pass()
+        r.hook("post-tool", dict(r.edit("calc.py"), **SID))
+        res = r.hook("stop", SID, env=crash)
+        self.assertEqual(res.returncode, 0, res.stderr)              # green stays green
+        res = run([sys.executable, str(ROOT / "intent-mode" / "intent.py"), "check"], r.path, env=crash)
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("EVERYTHING MATCHES THE INTENT.", res.stdout)
+        self.assertFalse(stage_lines(res.stdout))
+        held = self.held_behaviours()
+        for i in (1, 2):                                             # failing stays held, with or without it
+            res = held.hook("stop", SID, env=crash)
+            self.assertEqual(res.returncode, 2, res.stdout)
+            self.assertIn("review pending", res.stderr)
+        self.assertEqual(held.check(env=crash).returncode, 1)
+        crit = self.held_criteria()
+        self.assertEqual(crit.hook("stop", SID, env=crash).returncode, 2)
+        self.assertEqual(crit.hook("stop", SID, env=crash).returncode, 2)
+
+    # ------------------------------------------------------------ review rounds
+    def review_out(self, r, rel, model, verdict, finding="None."):
+        name = f"reviews/{model}/{key_of(rel)}.md"
+        payload = dict(r.edit(r.rel_work(name), "Write"), agent_type=f"test-reviewer-{model}")
+        f = r.work / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"VERDICT: {verdict}\n- B1: covered — why\n\n## Findings\n{finding}\n\n## Mutants\nNone.\n")
+        return out_json(r.hook("post-tool", payload)).get("systemMessage")
+
+    def test_round_verdicts_in_system_message(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve()
+        rel = "tests/test_behaviours.py"
+        self.assertIsNone(self.review_out(r, rel, "haiku", "ACCEPT"))
+        self.assertIsNone(self.review_out(r, rel, "sonnet", "REJECT", "- the sum is never checked"))
+        msg = self.review_out(r, rel, "opus", "ACCEPT")                # the third review ends the round
+        self.assertTrue(msg.startswith("[Lodestar] "), msg)
+        self.assertIn(rel, msg)
+        self.assertIn("accepted", msg)
+        lines = msg.splitlines()
+        for model, verdict in (("haiku", "ACCEPT"), ("sonnet", "REJECT"), ("opus", "ACCEPT")):
+            (line,) = [l for l in lines if l.lstrip("- ").startswith(model + ":")]
+            self.assertIn(verdict, line)
+        self.assertIn("the sum is never checked", msg)
+        two = BRepo()
+        two.write_behaviours(); two.approve()
+        self.assertIsNone(self.review_out(two, rel, "haiku", "REJECT", "- weak"))
+        msg = self.review_out(two, rel, "opus", "REJECT", "- weaker")   # 2 agreeing ends it too
+        self.assertIn("rejected", msg)
+        self.assertIn("opus: REJECT", msg)
+
+    # ------------------------------------------------------------ the status line script
+    def statusline(self, cwd, env=None):
+        import subprocess
+        script = ROOT / "bin" / "lodestar-statusline"
+        e = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        e.update(env or {})
+        return subprocess.run([str(script)], input=json.dumps({"cwd": str(cwd), "workspace": {"current_dir": str(cwd)}}),
+                              capture_output=True, text=True, cwd=str(ROOT), env=e)
+
+    def test_statusline_script_reads_cache_only(self):
+        script = ROOT / "bin" / "lodestar-statusline"
+        self.assertTrue(os.access(str(script), os.X_OK))
+        self.assertEqual(script.read_text().splitlines()[0], "#!/usr/bin/env python3")
+        r = BRepo()
+        runs = self.runs_marker()
+        r.write_behaviours(size="M", checks=(f"echo ran >> {runs}",), extra=LARGE)
+        r.approve()
+        res = self.statusline(r.path)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "behaviours · M · not checked yet")
+        self.assertFalse(runs.exists())
+        self.assertFalse((r.work / ".check-cache").exists())
+        r.hook("post-tool", dict(r.edit("app.py"), **SID))
+        self.assertEqual(r.hook("stop", SID).returncode, 2)
+        cache = (r.work / ".check-cache").read_text()
+        before = runs.read_text()
+        res = self.statusline(r.path)
+        self.assertEqual(res.stdout.strip(), "behaviours · M · reviews: 0/1 files accepted")
+        self.assertEqual(runs.read_text(), before)                       # never runs the checks
+        self.assertEqual((r.work / ".check-cache").read_text(), cache)
+        self.assertEqual(len(events(r, "check")), 1)
+        crit = Repo()
+        crit.write_intent(); crit.approve(); crit.eval_pass()
+        crit.hook("post-tool", dict(crit.edit("calc.py"), **SID))
+        self.assertEqual(crit.hook("stop", SID).returncode, 0)
+        self.assertEqual(self.statusline(crit.path).stdout.strip(), "criteria · S · done")
+        (crit.work / ".check-cache").write_text("{broken")
+        res = self.statusline(crit.path)
+        self.assertEqual((res.returncode, res.stdout.strip()), (0, "criteria · S · not checked yet"))
+        empty = Repo()
+        self.assertEqual(self.statusline(empty.path).stdout.strip(), "Lodestar · no intent yet")
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:                          # not a repository: still one line
+            res = self.statusline(d)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(len(res.stdout.strip().splitlines()), 1)
+
 
 def ast_dump_of(source, name):
     """ast.dump of the top-level function `name` in source."""

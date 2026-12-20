@@ -16,7 +16,8 @@ plus the event's fields (paths are always repository-relative):
   check      ok (bool), failing (number of ✗ lines), how (ran | reused), seconds (float)
   review     model, file (the test file), verdict (ACCEPT | REJECT | null), behaviours ({id: covered | not
              covered}), mutants_judged ({"missing test": n, "equivalent": n}), round (how many times this model
-             has reviewed this file, this one included)
+             has reviewed this file, this one included), fingerprint (the test file's fingerprint the review was
+             sealed for: two reviews with the same one saw the same version)
   mapping    behaviours (how many draft behaviours example-mapper read), questions (item lines in mapping.md,
              each one a point put to the human), ambiguities, edge_cases (items of those kinds)
   mutants    file (the test file), total, killed (timeouts included), survived, timeout, baseline (ok | broken)
@@ -211,10 +212,27 @@ def _number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def _same_version(ra, rb, pos):
+    """The two models' latest reviews of the same version of a file (the latest fingerprint both reviewed), as a
+    pair of events (`pos`: each event's place in recorded order, by id). False when both carry fingerprints but
+    never the same one; None when any event lacks one."""
+    fa, fb = [e.get("fingerprint") for e in ra], [e.get("fingerprint") for e in rb]
+    if not all(isinstance(f, str) and f for f in fa + fb):
+        return None
+    common = set(fa) & set(fb)
+    if not common:
+        return False
+    # the version reviewed last: the one whose later review (of either model) comes last in recorded order
+    last = {f: max(pos[id(e)] for e in ra + rb if e.get("fingerprint") == f) for f in common}
+    fp = max(common, key=lambda f: last[f])
+    return ([e for e in ra if e.get("fingerprint") == fp][-1], [e for e in rb if e.get("fingerprint") == fp][-1])
+
+
 def flow_stats(events):
     """The measures of one flow's events (in recorded order). Review rounds and agreement are counted from the
-    review events themselves: a model's n-th review of a file is its round n, and two models agree on a file when
-    their verdicts match at the latest round both reached."""
+    review events themselves: a model's n-th review of a file is its round n. Two models agree on a file when
+    their latest verdicts on the same version of it (the review event's fingerprint) match; for events recorded
+    without a fingerprint, when their verdicts match at the latest round both reached."""
     def of(name):
         return [e for e in events if e.get("event") == name]
     stops = of("stop")
@@ -229,12 +247,18 @@ def flow_stats(events):
         verdicts[model][v] = verdicts[model].get(v, 0) + 1
     rounds = [max(len(r) for r in models.values()) for models in reviews.values()]
     agreement = {}
+    pos = {id(e): n for n, e in enumerate(events)}
     for models in reviews.values():
         names = sorted(models)
         for i, a in enumerate(names):
             for b in names[i + 1:]:
-                common = min(len(models[a]), len(models[b]))
-                va, vb = models[a][common - 1].get("verdict"), models[b][common - 1].get("verdict")
+                both = _same_version(models[a], models[b], pos)
+                if both is False:
+                    continue   # the two never reviewed the same version of the file: nothing to compare
+                if both is None:   # events without a fingerprint (recorded before it existed): by rounds
+                    common = min(len(models[a]), len(models[b]))
+                    both = (models[a][common - 1], models[b][common - 1])
+                va, vb = both[0].get("verdict"), both[1].get("verdict")
                 pair = agreement.setdefault(f"{a}/{b}", {"files": 0, "agreed": 0, "share": None})
                 pair["files"] += 1
                 pair["agreed"] += int(va is not None and va == vb)

@@ -6,6 +6,14 @@
     "name": "Julio Guerra"
   },
   "license": "Apache-2.0",
+  "userConfig": {
+    "bell": {
+      "type": "boolean",
+      "title": "Bell on attention",
+      "description": "Also ring the terminal bell when Lodestar sends a desktop notification (a session needs you, or was handed back to you).",
+      "default": false
+    }
+  },
   "keywords": [
     "intent",
     "spec",

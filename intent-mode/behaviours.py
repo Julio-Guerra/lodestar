@@ -595,6 +595,26 @@ def review_status(root, work, intent, tmap, rel, seals=_UNREAD):
     return "pending", counted + others
 
 
+def fresh_verdicts(root, work, intent, tmap, rel):
+    """{model: "ACCEPT" | "REJECT" | None} for each review of `rel` that counts now (sealed for the file's current
+    fingerprint, behaviours and mutation report, as review_status reads them); None: no verdict line. For the
+    round's summary to the human, never for a decision (review_status decides)."""
+    seals = read_seals(work) or {}
+    entry = tmap.get(rel, {})
+    now = {"file": file_fp(root, rel), "req": requirements_fp(intent, rel, entry), "mutants": mutants_fp(work, rel)}
+    needs_report = bool(python_targets(intent, entry))
+    out = {}
+    for model in REVIEW_MODELS:
+        f = review_file(work, model, rel)
+        seal = seals.get(f"{model}/{key_of(rel)}")
+        if not f.exists() or not isinstance(seal, dict) or seal.get("review") != _read_fp(f):
+            continue
+        if any(seal.get(k) != now[k] for k in now) or (needs_report and seal.get("mutants") is None):
+            continue
+        out[model] = _verdict(f)
+    return out
+
+
 def review_problems(root, work, intent, tmap):
     """One problem line per mapped file (supporting ones included) that the quorum hasn't accepted. A file that
     doesn't exist is left to the coverage problems."""

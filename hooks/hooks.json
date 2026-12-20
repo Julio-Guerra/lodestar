@@ -1,25 +1,41 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" session-start" }] }
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" session-start",
+                    "statusMessage": "Lodestar: loading the intent" }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" prompt" }] }
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" prompt",
+                    "statusMessage": "Lodestar: recalling the intent" }] }
     ],
     "PreToolUse": [
       { "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" pre-tool" }] },
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" pre-tool",
+                    "statusMessage": "Lodestar: checking the intent" }] },
       { "matcher": "Agent|Task",
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" pre-tool" }] }
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" pre-tool",
+                    "statusMessage": "Lodestar: checking the agent's model" }] }
     ],
     "PostToolUse": [
       { "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" post-tool" }] },
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" post-tool",
+                    "statusMessage": "Lodestar: recording the change" }] },
       { "matcher": "Agent|Task",
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" post-tool" }] }
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" post-tool",
+                    "statusMessage": "Lodestar: recording the agent run" }] }
+    ],
+    "SubagentStart": [
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" subagent-start",
+                    "statusMessage": "Lodestar: briefing the subagent" }] }
+    ],
+    "Notification": [
+      { "matcher": "permission_prompt|idle_prompt|agent_needs_input",
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" notification",
+                    "statusMessage": "Lodestar: notifying you" }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" stop", "timeout": 1800 }] }
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" stop", "timeout": 1800,
+                    "statusMessage": "Lodestar: checking done conditions" }] }
     ]
   }
 }

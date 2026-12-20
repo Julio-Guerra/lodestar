@@ -43,7 +43,7 @@ WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[
 # Untracked caches that must not make a verdict stale (verify commands create them).
 NOISE = {".omc", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv",
          "node_modules", ".DS_Store", ".coverage", ".hypothesis", ".nox"}
-HOOKS = {"session-start", "prompt", "pre-tool", "post-tool", "stop"}
+HOOKS = {"session-start", "prompt", "pre-tool", "post-tool", "stop", "subagent-start", "notification"}
 
 
 # ---------------------------------------------------------------- context
@@ -836,10 +836,50 @@ def seal_review_write(ctx, model, name, data=None):
             fields = metrics_helper("review_fields", read_or_none(ctx.work / REVIEWS_DIR / model / name) or "")
             verdict, behaviours, judged = fields or (None, {}, {})
             earlier = metrics_helper("count", ctx.work, "review", {"model": model, "file": rel}) or 0
+            seal = (mod.read_seals(ctx.work) or {}).get(f"{model}/{key}")
             metric(ctx, data, "review", model=model, file=rel, verdict=verdict, behaviours=behaviours,
-                   mutants_judged=judged, round=earlier + 1)
+                   mutants_judged=judged, round=earlier + 1,
+                   fingerprint=seal.get("file") if isinstance(seal, dict) else None)
+            round_summary(ctx, mod, intent, tmap, rel)
     except Exception as e:
         ctx.log(f"review not sealed: {type(e).__name__}: {e}")
+
+
+def round_summary(ctx, mod, intent, tmap, rel):
+    """When a file's review round ends (its third fresh review, or two that agree), tells the human each model's
+    one-line verdict through systemMessage. A courtesy: whatever fails here is logged, and the seal stands."""
+    try:
+        fresh = mod.fresh_verdicts(ctx.root, ctx.work, intent, tmap, rel)
+        votes = list(fresh.values())
+        accepts, rejects = votes.count("ACCEPT"), votes.count("REJECT")
+        if len(fresh) < 3 and accepts < 2 and rejects < 2:
+            return
+        outcome = "accepted" if accepts >= 2 else "rejected" if rejects >= 2 else "no quorum"
+        lines = [f"[Lodestar] review round for {rel}: {outcome} ({accepts} ACCEPT, {rejects} REJECT)"]
+        for model in mod.REVIEW_MODELS:
+            if model not in fresh:
+                lines.append(f"- {model}: no current review")
+                continue
+            finding = first_finding(read_or_none(mod.review_file(ctx.work, model, rel)) or "")
+            lines.append(f"- {model}: {fresh[model] or 'no verdict line'}" + (f" — {finding}" if finding else ""))
+        print(json.dumps({"systemMessage": "\n".join(lines)}))
+    except Exception as e:
+        ctx.log(f"review round summary skipped: {type(e).__name__}: {e}")
+
+
+def first_finding(text):
+    """The first item under a review's `## Findings`, as one short line; "" when there is none."""
+    inside = False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            if inside:
+                break
+            inside = line[3:].strip().lower() == "findings"
+            continue
+        item = re.sub(r"^\s*[-*]\s*", "", line).strip()
+        if inside and item and item.lower() not in ("none", "none."):
+            return one_line(item, 80)
+    return ""
 
 
 def mapping_state(ctx, intent_text):
@@ -878,23 +918,33 @@ def progress_to_stderr(msg):
     sys.stderr.flush()
 
 
-def behaviour_problems(ctx, c):
+def behaviour_problems(ctx, c, results=None):
     """The behaviour flow's own done conditions: (problems, notes), one line each. Problems make check fail
     (coverage against test-map.json, every changed test file mapped, every mapped file accepted by the review
     quorum); notes are shown and never fail (a deleted test file, a non-Python target). Anything that can't be
-    evaluated is a problem, never a pass."""
+    evaluated is a problem, never a pass. `results` (a dict, for the stage list) gets the counts per stage."""
+    results = {} if results is None else results
     mod, why = behaviours_module()
     if mod is None:
+        results["tests"] = [why]
         return [f"behaviour flow can't be evaluated: {why}"], []
     try:
         tmap, why = mod.load_map(ctx.work)
         if tmap is None:
+            results["tests"] = [why]
             return [why], []
         problems, notes = mod.coverage_report(ctx.root, c, tmap)
         more, more_notes = mod.guard_problems(ctx.root, base_branch(ctx), tmap)
+        results["tests"] = problems + more
         reviews = mod.review_problems(ctx.root, ctx.work, c, tmap)
+        present = [rel for rel in sorted(tmap) if (ctx.root / rel).is_file()]
+        results["reviews"] = (len(present) - len(reviews), len(present),
+                              any(" rejected by " in p for p in reviews))
+        needs = [rel for rel in present if mod.python_targets(c, tmap[rel])]
+        results["mutants"] = (sum(1 for rel in needs if mod.mutants_fp(ctx.work, rel) is not None), len(needs))
         return problems + more + reviews, notes + more_notes + mod.mutation_notes(ctx.work, tmap)
     except Exception as e:
+        results["tests"] = [f"{type(e).__name__}: {e}"]
         return [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], []
 
 
@@ -902,9 +952,104 @@ def check(ctx, progress=None, data=None):
     """Returns (done, report), and records the result (metric "check", how "ran"). `progress` (CLI only, never the
     hooks) is told what runs as it runs; `data` is the hook's input, for the metric's session."""
     started = time.monotonic()
-    ok, report = run_check(ctx, progress)
+    results = {}
+    ok, report = run_check(ctx, progress, results)
+    report = with_stages(ctx, report, results)
     metric_check(ctx, data, ok, report, "ran", time.monotonic() - started)
     return ok, report
+
+
+VERDICT_LINES = ("EVERYTHING MATCHES THE INTENT.", "NOT DONE.")
+
+
+def with_stages(ctx, report, results):
+    """check's report with the stage list as its last block, just above the verdict line. A display only: any
+    failure in it leaves the report as it was (logged), so it never changes check's verdict or a Stop."""
+    try:
+        stages = stage_list(ctx, results)
+    except Exception as e:
+        try:
+            ctx.log(f"stage list skipped: {type(e).__name__}: {e}")
+        except Exception:
+            pass
+        return report
+    if not stages:
+        return report
+    lines = report.split("\n")
+    if lines and lines[-1] in VERDICT_LINES:
+        return "\n".join(lines[:-1] + [stages, lines[-1]])
+    return report + "\n" + stages
+
+
+def stage_list(ctx, results):
+    """The task's stages as check saw them, one line each: `[done]`, `[pending]` or `[failing]`, then the stage and
+    a count (`[pending] reviews: 4/6 files accepted`). The same stages as the session's task list (METHOD.md);
+    the behaviour flow adds draft, Example Mapping, tests, reviews and mutants. A stage check didn't reach (the
+    intent isn't approved) is pending. Lines marked "(informative)" never block."""
+    if os.environ.get("INTENT_STAGE_CRASH") == "1":   # tests: a crash here must change nothing
+        raise RuntimeError("stage list crash (INTENT_STAGE_CRASH=1)")
+    flow = results.get("flow")
+    if flow not in ("behaviours", "criteria"):
+        return ""
+    out = []
+
+    def add(state, name, detail=None):
+        out.append(f"[{state}] {name}" + (f": {detail}" if detail else ""))
+    reached = "approval" not in results   # set only when check stopped at the approval
+    if flow == "behaviours":
+        add("done", "draft")
+        state = mapping_state(ctx, read_or_none(ctx.intent) or "")
+        if state.startswith("Example Mapping: ran on these behaviours"):
+            add("done", "Example Mapping")
+        else:
+            add("pending", "Example Mapping", one_line(state.split(": ", 1)[-1], 80) + " (informative)")
+    if not reached:
+        add("failing", "approval", one_line(results["approval"], 80))
+    elif results.get("quality"):
+        add("failing", "approval", f"{results['quality']} intent quality error(s)")
+    else:
+        add("done", "approval")
+    if flow == "behaviours":
+        tests = results.get("tests")
+        if tests is None:
+            add("pending", "tests")
+        elif tests:
+            add("failing", "tests", f"{len(tests)} coverage problem(s)")
+        else:
+            add("done", "tests", "every behaviour covered")
+        rev = results.get("reviews")
+        if rev is None:
+            add("pending", "reviews")
+        else:
+            accepted, total, rejected = rev
+            add("done" if accepted == total else "failing" if rejected else "pending", "reviews",
+                f"{accepted}/{total} files accepted")
+        mut = results.get("mutants")
+        if mut is None:
+            add("pending", "mutants")
+        elif mut[1] == 0:
+            add("done", "mutants", "no critical Python target")
+        else:
+            add("done" if mut[0] == mut[1] else "pending", "mutants", f"{mut[0]}/{mut[1]} reports")
+    chk = results.get("checks")
+    if chk is None:
+        add("pending", "checks")
+    else:
+        passed, total, manual = chk
+        detail = f"{passed}/{total} passing" + (f", {manual} manual" if manual else "")
+        add("done" if passed == total else "failing", "checks", detail)
+    if results.get("trace") is not None:
+        add("failing" if results["trace"] else "done", "trace")
+    ev = results.get("evaluator")
+    if ev is None:
+        add("pending", "evaluator")
+    elif ev == "PASS":
+        add("done", "evaluator")
+    else:
+        add("pending" if ev == "none" else "failing", "evaluator",
+            {"none": "no verdict yet", "FAIL": "FAIL", "unsealed": "PASS not recorded by the agent",
+             "stale": "PASS is stale"}.get(ev, ev))
+    return "\n".join(out)
 
 
 def metric_check(ctx, data, ok, report, how, seconds):
@@ -914,16 +1059,21 @@ def metric_check(ctx, data, ok, report, how, seconds):
     metric(ctx, data, "check", ok=ok, failing=failing, how=how, seconds=round(seconds, 3))
 
 
-def run_check(ctx, progress=None):
+def run_check(ctx, progress=None, found=None):
+    """(ok, report). `found` (a dict) gets what each stage gave, for the stage list (stage_list)."""
+    found = {} if found is None else found
     say = progress or (lambda msg: None)
     lines, ok = [], True
+    found["flow"] = ctx.flow()
     probs = ctx.lock_problems()
     if probs:
+        found["approval"] = probs[0]
         return False, "FAILED — intent:\n" + "\n".join("  ✗ " + p for p in probs)
     flow = ctx.flow()
     c = ctx.load_criteria()
     if flow == "behaviours" and c is None:   # unreadable INTENT.md or a missing/broken module: never done
         why = getattr(ctx, "flow_error", None) or "behaviour flow can't be evaluated"
+        found["approval"] = why
         return False, f"✗ {why}\nNOT DONE."
     errors, _ = lint(read_or_none(ctx.intent), read_or_none(ctx.criteria), ctx.root, flow)
     spec = ctx.spec_file(c)
@@ -935,6 +1085,8 @@ def run_check(ctx, progress=None):
     for e in errors:
         ok = False
         lines.append(f"✗ intent quality: {e} (run {script_cmd()} lint)")
+    found["quality"] = len(errors)
+    counts = found["checks"] = [0, 0, 0]   # passed, run, manual
     # Criteria often share one slow command (a whole test module): run each distinct command once per check and
     # reuse its result. Keyed by the exact string, no normalisation: two spellings of one command run twice.
     # Nothing outlives this call; reusing a whole unchanged check is the Stop hook's job (check_key).
@@ -942,6 +1094,7 @@ def run_check(ctx, progress=None):
     for crit in c.get("criteria", []):
         cmd = crit.get("verify", "manual")
         if cmd == "manual":
+            counts[2] += 1
             lines.append(f"• {crit['id']} {crit['text']} — manual check (by the evaluator)")
             continue
         key = cmd if isinstance(cmd, str) else repr(cmd)   # a malformed (unhashable) verify must not crash check
@@ -959,34 +1112,43 @@ def run_check(ctx, progress=None):
             results[key] = (crit["id"], passed, out)
             say(f"  {'✓' if passed else '✗'} {crit['id']} ({time.monotonic() - started:.1f} s)")
         ok &= passed
+        counts[0] += int(passed)
+        counts[1] += 1
         lines.append(f"{'✓' if passed else '✗'} {crit['id']} {crit['text']}")
         if not passed:
             lines += ["    " + l for l in out.strip().splitlines()[-12:]]
     ctx.forget()   # the verify commands may have changed files: what git said before them is stale
     if flow == "behaviours":   # after the Checks commands: coverage and guard, then reviews (§8's order)
-        problems, notes = behaviour_problems(ctx, c)
+        problems, notes = behaviour_problems(ctx, c, found)
         for p in problems:
             ok = False
             lines.append(f"✗ {p}")
         lines += [f"• {n}" for n in notes]
-    for t in trace_problems(ctx, c):
+    traced = trace_problems(ctx, c)
+    found["trace"] = traced if is_large(c) else None
+    for t in traced:
         ok = False
         lines.append(f"✗ consistency pass: {t}")
     if not ctx.eval.exists():
         ok = False
+        found["evaluator"] = "none"
         lines.append("✗ no verdict from the independent evaluator yet (intent-evaluator agent)")
     else:
         first = ctx.eval.read_text().strip().splitlines()[:1]
         if first != ["VERDICT: PASS"]:
             ok = False
+            found["evaluator"] = "FAIL"
             lines.append(f"✗ evaluator verdict: FAIL (see {ctx.rel(ctx.eval)})")
         elif not (seal := ctx.read_seal()) or seal.get("eval") != ctx.eval_hash():
             ok = False
+            found["evaluator"] = "unsealed"
             lines.append("✗ PASS verdict not recorded by the intent-evaluator agent: run it again")
         elif seal.get("tree") != ctx.tree():
             ok = False
+            found["evaluator"] = "stale"
             lines.append("✗ PASS verdict is stale: the code changed since, run the evaluator again")
         else:
+            found["evaluator"] = "PASS"
             lines.append("✓ independent evaluator: PASS")
     lines.append("EVERYTHING MATCHES THE INTENT." if ok else "NOT DONE.")
     return ok, "\n".join(lines)
@@ -1033,7 +1195,87 @@ def hook_session_start(ctx, data):
         out += ["\n### PROGRESS.md (tail)", "\n".join(ctx.progress.read_text().splitlines()[-30:])]
     if cleaned:
         out += ["\n### Other working folders"] + cleaned
+    try:
+        state = task_state(ctx)
+        if state:
+            out += ["\n### Where the task stands"] + state
+    except Exception as e:   # the state is a courtesy: the session starts with the rest
+        ctx.log(f"session-start: task state skipped: {type(e).__name__}: {e}")
     print("\n".join(out))
+
+
+def cached_check(ctx):
+    """(ok, report) of the last check kept in .check-cache (by the Stop hook or `check`), or None. Read only: never
+    runs a check, so it may be stale; anything unreadable is None."""
+    try:
+        cached = json.loads(ctx.check_cache.read_text())
+        if isinstance(cached, dict) and isinstance(cached.get("ok"), bool) and isinstance(cached.get("report"), str):
+            return cached["ok"], cached["report"]
+    except Exception:
+        pass
+    return None
+
+
+def open_conditions(ctx):
+    """The open done conditions of the last cached check, one line each: its ✗ lines, then the stages not done."""
+    cached = cached_check(ctx)
+    if cached is None:
+        return ["no check has run yet (the Stop hook runs one, or intent.py check)"]
+    ok, report = cached
+    if ok:
+        return ["none: the last check was green"]
+    lines = [l.strip() for l in report.splitlines() if l.startswith("✗") or l.startswith("  ✗ ")]
+    lines += [l for l in report.splitlines() if l.startswith(("[pending]", "[failing]"))]
+    return lines or ["the last check failed: run intent.py check to see why"]
+
+
+def task_state(ctx):
+    """Where the branch's task stands, as lines for Claude's context (SessionStart, SubagentStart): the flow and
+    size, the approved behaviours (or criteria) with their text, and the open done conditions from the last
+    cached check. None when the branch has no task. Reads files only: never runs a check."""
+    flow = ctx.flow()
+    if flow not in ("behaviours", "criteria") or not ctx.intent.exists():
+        return None
+    c = ctx.load_criteria()
+    c = c if isinstance(c, dict) else {}
+    approved = ctx.lock.exists() and ctx.approved()
+    out = [f"Flow: {flow}", f"Size: {c.get('size') or '?'}", f"Intent: {state_summary(ctx)}"]
+    key = "behaviours" if flow == "behaviours" else "criteria"
+    items = [i for i in (c.get(key) or []) if isinstance(i, dict)]
+    out.append(("Approved " if approved else "Not yet approved ") + key + ":")
+    out += [f"- {i.get('id')}: {i.get('text')}" for i in items] or ["- (none readable)"]
+    out.append("Open done conditions (from the last check; it may be stale, and this never runs one):")
+    out += ["- " + l for l in open_conditions(ctx)]
+    return out
+
+
+def hook_subagent_start(ctx, data):
+    """Gives a subagent (a reviewer, the evaluator, an implementer) the task's state as additionalContext, so it
+    starts from it instead of re-reading files. Nothing when the branch has no task; never runs a check."""
+    state = task_state(ctx)
+    if not state:
+        return
+    text = "\n".join([f"[Lodestar] The task on branch \"{ctx.branch}\" (working folder {ctx.rel(ctx.work)}/):"]
+                     + state)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": text}}))
+
+
+def bell_on():
+    """The plugin's `bell` option (userConfig), which Claude Code passes as CLAUDE_PLUGIN_OPTION_BELL."""
+    return os.environ.get("CLAUDE_PLUGIN_OPTION_BELL", "").strip().lower() in ("true", "1")
+
+
+def notify_sequence(message):
+    """A desktop notification as a terminal escape sequence (OSC 777), with the terminal bell first only when the
+    human turned the `bell` option on. The message is one short line with no control character."""
+    text = one_line(message, 100).replace(";", ",") or "Claude Code needs your attention"
+    return ("\u0007" if bell_on() else "") + "\u001b]777;notify;Lodestar;" + text + "\u0007"
+
+
+def hook_notification(ctx, data):
+    """Claude Code waits for the human (a permission prompt, an idle prompt, a question): a desktop notification
+    through terminalSequence. Writes nothing and reads no task state."""
+    print(json.dumps({"terminalSequence": notify_sequence(data.get("message") or "Claude Code needs your attention")}))
 
 
 def folder_ctx(ctx, folder):
@@ -1126,10 +1368,26 @@ def hook_prompt(ctx, data):
           f"Otherwise, keep working from the version in force.")
 
 
+def one_line(text, limit=120):
+    """`text` as one short line for the human (systemMessage, notification, status line): its first clause, with
+    control characters removed (so it can't carry an escape sequence) and cut at `limit` characters."""
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+    text = re.split(r"(?<=[.;])\s", text, maxsplit=1)[0].rstrip(".;: ")
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def decide(decision, reason):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                             "permissionDecision": decision,
-                                             "permissionDecisionReason": reason}}))
+    """Answers a PreToolUse call: the full reason goes to Claude, a one-line summary to the human."""
+    out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                  "permissionDecision": decision,
+                                  "permissionDecisionReason": reason}}
+    try:
+        label = {"deny": "denied", "ask": "approval asked"}.get(decision)
+        if label:
+            out["systemMessage"] = f"[Lodestar] {label}: " + one_line(re.sub(r"^Intent mode:\s*", "", reason))
+    except Exception:
+        pass   # the summary is a courtesy: the decision goes out without it
+    print(json.dumps(out))
     sys.exit(0)
 
 
@@ -1844,6 +2102,14 @@ def store_check(ctx, c, key, ok, report):
             pass
 
 
+def first_failing(report):
+    """The first failing condition of a check report (its first ✗ line), as one short line."""
+    for line in str(report).splitlines():
+        if line.lstrip().startswith("✗"):
+            return one_line(line.lstrip()[1:], 100)
+    return "see the report"
+
+
 def unreadable_report(ctx):
     """Why the task's state can't be read, for the Stop hook (load_criteria() gave None)."""
     if ctx.flow() == "behaviours":
@@ -1905,6 +2171,12 @@ def hook_stop(ctx, data):
         reset()
         ctx.log(f"stop handed back to the human (check {how})")
         metric(ctx, data, "stop", outcome="handed_back", reason=why, restart=n, total=total)
+        try:   # tell the human, in one line and on the desktop; a failure here changes nothing above
+            msg = f"[Lodestar] handed back to you after {why}: the question is in {ctx.rel(ctx.needs_human)}"
+            print(json.dumps({"systemMessage": msg,
+                              "terminalSequence": notify_sequence(f"Handed back to you: {first_failing(report)}")}))
+        except Exception as e:
+            ctx.log(f"hand-back notice skipped: {type(e).__name__}: {e}")
         return
     counter.write_text(json.dumps({"n": n, "tree": tree, "total": total}))
     bg = data.get("background_tasks")
@@ -1912,7 +2184,13 @@ def hook_stop(ctx, data):
                      for t in bg) if isinstance(bg, list) else type(bg).__name__
     ctx.log(f"stop-block {n}/{MAX_BLOCKS} background={kinds or 'none'} check {how}")
     metric(ctx, data, "stop", outcome="held", reason="not done", restart=n, total=total)
-    sys.stderr.write(f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
+    try:
+        headline = f"[Lodestar] not done: {first_failing(report)}\n"
+    except Exception:
+        headline = "[Lodestar] not done\n"
+    # Exit 2 with the reason on stderr (Claude Code shows it and Claude reads it): the JSON form's systemMessage
+    # isn't read on exit 2, so the human's one-line summary is stderr's first line.
+    sys.stderr.write(headline + f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
                      "Keep going until everything matches. If you need a decision from the human "
                      "(ambiguity, a criterion that looks wrong), write the question in "
                      f"{ctx.rel(ctx.needs_human)} and in PROGRESS.md, ask it, then stop.\n")
@@ -2225,7 +2503,8 @@ def cmd_close_if_finished(ctx, yes):
 
 
 HOOK_EVENTS = {"session-start": "SessionStart", "prompt": "UserPromptSubmit", "pre-tool": "PreToolUse",
-               "post-tool": "PostToolUse", "stop": "Stop"}
+               "post-tool": "PostToolUse", "stop": "Stop", "subagent-start": "SubagentStart",
+               "notification": "Notification"}
 SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
 
 
@@ -2538,7 +2817,8 @@ def run_hook(cmd, data, ctx):
             print("Intent mode is inactive here (not a git repository, or disabled).")
         return
     handlers = {"session-start": hook_session_start, "prompt": hook_prompt, "pre-tool": hook_pre_tool,
-                "post-tool": hook_post_tool, "stop": hook_stop}
+                "post-tool": hook_post_tool, "stop": hook_stop, "subagent-start": hook_subagent_start,
+                "notification": hook_notification}
     if cmd in handlers:
         try:
             ctx.upgrade_lock()
