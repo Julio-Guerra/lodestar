@@ -28,7 +28,9 @@ KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-c
              ".mapping-seal", ".metrics.jsonl", ".review-seals.json")
 KIT_DIRS = (".mutants",)   # kit-only folders in the working folder: every file under them is the kit's
 SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md", "mapping.md")
-FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human")
+# Free working-folder files: editing them is not a code change (Stop doesn't start holding the session for it).
+FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human", "draft.md", "test-map.json", "insights-notes.md",
+              "trace.md", "PLAN.md")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*([^\s;&|<>]+)")
 WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
                        r"\btruncate\b|\bdd\b|\bln\b|\btouch\b|\binstall\b|\bchmod\b|open\(|\.write|unlink|"
@@ -744,16 +746,18 @@ def is_mapper(data):
 
 
 def write_mapping_seal(ctx):
-    """Records which draft behaviours example-mapper read (draft.md as it stood when mapping.md was written) and
-    mapping.md's hash, so a mapping rewritten any other way, or a behaviour changed since, shows in the prompt."""
-    behaviours = {}
+    """Records which draft behaviours example-mapper read (draft.md as it stood when mapping.md was written: each
+    text's hash, and which were critical) and mapping.md's hash, so a mapping rewritten any other way, or a behaviour changed since, shows in the prompt."""
+    behaviours, critical = {}, []
     mod, why = behaviours_module()
     text = read_or_none(ctx.work / "draft.md")
     if mod is not None and text is not None:
-        behaviours = {b["id"]: sha256_text(b["text"]) for b in mod.parse_intent(text)["behaviours"]}
+        parsed = mod.parse_intent(text)["behaviours"]
+        behaviours = {b["id"]: sha256_text(b["text"]) for b in parsed}
+        critical = sorted(b["id"] for b in parsed if b["critical"])
     else:
         ctx.log("mapping sealed without behaviours: " + (why or "draft.md can't be read"))
-    ctx.mapping_seal.write_text(json.dumps({"behaviours": behaviours,
+    ctx.mapping_seal.write_text(json.dumps({"behaviours": behaviours, "critical": critical,
                                             "mapping": hashlib.sha256(ctx.mapping.read_bytes()).hexdigest()}) + "\n")
 
 
@@ -769,14 +773,15 @@ def mapping_state(ctx, intent_text):
         small = " (For a small task this line is informative only.)" if p["size"] == "S" else ""
         try:
             seal = json.loads(ctx.mapping_seal.read_text())
-            sealed = seal["behaviours"]
-            ok = (isinstance(sealed, dict)
+            sealed, critical = seal["behaviours"], seal["critical"]   # a seal without the flags counts as not run
+            ok = (isinstance(sealed, dict) and isinstance(critical, list)
                   and seal["mapping"] == hashlib.sha256(ctx.mapping.read_bytes()).hexdigest())
         except Exception:
             ok = False
         if not ok:
             return "Example Mapping: not run." + small
-        since = [b["id"] for b in p["behaviours"] if sealed.get(b["id"]) != sha256_text(b["text"])]
+        since = [b["id"] for b in p["behaviours"]   # the text or the (critical) flag changed, or it's new
+                 if sealed.get(b["id"]) != sha256_text(b["text"]) or (b["id"] in critical) != b["critical"]]
         if not since:
             return "Example Mapping: ran on these behaviours." + small
         return f"Example Mapping: ran on an earlier draft; changed or added since: {', '.join(since)}." + small
@@ -793,9 +798,21 @@ def progress_to_stderr(msg):
 
 
 def behaviour_problems(ctx, c):
-    """The behaviour flow's own done conditions (coverage, the test guard, the review quorum): one line per
-    problem. Not built yet: later steps of this task fill it in."""
-    return []
+    """The behaviour flow's own done conditions: (problems, notes), one line each. Problems make check fail
+    (coverage against test-map.json, every changed test file mapped); notes are shown and never fail (a deleted
+    test file, a non-Python target). Anything that can't be evaluated is a problem, never a pass."""
+    mod, why = behaviours_module()
+    if mod is None:
+        return [f"behaviour flow can't be evaluated: {why}"], []
+    try:
+        tmap, why = mod.load_map(ctx.work)
+        if tmap is None:
+            return [why], []
+        problems, notes = mod.coverage_report(ctx.root, c, tmap)
+        more, more_notes = mod.guard_problems(ctx.root, base_branch(ctx), tmap)
+        return problems + more, notes + more_notes
+    except Exception as e:
+        return [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], []
 
 
 def check(ctx, progress=None):
@@ -821,9 +838,11 @@ def check(ctx, progress=None):
         ok = False
         lines.append(f"✗ intent quality: {e} (run {script_cmd()} lint)")
     if flow == "behaviours":
-        for p in behaviour_problems(ctx, c):
+        problems, notes = behaviour_problems(ctx, c)
+        for p in problems:
             ok = False
             lines.append(f"✗ {p}")
+        lines += [f"• {n}" for n in notes]
     # Criteria often share one slow command (a whole test module): run each distinct command once per check and
     # reuse its result. Keyed by the exact string, no normalisation: two spellings of one command run twice.
     # Nothing outlives this call; reusing a whole unchanged check is the Stop hook's job (check_key).
@@ -1543,7 +1562,8 @@ def check_key(ctx, c):
         protected = ctx.protected_files()   # INTENT.md, criteria.json, protected tests, the spec
     except Exception:
         protected = [ctx.intent, ctx.criteria]
-    files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", Path(__file__), HERE / "behaviours.py"]
+    files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", ctx.work / "test-map.json",
+                         Path(__file__), HERE / "behaviours.py"]
     h.update(str(ctx.tree()).encode())
     for f in files:
         h.update(file_state(f))

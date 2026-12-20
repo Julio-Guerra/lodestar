@@ -1,6 +1,6 @@
 """Behaviour-first intent flow (INTENT.md with Given/When/Then behaviours, one approval).
 Run: python3 -m unittest -v tests.test_behaviour_flow"""
-import json, os, sys, unittest, warnings
+import json, os, re, sys, unittest, warnings
 warnings.simplefilter("ignore", ResourceWarning)
 from pathlib import Path
 
@@ -28,10 +28,55 @@ def intent_text(behaviours=(B1,), checks=("true",), size="S", status="active", f
     return "\n".join(head + body) + extra
 
 
+GIT_ID = ["-c", "user.email=t@example.com", "-c", "user.name=t"]
+
+
 class BRepo(Repo):
-    def write_behaviours(self, **kw):
+    def write_behaviours(self, cover=True, **kw):
+        """INTENT.md from intent_text(**kw). cover=True also writes what coverage needs: a committed test file
+        naming every behaviour id, mapped in test-map.json (committed on the base branch, so the test guard
+        doesn't count it as changed)."""
         self.work.mkdir(parents=True, exist_ok=True)
-        (self.work / "INTENT.md").write_text(intent_text(**kw))
+        text = intent_text(**kw)
+        (self.work / "INTENT.md").write_text(text)
+        if cover:
+            ids = sorted(set(re.findall(r"^- (B\d+)", text, re.M)))
+            self.write_file("tests/test_behaviours.py", "# covers " + " ".join(ids) + "\n")
+            self.commit("tests/test_behaviours.py")
+            self.write_map({"tests/test_behaviours.py": {"behaviours": ids, "command": "true"}})
+
+    def write_file(self, rel, text):
+        f = self.path / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+
+    def write_map(self, tmap):
+        self.work.mkdir(parents=True, exist_ok=True)
+        (self.work / "test-map.json").write_text(json.dumps(tmap))
+
+    def git(self, *args):
+        return run(["git", *GIT_ID, *args], self.path)
+
+    def commit(self, *paths):
+        """Commits these paths when they changed (nothing to commit: no commit)."""
+        self.git("add", "-A", "--", *paths)
+        if self.git("diff", "--cached", "--quiet").returncode:
+            self.git("commit", "-q", "-m", "test commit")
+
+    def refresh_work(self):
+        """Points self.work at the current branch's working folder (after a rename or a detached HEAD)."""
+        out = self.cli("status").stdout
+        self.work = Path(out.split("Folder: ")[1].split("\n")[0])
+
+    def rel_work(self, name):
+        return str((self.work.resolve() / name).relative_to(self.path.resolve()))
+
+    def approve(self):
+        return self.hook("post-tool", self.edit(self.rel_work("INTENT.md")))
+
+    def eval_pass(self):
+        (self.work / "eval.md").write_text("VERDICT: PASS\n")
+        self.hook("post-tool", dict(self.edit(self.rel_work("eval.md"), "Write"), agent_type="intent-evaluator"))
 
     def check(self, env=None):
         return run([sys.executable, str(ROOT / "intent-mode" / "intent.py"), "check"], self.path, env=env)
@@ -203,6 +248,25 @@ class FailSafe(unittest.TestCase):
         r = BRepo()
         r.write_behaviours(status="done"); r.approve()
         self.assertEqual(r.hook("stop", env={"INTENT_BEHAVIOURS_MODULE": "nonexistent"}).returncode, 2)
+
+    def test_unreadable_test_map_blocks(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        (r.work / "test-map.json").unlink()
+        (r.work / "test-map.json").mkdir()   # present but can't be read as a file
+        self.assert_blocked(r, "test-map.json")
+
+    def test_invalid_json_test_map_blocks(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        (r.work / "test-map.json").write_text("{not json")
+        self.assert_blocked(r, "test-map.json", "JSON")
+
+    def test_missing_test_map_blocks(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        (r.work / "test-map.json").unlink()
+        self.assert_blocked(r, "test-map.json")
 
     def test_import_failure_never_touches_criteria_flow(self):
         r = BRepo()
@@ -406,6 +470,16 @@ class ExampleMapping(unittest.TestCase):
         reason = self.prompt(r, behaviours=(B1, changed, B3))[1]
         self.assertIn("Example Mapping: ran on an earlier draft; changed or added since: B2, B3.", reason)
 
+    def test_critical_flag_change_named(self):
+        r = BRepo()
+        self.draft(r, B1, B2)
+        self.map_it(r)
+        b1_critical = B1.replace("- B1:", "- B1 (critical):")
+        b2_plain = B2.replace(" (critical)", "")
+        reason = self.prompt(r, behaviours=(b1_critical, b2_plain))[1]
+        self.assertIn("Example Mapping: ran on an earlier draft; changed or added since: B1, B2.", reason)
+        self.assertIn("Example Mapping: ran on these behaviours.", self.prompt(r, behaviours=(B1, B2))[1])
+
     def test_prompt_says_not_run(self):
         r = BRepo()
         r.work.mkdir(parents=True)
@@ -437,6 +511,248 @@ class ExampleMapping(unittest.TestCase):
         payload["tool_input"]["content"] = (r.work / "criteria.json").read_text()
         reason = json.loads(r.hook("pre-tool", payload).stdout)["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertNotIn("Example Mapping", reason)
+
+
+class FreeFiles(unittest.TestCase):
+    NAMES = ("draft.md", "test-map.json", "insights-notes.md", "trace.md", "PLAN.md")
+
+    def test_editing_new_free_files_is_not_a_change(self):
+        a, b = {"session_id": "session-A"}, {"session_id": "session-B"}
+        r = BRepo()
+        r.write_behaviours(checks=("false",)); r.approve()
+        r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), **a))
+        for name in self.NAMES:
+            before = (r.work / name).read_text() if (r.work / name).exists() else None
+            (r.work / name).write_text("note\n")
+            r.hook("post-tool", dict(r.edit(f".claude/work/main/{name}", "Write"), **b))
+            if before is None:
+                (r.work / name).unlink()
+            else:
+                (r.work / name).write_text(before)
+        self.assertEqual(r.hook("stop", b).returncode, 0)   # session B only touched free files
+        r.write_file("calc.py", "x = 1\n")
+        r.hook("post-tool", dict(r.edit("calc.py", "Write"), **b))
+        self.assertEqual(r.hook("stop", b).returncode, 2)   # a code change still holds it
+        self.assertEqual(r.hook("stop", b).returncode, 2)   # and it stays held
+
+
+B10 = "- B10: Given ten numbers, when they are added, then their sum is returned"
+CALC = "def add(a, b):\n    return a + b\n\n\nclass Calc:\n    def sub(self, a, b):\n        return a - b\n"
+
+
+class Coverage(unittest.TestCase):
+    def setup(self, behaviours=(B1, B2), files=None, tmap=None):
+        """A behaviour-flow task with these test files and map, everything else compliant (evaluated last)."""
+        r = BRepo()
+        r.write_behaviours(behaviours=behaviours, cover=False)
+        r.write_file("calc.py", CALC)
+        for rel, text in (files or {}).items():
+            r.write_file(rel, text)
+        r.commit(".")
+        if tmap is not None:
+            r.write_map(tmap)
+        r.approve(); r.eval_pass()
+        return r
+
+    def assert_fails(self, r, *words):
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        for w in words:
+            self.assertIn(w, res.stdout)
+        return res.stdout
+
+    def test_uncovered_behaviour_named(self):
+        r = self.setup(files={"tests/test_a.py": "# B1\n"},
+                       tmap={"tests/test_a.py": {"behaviours": ["B1"], "command": "true"}})
+        out = self.assert_fails(r, "B2")
+        self.assertIn("✗", [l for l in out.splitlines() if "B2" in l][0])
+
+    def test_missing_file_named(self):
+        r = self.setup(files={"tests/test_a.py": "# B1 B2\n"},
+                       tmap={"tests/test_a.py": {"behaviours": ["B1", "B2"], "command": "true"},
+                             "tests/test_gone.py": {"behaviours": ["B1"], "command": "true"}})
+        self.assert_fails(r, "tests/test_gone.py", "missing")
+
+    def test_file_lacking_claimed_id_named(self):
+        r = self.setup(files={"tests/test_a.py": "# B1 only\n", "tests/test_b.py": "# B2\n"},
+                       tmap={"tests/test_a.py": {"behaviours": ["B1", "B2"], "command": "true"},
+                             "tests/test_b.py": {"behaviours": ["B2"], "command": "true"}})
+        out = self.assert_fails(r, "tests/test_a.py")
+        self.assertTrue(any("tests/test_a.py" in l and "B2" in l and "✗" in l for l in out.splitlines()), out)
+
+    def test_B1_does_not_match_B10(self):
+        r = self.setup(behaviours=(B1, B10), files={"tests/test_a.py": "# B10 B11 xB1 B1_\n"},
+                       tmap={"tests/test_a.py": {"behaviours": ["B1", "B10"], "command": "true"}})
+        out = self.assert_fails(r, "tests/test_a.py")
+        line = [l for l in out.splitlines() if "doesn't contain" in l]
+        self.assertEqual(len(line), 1, out)
+        self.assertIn("tests/test_a.py doesn't contain B1,", line[0])
+        self.assertNotIn("B10", line[0])
+
+    def test_fully_covered_task_is_done(self):
+        r = self.setup(files={"tests/test_a.py": "# B1\n", "tests/test_b.py": "# B2\n", "tests/helpers.py": "x\n"},
+                       tmap={"tests/test_a.py": {"behaviours": ["B1"], "command": "true"},
+                             "tests/test_b.py": {"behaviours": ["B2"], "command": "true",
+                                                 "targets": {"B2": "calc.py::Calc.sub"}},
+                             "tests/helpers.py": {"supporting": True, "command": "true"}})
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+
+    def test_unreadable_map_blocks(self):
+        r = self.setup(files={"tests/test_a.py": "# B1 B2\n"}, tmap=["tests/test_a.py"])   # valid JSON, wrong shape
+        self.assert_fails(r, "test-map.json")
+        (r.work / "test-map.json").write_text(json.dumps({"tests/test_a.py": {"behaviours": "B1 B2"}}))
+        self.assert_fails(r, "test-map.json")
+
+    def test_supporting_entry_claiming_behaviours_fails(self):
+        r = self.setup(files={"tests/test_a.py": "# B1 B2\n"},
+                       tmap={"tests/test_a.py": {"behaviours": ["B1", "B2"], "supporting": True, "command": "true"}})
+        self.assert_fails(r, "supporting")
+
+    def test_missing_critical_target_fails(self):
+        files = {"tests/test_a.py": "# B1 B2\n"}
+        for target in ("calc.py::nope", "nowhere.py::add", "calc.py::Calc.nope", "calc.py"):
+            r = self.setup(files=files, tmap={"tests/test_a.py": {"behaviours": ["B1", "B2"], "command": "true",
+                                                                  "targets": {"B2": target}}})
+            self.assert_fails(r, target)
+
+    def test_non_python_target_noted_not_failed(self):
+        r = self.setup(files={"tests/test_a.py": "# B1 B2\n", "src/app.js": "function add(a, b) {}\n"},
+                       tmap={"tests/test_a.py": {"behaviours": ["B1", "B2"], "command": "true",
+                                                 "targets": {"B2": "src/app.js::add"}}})
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertTrue(any(l.startswith("•") and "src/app.js::add" in l and "not Python" in l
+                            for l in res.stdout.splitlines()), res.stdout)
+        (r.path / "src" / "app.js").unlink()   # a missing non-Python target fails
+        r.eval_pass()
+        self.assert_fails(r, "src/app.js::add")
+
+
+class TestGuard(unittest.TestCase):
+    def setup(self):
+        """A compliant behaviour-flow task on main (its covering test committed), evaluated."""
+        r = BRepo()
+        r.write_behaviours()
+        r.write_file("tests/test_old.py", "def test_old(): pass\n")
+        r.commit(".")
+        return r
+
+    def finish(self, r, tmap_extra=None):
+        tmap = json.loads((r.work / "test-map.json").read_text())
+        tmap.update(tmap_extra or {})
+        r.write_map(tmap)
+        r.approve(); r.eval_pass()
+        return r.check()
+
+    def test_changed_unmapped_test_fails(self):
+        r = self.setup()
+        r.write_file("tests/test_old.py", "def test_old(): assert True\n")
+        res = self.finish(r)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(any(l.startswith("✗") and "tests/test_old.py" in l for l in res.stdout.splitlines()),
+                        res.stdout)
+        r.write_file("tests/test_old.py", "def test_old(): assert True  # B1\n")
+        res = self.finish(r, {"tests/test_old.py": {"behaviours": ["B1"], "command": "true"}})
+        self.assertEqual(res.returncode, 0, res.stdout)
+
+    def test_committed_change_on_branch_fails(self):
+        r = self.setup()
+        r.git("checkout", "-q", "-b", "feature")
+        r.write_file("spec/thing.spec.ts", "it('works')\n")
+        r.write_file("src/helper_test.go", "package src\n")
+        r.write_file("web/app.test.js", "test('x')\n")
+        r.commit(".")
+        old = r.work
+        r.refresh_work()
+        r.work.mkdir(parents=True)
+        for name in ("INTENT.md", "test-map.json"):
+            (r.work / name).write_text((old / name).read_text())
+        res = self.finish(r)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        for rel in ("spec/thing.spec.ts", "src/helper_test.go", "web/app.test.js"):
+            self.assertIn(rel, res.stdout)
+
+    def test_added_test_under_tests_dir_must_be_mapped(self):
+        r = self.setup()
+        for rel in ("tests/fixtures/data.json", "pkg/test/helpers.py", "ui/__tests__/x.js"):
+            r.write_file(rel, "{}\n")
+        res = self.finish(r)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        for rel in ("tests/fixtures/data.json", "pkg/test/helpers.py", "ui/__tests__/x.js"):
+            self.assertIn(rel, res.stdout)
+
+    def test_supporting_helper_accepted_route(self):
+        r = self.setup()
+        r.write_file("tests/conftest.py", "import pytest\n")
+        res = self.finish(r, {"tests/conftest.py": {"supporting": True, "command": "true"}})
+        self.assertEqual(res.returncode, 0, res.stdout)
+
+    def test_deleted_test_named_in_output(self):
+        r = self.setup()
+        (r.path / "tests" / "test_old.py").unlink()
+        res = self.finish(r)
+        self.assertEqual(res.returncode, 0, res.stdout)   # a note, not a failure: the evaluator judges it
+        self.assertTrue(any(l.startswith("•") and "deleted test file: tests/test_old.py" in l
+                            and "evaluator" in l for l in res.stdout.splitlines()), res.stdout)
+
+    def test_no_base_branch_falls_back_and_says_so(self):
+        r = self.setup()
+        r.git("branch", "-m", "main", "trunk")   # no origin, no main, no master
+        r.refresh_work()
+        r.write_behaviours()
+        r.write_file("tests/test_new.py", "def test_new(): pass\n")
+        r.commit(".")
+        res = self.finish(r)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("tests/test_new.py", res.stdout)
+        self.assertIn("root commit", res.stdout)
+
+    def test_detached_head_guard(self):
+        r = self.setup()
+        r.git("checkout", "-q", "-b", "tmp")
+        r.write_file("tests/test_new.py", "def test_new(): pass\n")
+        r.commit(".")
+        r.git("checkout", "-q", "--detach")
+        r.git("branch", "-D", "tmp")
+        old = r.work
+        r.refresh_work()
+        self.assertIn("detached", r.work.name)
+        r.work.mkdir(parents=True)
+        for name in ("INTENT.md", "test-map.json"):
+            (r.work / name).write_text((old / name).read_text())
+        res = self.finish(r)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("tests/test_new.py", res.stdout)
+
+    def test_no_commit_counts_every_test_as_added(self):
+        r = BRepo(git=False)
+        run(["git", "init", "-q", "-b", "main"], r.path)
+        r.write_behaviours(cover=False)
+        r.write_file("tests/test_a.py", "# B1\n")
+        r.write_file("tests/test_other.py", "x\n")
+        r.write_map({"tests/test_a.py": {"behaviours": ["B1"], "command": "true"}})
+        r.approve(); r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("tests/test_other.py", res.stdout)
+
+    def test_non_test_file_ignored(self):
+        r = self.setup()
+        r.write_file("src/app.py", "x = 1\n")
+        r.write_file("docs/testing.md", "how to test\n")
+        r.write_file("contest.py", "x = 2\n")
+        res = self.finish(r)
+        self.assertEqual(res.returncode, 0, res.stdout)
+
+    def test_is_test_path(self):
+        sys.path.insert(0, str(ROOT / "intent-mode"))
+        import behaviours
+        for rel in ("test_a.py", "a/test_b.py", "a_test.go", "x/a_test.rb", "a.test.js", "a.spec.ts",
+                    "tests/x.txt", "a/test/b.c", "__tests__/c.js"):
+            self.assertTrue(behaviours.is_test_path(rel), rel)
+        for rel in ("src/app.py", "test_a.txt", "testing/a.py", "latest.py", "contest.py", "mytests/a.py"):
+            self.assertFalse(behaviours.is_test_path(rel), rel)
 
 
 if __name__ == "__main__":
