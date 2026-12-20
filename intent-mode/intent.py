@@ -59,6 +59,66 @@ def current_branch(root):
     return "detached-" + (git("rev-parse", "--short", "HEAD", cwd=root) or "x")
 
 
+# ---------------------------------------------------------------- flows
+# A task is in the criteria flow (INTENT.md + criteria.json) or the behaviour flow (INTENT.md alone, with
+# `## Behaviours`). Choosing the flow needs no other module, so the criteria flow never depends on behaviours.py.
+FLOW_LINE = re.compile(r"^Flow:[ \t]*(\S+)", re.I)
+BEHAVIOURS_SECTION = re.compile(r"^##[ \t]+Behaviours\s*$", re.I | re.M)
+MODULE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MODULES = {}
+
+
+def flow_line(text):
+    """The value of INTENT.md's `Flow:` header line (before the first `##` heading), lowercased, or None."""
+    for line in text.splitlines():
+        if line.startswith("##"):
+            break
+        m = FLOW_LINE.match(line)
+        if m:
+            return m.group(1).lower()
+    return None
+
+
+def flow_from(intent_text, intent_exists, criteria_exists):
+    """"behaviours", "criteria", "conflict" or "none" (no intent written yet), from what the working folder holds.
+    An INTENT.md that exists but can't be read, with no criteria.json, is the behaviour flow: its checks then
+    fail safe instead of the task looking unwritten."""
+    if criteria_exists:
+        return "conflict" if intent_text is not None and flow_line(intent_text) == "behaviours" else "criteria"
+    if not intent_exists:
+        return "none"
+    if intent_text is None:
+        return "behaviours"
+    declared = flow_line(intent_text)
+    if declared == "behaviours":
+        return "behaviours"
+    if declared == "criteria":
+        return "criteria"
+    return "behaviours" if BEHAVIOURS_SECTION.search(intent_text) else "none"
+
+
+def behaviours_module():
+    """(module, None) or (None, why): the behaviour flow's module, loaded from the file next to this script and
+    nowhere else. INTENT_BEHAVIOURS_MODULE names another module there (tests use it to simulate a missing file).
+    Any failure (missing file, syntax error, crash at import) is returned, never raised."""
+    name = os.environ.get("INTENT_BEHAVIOURS_MODULE") or "behaviours"
+    if name not in _MODULES:
+        try:
+            if not MODULE_NAME.match(name):
+                raise ImportError(f"invalid module name {name!r}")
+            path = HERE / f"{name}.py"
+            if not path.is_file():
+                raise ImportError(f"{path.name} is missing next to intent.py (partly installed plugin?)")
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(f"lodestar_{name}", str(path))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _MODULES[name] = (mod, None)
+        except (Exception, SystemExit) as e:   # a broken module calling sys.exit() included
+            _MODULES[name] = (None, f"{type(e).__name__}: {e}")
+    return _MODULES[name]
+
+
 def folder_name(branch):
     """The working folder's name for a branch: "feat/x" and "feat-x" must not share a folder."""
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch)
@@ -124,14 +184,48 @@ class Ctx:
                 f.write(("\n" if content and not content.endswith("\n") else "") + ".claude/work/\n")
         self._memo["excluded"] = True
 
+    def flow(self):
+        """Which flow this branch's task is in (flow_from). Not memoised: INTENT.md is small, and a memo would be
+        shared with folder_ctx() copies pointed at other working folders."""
+        return flow_from(read_or_none(self.intent), self.intent.exists() or self.intent.is_symlink(),
+                         self.criteria.exists() or self.criteria.is_symlink())
+
     def load_criteria(self):
+        if self.flow() == "behaviours":
+            return self.load_behaviours()
         try:
             return json.loads(self.criteria.read_text())
         except Exception:
             return None
 
+    def load_behaviours(self):
+        """INTENT.md read into the structure criteria.json gives (its checks as criteria K1, K2…), so Stop, close
+        and the merge window work for both flows. None when it can't be read or the behaviour module can't run;
+        self.flow_error then says why (check reports it and fails)."""
+        self.flow_error = None
+        try:
+            text = self.intent.read_text()
+        except Exception as e:
+            self.flow_error = f"{self.rel(self.intent)} can't be read ({type(e).__name__}): fix it (approval needed)"
+            return None
+        mod, why = behaviours_module()
+        if mod is None:
+            self.flow_error = f"behaviour flow can't be evaluated: {why}"
+            return None
+        try:
+            p = mod.parse_intent(text)
+            return {"flow": "behaviours", "size": p["size"], "status": p["status"], "spec": p["spec"],
+                    "behaviours": p["behaviours"], "errors": p["errors"], "protected_tests": [],
+                    "criteria": [{"id": f"K{i}", "text": cmd, "verify": cmd} for i, cmd in enumerate(p["checks"], 1)]}
+        except Exception as e:
+            self.flow_error = f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"
+            return None
+
     def protected_files(self):
-        files = [self.intent, self.criteria]
+        files = [self.intent, self.criteria]   # in the behaviour flow, writing a criteria.json is a change too
+        if self.flow() == "behaviours":
+            spec = self.spec_file()
+            return files + ([spec] if spec is not None else [])
         c = self.load_criteria() or {}
         files += [self.root / p for p in c.get("protected_tests", [])]
         spec = self.spec_file(c)
@@ -139,11 +233,26 @@ class Ctx:
             files.append(spec)
         return files
 
-    def spec_file(self, c=None):
-        """The repository spec named by criteria.json "spec" (Spec Kit layout), or None."""
+    def spec_name(self, c=None):
+        """The spec's repository path: INTENT.md's `Spec:` line in the behaviour flow (read here, without the
+        behaviour module, so approval never depends on it), criteria.json "spec" otherwise; None if none."""
+        if self.flow() == "behaviours":
+            text = read_or_none(self.intent) or ""
+            for line in text.splitlines():
+                if line.startswith("##"):
+                    break
+                m = re.match(r"^Spec:[ \t]*(\S.*?)\s*$", line, re.I)
+                if m:
+                    return m.group(1)
+            return None
         c = self.load_criteria() if c is None else c
         name = (c or {}).get("spec") if isinstance(c, dict) else None
-        if not name or not isinstance(name, str):
+        return name if name and isinstance(name, str) else None
+
+    def spec_file(self, c=None):
+        """The repository spec named by criteria.json "spec" or INTENT.md's Spec: line (Spec Kit layout), or None."""
+        name = self.spec_name(c)
+        if not name:
             return None
         f = self.root / name
         return None if self.spec_problem(c) else f
@@ -151,9 +260,8 @@ class Ctx:
     def spec_problem(self, c=None):
         """Why the named spec can't be protected (outside the repository, e.g. through a symlink,
         or not a file), or None."""
-        c = self.load_criteria() if c is None else c
-        name = (c or {}).get("spec") if isinstance(c, dict) else None
-        if not name or not isinstance(name, str):
+        name = self.spec_name(c)
+        if not name:
             return None
         f = self.root / name
         if not self.in_repo(f):
@@ -171,6 +279,7 @@ class Ctx:
         (closing a task is not a new requirement, so it keeps the verdict; it is still fingerprinted
         for approval, so a shell change of status is detected)."""
         out = {}
+        behaviour_flow = requirements_only and self.flow() == "behaviours"
         for f in self.protected_files():
             rel = self.rel(f)
             if not f.exists():
@@ -179,7 +288,19 @@ class Ctx:
             if not f.is_file():
                 out[rel] = "not-a-file"
                 continue
-            data = f.read_bytes()
+            try:
+                data = f.read_bytes()
+            except OSError:   # never a crash (a crashed hook lets the Stop through): unreadable is its own state
+                out[rel] = "unreadable"
+                continue
+            if f == self.intent and behaviour_flow:
+                # Status: alone is not a requirement. Without the module the whole file counts, so a Status
+                # change then voids the verdict (the safe side).
+                mod, _ = behaviours_module()
+                try:
+                    data = mod.requirements_text(data.decode("utf-8")).encode("utf-8") if mod else data
+                except Exception:
+                    pass
             if f == self.criteria and requirements_only:
                 try:
                     d = json.loads(data)
@@ -237,7 +358,11 @@ class Ctx:
         self.seal.unlink(missing_ok=True)
 
     def lock_problems(self):
-        if not (self.intent.exists() and self.criteria.exists()):
+        flow = self.flow()
+        if flow == "conflict":
+            return ["flow conflict: INTENT.md says `Flow: behaviours` but criteria.json exists; keep one flow "
+                    "(remove the Flow line or criteria.json) and have the human approve the result"]
+        if flow != "behaviours" and not (self.intent.exists() and self.criteria.exists()):
             return ["no intent written for this branch yet"]
         if not self.lock.exists():
             return ["intent not approved by the human yet"]
@@ -408,9 +533,14 @@ def is_large(criteria):
     return str((criteria or {}).get("size", "S")).upper() in ("M", "L")
 
 
-def lint(intent_text, criteria_text, root=None):
+def lint(intent_text, criteria_text, root=None, flow=None):
     """Returns (errors, warnings). Errors (placeholders, unreadable criteria, a spec outside the
-    repository) make check fail. root: the repository, for the spec rules."""
+    repository) make check fail. root: the repository, for the spec rules. flow: the task's flow (flow_from),
+    worked out from the two texts when not given."""
+    if flow is None:
+        flow = flow_from(intent_text, intent_text is not None, criteria_text is not None)
+    if flow in ("behaviours", "conflict"):
+        return lint_behaviours(intent_text, criteria_text, root, flow)
     errors, warnings = [], []
     try:
         crit = json.loads(criteria_text) if criteria_text is not None else None
@@ -468,6 +598,45 @@ def lint(intent_text, criteria_text, root=None):
     return errors, warnings
 
 
+def lint_behaviours(intent_text, criteria_text, root, flow):
+    """lint() for the behaviour flow: INTENT.md's own rules (behaviours, ids, Size, Status), plus the placeholder,
+    vague-word, large-task and spec rules the criteria flow has. Anything that can't be evaluated is an error."""
+    errors, warnings = [], []
+    if flow == "conflict":
+        errors.append("flow conflict: INTENT.md says `Flow: behaviours` but criteria.json exists (keep one flow)")
+    if intent_text is None:
+        return errors + ["INTENT.md can't be read"], warnings
+    base_errors, base_warnings = lint(intent_text, None, None, flow="criteria")   # placeholders and vague words
+    errors += base_errors
+    warnings += base_warnings
+    if flow == "conflict":
+        return errors, warnings
+    mod, why = behaviours_module()
+    if mod is None:
+        return errors + [f"behaviour flow can't be evaluated: {why}"], warnings
+    try:
+        p = mod.parse_intent(intent_text)
+    except Exception as e:
+        return errors + [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], warnings
+    errors += [f"INTENT.md: {e}" for e in p["errors"]]
+    warnings += p.get("warnings", [])
+    if p["size"] in ("M", "L"):
+        heads = [h.strip().lower() for h in re.findall(r"^#+\s*(.+)$", strip_code(intent_text), re.M)]
+        for sec in LARGE_SECTIONS:
+            if not any(h.startswith(sec.lower()) for h in heads):
+                warnings.append(f"INTENT.md: no '## {sec}' section (expected for a medium or large task)")
+    spec = p.get("spec")
+    if spec:
+        if spec.startswith("/") or ".." in Path(spec).parts:
+            errors.append(f"INTENT.md: Spec {spec!r} must be a path inside the repository")
+        elif not SPEC_LAYOUT.match(spec):
+            warnings.append(f"INTENT.md: Spec {spec!r} doesn't follow the layout specs/<NNN>-<short-name>/spec.md")
+    elif root is not None and any(Path(root).glob("specs/*/spec.md")):
+        warnings.append("this repository keeps specs (specs/*/spec.md) but INTENT.md names none: "
+                        "add a `Spec:` header line naming the task's spec")
+    return errors, warnings
+
+
 def read_or_none(path):
     try:
         return path.read_text()
@@ -476,14 +645,15 @@ def read_or_none(path):
 
 
 def trace_problems(ctx, crit):
-    """Medium/large task: trace.md must exist and name every criterion."""
+    """Medium/large task: trace.md must exist and name every criterion (every behaviour, in the behaviour flow)."""
     if not is_large(crit):
         return []
     trace = ctx.work / "trace.md"
     if not trace.exists():
         return [f"no {ctx.rel(trace)}: write the consistency map (criterion → code → proof) before the evaluator"]
     text = trace.read_text()
-    missing = [str(c.get("id")) for c in crit.get("criteria", []) or []
+    items = crit.get("behaviours" if crit.get("flow") == "behaviours" else "criteria", []) or []
+    missing = [str(c.get("id")) for c in items
                if not re.search(r"\b" + re.escape(str(c.get("id"))) + r"\b", text)]
     return [f"{ctx.rel(trace)} leaves out: {', '.join(missing)}"] if missing else []
 
@@ -556,6 +726,12 @@ def progress_to_stderr(msg):
     sys.stderr.flush()
 
 
+def behaviour_problems(ctx, c):
+    """The behaviour flow's own done conditions (coverage, the test guard, the review quorum): one line per
+    problem. Not built yet: later steps of this task fill it in."""
+    return []
+
+
 def check(ctx, progress=None):
     """Returns (done, report). `progress` (CLI only, never the hooks) is told what runs as it runs."""
     say = progress or (lambda msg: None)
@@ -563,16 +739,25 @@ def check(ctx, progress=None):
     probs = ctx.lock_problems()
     if probs:
         return False, "FAILED — intent:\n" + "\n".join("  ✗ " + p for p in probs)
+    flow = ctx.flow()
     c = ctx.load_criteria()
-    errors, _ = lint(read_or_none(ctx.intent), read_or_none(ctx.criteria), ctx.root)
+    if flow == "behaviours" and c is None:   # unreadable INTENT.md or a missing/broken module: never done
+        why = getattr(ctx, "flow_error", None) or "behaviour flow can't be evaluated"
+        return False, f"✗ {why}\nNOT DONE."
+    errors, _ = lint(read_or_none(ctx.intent), read_or_none(ctx.criteria), ctx.root, flow)
     spec = ctx.spec_file(c)
     if ctx.spec_problem(c):
         errors.append(ctx.spec_problem(c))
     elif spec is not None and not spec.exists():
-        errors.append(f"the spec named in criteria.json is missing: {ctx.rel(spec)}")
+        where = "INTENT.md" if flow == "behaviours" else "criteria.json"
+        errors.append(f"the spec named in {where} is missing: {ctx.rel(spec)}")
     for e in errors:
         ok = False
         lines.append(f"✗ intent quality: {e} (run {script_cmd()} lint)")
+    if flow == "behaviours":
+        for p in behaviour_problems(ctx, c):
+            ok = False
+            lines.append(f"✗ {p}")
     # Criteria often share one slow command (a whole test module): run each distinct command once per check and
     # reuse its result. Keyed by the exact string, no normalisation: two spellings of one command run twice.
     # Nothing outlives this call; reusing a whole unchanged check is the Stop hook's job (check_key).
@@ -686,10 +871,12 @@ def keep_reason(other):
         return f"a question is pending in {other.needs_human.name}"
     if other.intent.exists() or other.criteria.exists():
         c = other.load_criteria()
+        behaviours = other.flow() == "behaviours"
         if c is None:
-            return "its criteria.json is missing or unreadable"
+            return "its INTENT.md can't be read" if behaviours else "its criteria.json is missing or unreadable"
         if c.get("status") != "done" or not other.approved():
-            return "its task isn't marked done (approved, \"status\": \"done\")"
+            return ("its task isn't marked done (approved, Status: done)" if behaviours
+                    else "its task isn't marked done (approved, \"status\": \"done\")")
     return None
 
 
@@ -799,10 +986,13 @@ def no_open_task(ctx):
     unreadable criteria.json or approval record is an open task (fail safe): its intent comes first."""
     if not ctx.intent.exists() and not ctx.criteria.exists():
         return True
-    try:
-        c = json.loads(ctx.criteria.read_text())
-    except (OSError, ValueError):
-        return False
+    if ctx.flow() == "behaviours":
+        c = ctx.load_criteria()   # None when unreadable: an open task
+    else:
+        try:
+            c = json.loads(ctx.criteria.read_text())
+        except (OSError, ValueError):
+            return False
     if not (isinstance(c, dict) and c.get("status") == "done"):
         return False
     if not ctx.lock.exists():
@@ -1278,7 +1468,7 @@ def check_key(ctx, c):
         protected = ctx.protected_files()   # INTENT.md, criteria.json, protected tests, the spec
     except Exception:
         protected = [ctx.intent, ctx.criteria]
-    files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", Path(__file__)]
+    files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", Path(__file__), HERE / "behaviours.py"]
     h.update(str(ctx.tree()).encode())
     for f in files:
         h.update(file_state(f))
@@ -1344,6 +1534,13 @@ def store_check(ctx, c, key, ok, report):
             pass
 
 
+def unreadable_report(ctx):
+    """Why the task's state can't be read, for the Stop hook (load_criteria() gave None)."""
+    if ctx.flow() == "behaviours":
+        return "✗ " + (getattr(ctx, "flow_error", None) or ctx.rel(ctx.intent) + " can't be read")
+    return f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed)."
+
+
 def hook_stop(ctx, data):
     sync_askers(ctx)
     if not ctx.lock.exists():
@@ -1366,8 +1563,7 @@ def hook_stop(ctx, data):
     own = session_file(ctx, data)
     counter = own if own is not None and ctx.sessions.is_dir() else ctx.blocks   # per session when it can be told apart
     if c is None:
-        ok, report, how = (False, f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed).",
-                           "not run")
+        ok, report, how = False, unreadable_report(ctx), "not run"
     else:
         ok, report, how = stop_check(ctx, c)
     def reset():
@@ -1622,7 +1818,8 @@ def cmd_close_if_finished(ctx, yes):
     c = ctx.load_criteria()
     if not isinstance(c, dict) or c.get("status") != "done":
         state = "can't be read" if not isinstance(c, dict) else f"is \"{c.get('status')}\""
-        print(f"Not closed: the task isn't marked done yet (its status in {ctx.rel(ctx.criteria)} {state}), so "
+        source = ctx.intent if ctx.flow() == "behaviours" else ctx.criteria
+        print(f"Not closed: the task isn't marked done yet (its status in {ctx.rel(source)} {state}), so "
               "the closing steps come first. Nothing was checked or deleted.")
         print("\n".join(archive_hint(ctx)))
         return
