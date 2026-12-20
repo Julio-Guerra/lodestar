@@ -847,7 +847,7 @@ def behaviour_problems(ctx, c):
         problems, notes = mod.coverage_report(ctx.root, c, tmap)
         more, more_notes = mod.guard_problems(ctx.root, base_branch(ctx), tmap)
         reviews = mod.review_problems(ctx.root, ctx.work, c, tmap)
-        return problems + more + reviews, notes + more_notes
+        return problems + more + reviews, notes + more_notes + mod.mutation_notes(ctx.work, tmap)
     except Exception as e:
         return [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], []
 
@@ -874,12 +874,6 @@ def check(ctx, progress=None):
     for e in errors:
         ok = False
         lines.append(f"✗ intent quality: {e} (run {script_cmd()} lint)")
-    if flow == "behaviours":
-        problems, notes = behaviour_problems(ctx, c)
-        for p in problems:
-            ok = False
-            lines.append(f"✗ {p}")
-        lines += [f"• {n}" for n in notes]
     # Criteria often share one slow command (a whole test module): run each distinct command once per check and
     # reuse its result. Keyed by the exact string, no normalisation: two spellings of one command run twice.
     # Nothing outlives this call; reusing a whole unchanged check is the Stop hook's job (check_key).
@@ -908,6 +902,12 @@ def check(ctx, progress=None):
         if not passed:
             lines += ["    " + l for l in out.strip().splitlines()[-12:]]
     ctx.forget()   # the verify commands may have changed files: what git said before them is stale
+    if flow == "behaviours":   # after the Checks commands: coverage and guard, then reviews (§8's order)
+        problems, notes = behaviour_problems(ctx, c)
+        for p in problems:
+            ok = False
+            lines.append(f"✗ {p}")
+        lines += [f"• {n}" for n in notes]
     for t in trace_problems(ctx, c):
         ok = False
         lines.append(f"✗ consistency pass: {t}")
@@ -1657,15 +1657,23 @@ def read_blocks(path):
 def check_key(ctx, c):
     """Fingerprint of everything check() reads: the code, the source of truth and every protected file (read
     directly, since the code fingerprint leaves out what git ignores), the approval record, the verdict, the trace
-    and the kit itself. Byte-identical inputs give the same result, so the Stop hook may reuse it."""
+    and the kit itself. Byte-identical inputs give the same result, so the Stop hook may reuse it. In the behaviour
+    flow it also covers the review state (map, seals, reviews, mutation reports, the mapping) and the commit the
+    test guard compares with, which the tree fingerprint doesn't see."""
     h = hashlib.sha256()
     try:
         protected = ctx.protected_files()   # INTENT.md, criteria.json, protected tests, the spec
     except Exception:
         protected = [ctx.intent, ctx.criteria]
+    module = os.environ.get("INTENT_BEHAVIOURS_MODULE") or "behaviours"   # the one behaviours_module() loads
+    kit = [Path(__file__), HERE / "behaviours.py", HERE / "mutants.py"]
+    if MODULE_NAME.match(module):
+        kit.append(HERE / f"{module}.py")
+    h.update(b"module\0" + module.encode() + b"\0")
     files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", ctx.work / "test-map.json",
-                         ctx.work / ".review-seals.json", Path(__file__), HERE / "behaviours.py"]
+                         ctx.work / ".review-seals.json", ctx.mapping, ctx.mapping_seal] + kit
     h.update(str(ctx.tree()).encode())
+    h.update(b"guard\0" + guard_start(ctx).encode() + b"\0")
     for f in files:
         h.update(file_state(f))
     for folder in (ctx.work / REVIEWS_DIR, ctx.work / ".mutants"):   # what the review quorum reads, file by file
@@ -1678,6 +1686,23 @@ def check_key(ctx, c):
             name = str(f.relative_to(folder)).encode()
             h.update(len(name).to_bytes(8, "big") + name + file_state(f))
     return h.hexdigest()
+
+
+def guard_start(ctx):
+    """What the behaviour flow's test guard compares the tree with, for check_key: `git merge-base HEAD <base>`, or
+    HEAD when there is no base branch or no merge-base. A moved base (or HEAD) changes which test files count as
+    changed without changing any file, so a cached result must not be reused then. "" outside the behaviour flow
+    (its check doesn't look at history: no extra git call); "?" when it can't be told."""
+    try:
+        if ctx.flow() != "behaviours":
+            return ""
+        base = base_branch(ctx)
+        start = git("merge-base", "HEAD", base, cwd=ctx.root) if base else None
+        if not start:
+            start = git("rev-parse", "-q", "--verify", "HEAD^{commit}", cwd=ctx.root)
+        return f"{base or ''}:{(start or '?').strip()}"
+    except Exception:
+        return "?"
 
 
 def file_state(f):

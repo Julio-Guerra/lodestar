@@ -1378,6 +1378,238 @@ class Mutation(unittest.TestCase):
         self.assertEqual(r.hook("stop").returncode, 2)
 
 
+B3 = "- B3: Given an empty list, when it is summed, then zero is returned"
+LARGE = "\n## Clarifications\nNone.\n\n## Out of scope\nNone.\n\n## Edge cases\nNone.\n"
+FAILING_TEST = "import sys\nsys.path.insert(0, '.')\nimport calc\n# B1 B2\nassert calc.add(2, 3) == 6\n"
+
+
+def x_lines(out):
+    """The failing (✗) lines of a check report (indented under "FAILED — intent:" for the lock)."""
+    return [l.strip() for l in out.splitlines() if l.strip().startswith("✗")]
+
+
+class DoneAndStop(unittest.TestCase):
+    """§8: behaviour-flow check exits 0 only when every done condition holds, in order, and the Stop hook keeps a
+    failing session held (restart counts, hand-back, no stale cache reuse)."""
+
+    def green(self, **kw):
+        r = BRepo()
+        r.write_behaviours(**kw); r.approve(); r.accept_all(); r.eval_pass()
+        return r
+
+    def assert_not_done(self, r, needle, env=None):
+        """check exits 1 with a ✗ line naming `needle`, and a Stop is held (exit 2) with it in the reason."""
+        res = r.check(env)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue([l for l in x_lines(res.stdout) if needle in l], res.stdout)
+        self.assertTrue("NOT DONE." in res.stdout or res.stdout.startswith("FAILED — intent:"), res.stdout)
+        stop = r.hook("stop", env=env)
+        self.assertEqual(stop.returncode, 2, stop.stderr)
+        self.assertIn(needle, stop.stderr)
+        self.assertEqual(r.hook("stop", env=env).returncode, 2)   # still held on the next Stop
+
+    # ------------------------------------------------------------ check: every condition
+    def test_all_conditions_green_exits_0(self):
+        r = self.green(behaviours=(B1, B2), size="M", extra=LARGE)
+        (r.work / "trace.md").write_text("B1 -> add -> test\nB2 -> add -> test\n")
+        r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertFalse(x_lines(res.stdout), res.stdout)
+        self.assertIn("EVERYTHING MATCHES THE INTENT.", res.stdout)
+        self.assertEqual(r.hook("stop").returncode, 0)
+
+    def test_failing_check_command(self):
+        r = self.green(checks=("true", "false"))
+        self.assertTrue((r.work / "eval.md").exists())
+        self.assert_not_done(r, "K2 false")
+
+    def test_uncovered(self):
+        r = BRepo()
+        r.write_behaviours(behaviours=(B1, B3))
+        r.write_map({"tests/test_behaviours.py": {"behaviours": ["B1"], "command": "true"}})
+        r.approve(); r.accept_all(); r.eval_pass()
+        self.assert_not_done(r, "B3")
+
+    def test_pending_review(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        self.assert_not_done(r, "review pending")
+
+    def test_rejected_review(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        for m in ("haiku", "sonnet"):
+            r.review("tests/test_behaviours.py", m, "REJECT")
+        self.assert_not_done(r, "rejected by 2 reviewers")
+
+    def test_changed_test_file_unmapped(self):
+        r = self.green()
+        r.write_file("tests/test_extra.py", "# helper\n")
+        r.eval_pass()
+        self.assert_not_done(r, "changed test file not in test-map.json: tests/test_extra.py")
+
+    def test_missing_trace_M(self):
+        r = self.green(size="M", extra=LARGE)
+        self.assert_not_done(r, "trace.md")
+        (r.work / "trace.md").write_text("nothing yet\n")
+        self.assert_not_done(r, "leaves out: B1")
+
+    def test_no_trace_needed_for_S(self):
+        r = self.green()
+        self.assertEqual(r.check().returncode, 0)
+
+    def test_no_evaluator(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.accept_all()
+        self.assert_not_done(r, "no verdict from the independent evaluator")
+
+    def test_evaluator_fail(self):
+        r = self.green()
+        (r.work / "eval.md").write_text("VERDICT: FAIL\n")
+        r.hook("post-tool", dict(r.edit(r.rel_work("eval.md"), "Write"), agent_type="intent-evaluator"))
+        self.assert_not_done(r, "evaluator verdict: FAIL")
+
+    def test_stale_evaluator(self):
+        r = self.green()
+        r.write_file("app.py", "x = 1\n")   # code changed after the PASS
+        self.assert_not_done(r, "PASS verdict is stale")
+
+    def test_unapproved_intent(self):
+        r = self.green()
+        r.write_behaviours(behaviours=(B1.replace("sum", "total"),))   # not through an approved edit
+        self.assert_not_done(r, "without approval")
+
+    def test_check_order(self):
+        """lock → lint → Checks → coverage and guard → reviews → trace → evaluator: with all failing at once,
+        each has its own ✗ line, in that order."""
+        r = BRepo()
+        r.write_behaviours(behaviours=(B1, B3), checks=("false",), size="M", extra=LARGE)
+        r.write_map({"tests/test_behaviours.py": {"behaviours": ["B1"], "command": "true"}})
+        r.write_file("tests/test_extra.py", "# helper\n")
+        r.approve()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        lines = x_lines(res.stdout)
+        needles = ["K1 false", "B3", "tests/test_extra.py", "review pending", "trace.md",
+                   "no verdict from the independent evaluator"]
+        where = []
+        for n in needles:
+            found = [i for i, l in enumerate(lines) if n in l]
+            self.assertTrue(found, (n, res.stdout))
+            where.append(found[0])
+        self.assertEqual(where, sorted(where), res.stdout)
+        self.assertEqual(len(set(where)), len(where), res.stdout)
+
+    def test_broken_baseline_noted_not_failed(self):
+        r = BRepo()
+        r.write_behaviours(behaviours=(B1, B2), cover=False)
+        r.write_file("calc.py", MCALC)
+        r.write_file(TEST_M, FAILING_TEST)
+        r.commit(".")
+        r.write_map({TEST_M: {"behaviours": ["B1", "B2"], "command": f'"{PY}" {TEST_M}',
+                              "targets": {"B2": "calc.py::sign"}}})
+        r.approve(); r.accept_all(); r.eval_pass()
+        report = json.loads((r.work / ".mutants" / (key_of(TEST_M) + ".json")).read_text())
+        self.assertEqual(report["baseline"], "broken")
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        note = (f"• {TEST_M}: mutation baseline is broken; survivors mean nothing until the command passes on "
+                "unmutated code")
+        self.assertIn(note, res.stdout.splitlines(), res.stdout)
+
+    def test_ok_baseline_has_no_note(self):
+        r = self.green(behaviours=(B1, B2))
+        self.assertNotIn("baseline is broken", r.check().stdout)
+
+    # ------------------------------------------------------------ Stop
+    def test_stop_holds_while_review_pending(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        first = r.hook("stop")
+        self.assertEqual(first.returncode, 2)
+        self.assertIn("restart 1/", first.stderr)
+        second = r.hook("stop")
+        self.assertEqual(second.returncode, 2)
+        self.assertIn("restart 2/", second.stderr)   # no progress: the count increments
+        r.write_file("app.py", "x = 1\n")            # progress: the count resets, the session stays held
+        third = r.hook("stop")
+        self.assertEqual(third.returncode, 2)
+        self.assertIn("restart 1/", third.stderr)
+        self.assertIn("review pending", third.stderr)
+
+    def test_handback_after_max_blocks_still_writes_needs_human(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        env = {"INTENT_MAX_BLOCKS": "3"}
+        codes = [r.hook("stop", env=env).returncode for _ in range(4)]
+        self.assertEqual(codes, [2, 2, 2, 0])
+        text = (r.work / "needs-human").read_text()
+        self.assertIn("Stopped after 3 restarts without progress", text)
+        self.assertIn("review pending", text)
+        self.assertEqual(r.hook("stop", env=env).returncode, 0)   # the question is pending for the human
+
+    def test_stop_holds_after_review_file_changes_cache_not_reused(self):
+        r = self.green()
+        self.assertEqual(r.hook("stop").returncode, 0)   # green, cached
+        (r.work / "reviews" / "sonnet" / (key_of("tests/test_behaviours.py") + ".md")).unlink()
+        self.assertEqual(r.hook("stop").returncode, 2)
+
+    def test_stop_not_reused_after_map_change(self):
+        r = self.green()
+        self.assertEqual(r.hook("stop").returncode, 0)
+        r.write_map({"tests/test_behaviours.py": {"behaviours": ["B1"], "command": "true --changed"}})
+        res = r.hook("stop")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("map entry changed", res.stderr)
+
+    def test_stop_not_reused_after_mutation_report_change(self):
+        r = self.green(behaviours=(B1, B2))
+        self.assertEqual(r.hook("stop").returncode, 0)
+        report = r.work / ".mutants" / (key_of("tests/test_behaviours.py") + ".json")
+        report.write_text(report.read_text() + "\n")
+        self.assertEqual(r.hook("stop").returncode, 2)
+
+    def test_stop_not_reused_after_base_moves(self):
+        """The guard compares with `git merge-base HEAD <base>`, which the tree fingerprint doesn't see: an
+        unmapped test file that was part of the base is fine, the same file once the base moves back is not."""
+        r = self.green()
+        r.write_file("tests/test_extra.py", "# helper\n")
+        r.commit("tests/test_extra.py")
+        r.eval_pass()
+        self.assertEqual(r.check().returncode, 0)
+        self.assertEqual(r.hook("stop").returncode, 0)   # green, cached
+        r.git("reset", "-q", "--soft", "HEAD~1")          # same files, but the base moved back
+        res = r.hook("stop")
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("tests/test_extra.py", res.stderr)
+
+    def test_stop_not_reused_after_kit_module_change(self):
+        """A green cached with the behaviours module present is not reused once it is missing: held."""
+        r = self.green()
+        self.assertEqual(r.hook("stop").returncode, 0)
+        res = r.hook("stop", env={"INTENT_BEHAVIOURS_MODULE": "nonexistent"})
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("nonexistent.py is missing", res.stderr)
+
+    def test_missing_module_keeps_done_session_held(self):
+        r = BRepo()
+        r.write_behaviours(status="done"); r.approve(); r.accept_all(); r.eval_pass()
+        env = {"INTENT_BEHAVIOURS_MODULE": "nonexistent"}
+        res = r.hook("stop", env=env)
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(r.hook("stop", env=env).returncode, 2)
+        self.assertEqual(r.hook("stop").returncode, 0)   # module back, Status: done: let through
+
+    def test_check_key_covers_kit_files_and_state(self):
+        """check_key names every file check reads: the three modules, the map, the seals, reviews and reports."""
+        src = (ROOT / "intent-mode" / "intent.py").read_text()
+        body = src[src.index("def check_key("):src.index("def file_state(")]
+        for name in ("behaviours", "mutants", "__file__", "test-map.json", ".review-seals.json", "REVIEWS_DIR",
+                     ".mutants", "merge-base"):
+            self.assertIn(name, body, name)
+
+
 def ast_dump_of(source, name):
     """ast.dump of the top-level function `name` in source."""
     import ast

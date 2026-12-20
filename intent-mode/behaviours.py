@@ -430,6 +430,22 @@ def mutants_fp(work, rel):
     return _read_fp(Path(work) / MUTANTS_DIR / (key_of(rel) + ".json"))
 
 
+def mutation_notes(work, tmap):
+    """One note per mapped file whose mutation report says the baseline is broken: with the command already failing
+    on unmutated code, every mutant "dies", so the report proves nothing. A note, never a failure (survivors never
+    block); a report that can't be read gives no note here (review_status already judges the report's presence)."""
+    notes = []
+    for rel in sorted(tmap):
+        try:
+            report = json.loads((Path(work) / MUTANTS_DIR / (key_of(rel) + ".json")).read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(report, dict) and report.get("baseline") == "broken":
+            notes.append(f"{rel}: mutation baseline is broken; survivors mean nothing until the command passes "
+                         "on unmutated code")
+    return notes
+
+
 def review_file(work, model, rel):
     return Path(work) / REVIEWS_DIR / model / (key_of(rel) + ".md")
 
