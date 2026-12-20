@@ -4,7 +4,9 @@ allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close:
 ---
 Close attempt (run when this command was typed): !`python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close --yes --if-finished`
 
-If the output above says "Working folder deleted", the task is closed: confirm it and relay the commands it gives for removing the branch. Stop there.
+The output above ends with (or, when the folder was deleted, shows just before "Working folder deleted") this task's insights digest: a short readable part, then the line `--- insights json ---` and a JSON block. Relay that digest to me unchanged, in a code block, and suggest that I paste it to the Lodestar maintainer or keep it in the PR description. Once the folder is deleted, this copy is the only one left.
+
+If the output above says "Working folder deleted", the task is closed: confirm it, relay the digest, and relay the commands it gives for removing the branch. Stop there.
 
 Otherwise ("Not closed"), walk me through the closing steps:
 

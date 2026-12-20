@@ -162,6 +162,18 @@ def metrics_helper(name, *args):
         return None
 
 
+def insights_text(ctx):
+    """The task's insights digest (metrics.digest), or one line saying why there is none. Never raises: the
+    digest is a courtesy, and close must go on whatever happens here."""
+    try:
+        mod, why = kit_module("metrics")
+        if mod is None:
+            return f"[Lodestar] Insights unavailable: {why}"
+        return mod.digest(ctx.work, ctx.root)[0]
+    except Exception as e:
+        return f"[Lodestar] Insights unavailable: {type(e).__name__}: {e}"
+
+
 def folder_name(branch):
     """The working folder's name for a branch: "feat/x" and "feat-x" must not share a folder."""
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch)
@@ -2102,9 +2114,34 @@ def cmd_mutants(ctx, args):
     return 0 if report["baseline"] == "ok" else 1
 
 
-def cmd_close(ctx, yes, force=False, reuse=False):
+def cmd_close(ctx, yes, force=False, reuse=False, digest=True):
     """`reuse`: take the last stored check result when nothing it reads has changed (close --if-finished, which
-    Claude Code aborts after 2 minutes); plain close always runs the checks."""
+    Claude Code aborts after 2 minutes); plain close always runs the checks. The insights digest is printed just
+    before the folder is deleted, and after the report on a run that refuses (`digest`=False leaves that to the
+    caller, which prints it after its own explanation)."""
+    try:
+        settle_close(ctx, yes, force, reuse)
+    except SystemExit:
+        if digest:
+            print("\n" + insights_text(ctx))
+        raise
+    print("\n" + insights_text(ctx))   # the last chance: the metrics go with the folder
+    ctx.deleting = True   # from here on, an error may have deleted part of the folder
+    shutil.rmtree(ctx.work)
+    for d in (ctx.work.parent, ctx.work.parent.parent):   # .claude/work, then .claude, if left empty
+        try:
+            d.rmdir()
+        except OSError:
+            break
+    print("Working folder deleted.")
+    advice = branch_advice(ctx)
+    if advice:
+        print("\n".join(advice))
+
+
+def settle_close(ctx, yes, force, reuse):
+    """Everything close requires before deleting: the checks, a settled backlog, no pending question and the
+    human's YES. Any refusal exits (SystemExit)."""
     refuse_uncommitted(ctx, force)
     if reuse:
         ok, report, _ = stop_check(ctx, None)
@@ -2137,17 +2174,6 @@ def cmd_close(ctx, yes, force=False, reuse=False):
             answer = ""
         if answer.strip() != "YES":
             sys.exit("Cancelled.")
-    ctx.deleting = True   # from here on, an error may have deleted part of the folder
-    shutil.rmtree(ctx.work)
-    for d in (ctx.work.parent, ctx.work.parent.parent):   # .claude/work, then .claude, if left empty
-        try:
-            d.rmdir()
-        except OSError:
-            break
-    print("Working folder deleted.")
-    advice = branch_advice(ctx)
-    if advice:
-        print("\n".join(advice))
 
 
 def archive_hint(ctx):
@@ -2173,23 +2199,27 @@ def cmd_close_if_finished(ctx, yes):
         print(f"Not closed: the task isn't marked done yet (its status in {ctx.rel(source)} {state}), so "
               "the closing steps come first. Nothing was checked or deleted.")
         print("\n".join(archive_hint(ctx)))
+        print("\n" + insights_text(ctx))
         return
     real = sys.stderr
     sys.stderr = sys.stdout   # one stream: whatever close says reaches Claude in order
     try:
-        cmd_close(ctx, yes, force=False, reuse=True)
+        cmd_close(ctx, yes, force=False, reuse=True, digest=False)
     except SystemExit as e:
         if e.code not in (None, 0):
             if isinstance(e.code, str):
                 print(e.code)
             print("\nNot closed: nothing was deleted.")
             print("\n".join(archive_hint(ctx)))
+            print("\n" + insights_text(ctx))
     except Exception as e:   # e.g. a criteria.json marked done but malformed: say so instead of aborting the command
         partway = getattr(ctx, "deleting", False)
         print(f"\nNot closed: Lodestar stopped on an error ({type(e).__name__}: {e}). "
               + (f"The deletion stopped partway: check {ctx.rel(ctx.work)}/ and run close again."
                  if partway else "Nothing was deleted: fix what the error names, then type /lodestar:close again."))
         print("\n".join(archive_hint(ctx)))
+        if not partway:
+            print("\n" + insights_text(ctx))
     finally:
         sys.stderr = real
 
@@ -2546,6 +2576,9 @@ def run_hook(cmd, data, ctx):
             sys.exit("Cancelled.")
         ctx.relock()
         print("Approved.")
+        return
+    if cmd == "insights":   # always exit 0: a digest with nothing in it says so
+        print(insights_text(ctx))
         return
     if cmd == "mutants":
         sys.exit(cmd_mutants(ctx, sys.argv[2:]))

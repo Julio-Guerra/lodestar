@@ -142,3 +142,218 @@ def agent_fields(response):
             if number(usage.get(key)):
                 out[key] = usage[key]
     return out
+
+
+# ---------------------------------------------------------------- insights: the digest the human pastes back
+MARK = "--- insights json ---"
+NOTES = "insights-notes.md"
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+TMP_PATH = re.compile(r"(?:/private)?/var/folders/[^/\"\s]+/[^/\"\s]+/[^/\"\s]+/")   # as evals/run.py
+HOME_PATH = re.compile(r"/(?:Users|home)/[^/\"\s]+")   # anyone's home, not only this user's
+
+
+def scrub(s, root):
+    """`s` with the repository root replaced by `.`, home folders by `~`, macOS per-user temp folders by
+    `$TMPDIR/` and email addresses by `<email>`: the digest is meant to be pasted where others read it. Same
+    rules as evals/run.py's scrub(), plus the root and emails."""
+    def variants(p):
+        out = set()
+        for q in (str(p), str(Path(p).resolve())):
+            if len(q) > 1:
+                out.update((q, json.dumps(q)[1:-1]))
+        return sorted(out, key=len, reverse=True)   # longest first: /private/var/... before /var/...
+    for v in variants(root):
+        s = s.replace(v, ".")
+    for v in variants(Path.home()):
+        s = s.replace(v, "~")
+    s = TMP_PATH.sub("$TMPDIR/", s)
+    s = HOME_PATH.sub("~", s)
+    return EMAIL.sub("<email>", s)
+
+
+def read_events(work):
+    """(events, skipped, readable): the parsed lines of .metrics.jsonl, in order. A line that isn't a JSON object
+    with a string `event` is skipped and counted (blank lines aren't counted). A missing file is readable and
+    empty; one that can't be opened gives readable=False."""
+    events, skipped = [], 0
+    path = Path(work) / FILE
+    if not path.exists():
+        return events, 0, True
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return events, 0, False
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            e = None
+        if isinstance(e, dict) and isinstance(e.get("event"), str):
+            events.append(e)
+        else:
+            skipped += 1
+    return events, skipped, True
+
+
+def _seconds(t):
+    """Seconds since the epoch of a recorded `t` (2026-12-20T10:00:00.123Z), or None."""
+    import calendar
+    try:
+        base, _, frac = t.rstrip("Z").partition(".")
+        return calendar.timegm(time.strptime(base, "%Y-%m-%dT%H:%M:%S")) + (float("0." + frac) if frac else 0.0)
+    except (AttributeError, ValueError):
+        return None
+
+
+def _number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def flow_stats(events):
+    """The measures of one flow's events (in recorded order). Review rounds and agreement are counted from the
+    review events themselves: a model's n-th review of a file is its round n, and two models agree on a file when
+    their verdicts match at the latest round both reached."""
+    def of(name):
+        return [e for e in events if e.get("event") == name]
+    stops = of("stop")
+    checks = of("check")
+    reviews = {}   # file -> model -> [review events]
+    verdicts = {}
+    for e in of("review"):
+        model, file = str(e.get("model")), str(e.get("file"))
+        reviews.setdefault(file, {}).setdefault(model, []).append(e)
+        v = e.get("verdict") if isinstance(e.get("verdict"), str) else "none"
+        verdicts.setdefault(model, {})
+        verdicts[model][v] = verdicts[model].get(v, 0) + 1
+    rounds = [max(len(r) for r in models.values()) for models in reviews.values()]
+    agreement = {}
+    for models in reviews.values():
+        names = sorted(models)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                common = min(len(models[a]), len(models[b]))
+                va, vb = models[a][common - 1].get("verdict"), models[b][common - 1].get("verdict")
+                pair = agreement.setdefault(f"{a}/{b}", {"files": 0, "agreed": 0, "share": None})
+                pair["files"] += 1
+                pair["agreed"] += int(va is not None and va == vb)
+    for pair in agreement.values():
+        pair["share"] = round(pair["agreed"] / pair["files"], 3)
+    judged = {"missing test": 0, "equivalent": 0}
+    for models in reviews.values():
+        for rs in models.values():   # the latest review of each model: earlier rounds were superseded
+            j = rs[-1].get("mutants_judged")
+            if isinstance(j, dict):
+                for k in judged:
+                    judged[k] += j.get(k) if _number(j.get(k)) else 0
+    mutants = of("mutants")
+    agents = of("agent")
+    green, start = None, None
+    for e in events:
+        if e.get("event") == "approval" and start is None:
+            start = _seconds(e.get("t"))
+        elif e.get("event") == "check" and e.get("ok") is True and start is not None:
+            end = _seconds(e.get("t"))
+            if end is not None:
+                green = round(end - start, 3)
+            break
+    if green is not None and green == int(green):
+        green = int(green)
+
+    def total(rows, key):
+        return sum(r[key] for r in rows if _number(r.get(key)))
+    return {
+        "approvals": len(of("approval")),
+        "restarts": sum(1 for s in stops if s.get("outcome") == "held"),
+        "hand_backs": sum(1 for s in stops if s.get("outcome") == "handed_back"),
+        "checks": {"run": sum(1 for c in checks if c.get("how") != "reused"),
+                   "reused": sum(1 for c in checks if c.get("how") == "reused"),
+                   "green": sum(1 for c in checks if c.get("ok") is True)},
+        "review_rounds": {"files": len(rounds), "max": max(rounds) if rounds else 0,
+                          "mean": round(sum(rounds) / len(rounds), 3) if rounds else None},
+        "verdicts": verdicts,
+        "agreement": agreement,
+        "mutants": {"runs": len(mutants), "total": total(mutants, "total"), "survived": total(mutants, "survived"),
+                    "judged_missing_test": judged["missing test"], "judged_equivalent": judged["equivalent"]},
+        "mapping_questions": total(of("mapping"), "questions"),
+        "evaluator": {"PASS": sum(1 for e in of("evaluator") if e.get("verdict") == "PASS"),
+                      "FAIL": sum(1 for e in of("evaluator") if e.get("verdict") == "FAIL")},
+        "agents": {"runs": len(agents), "tokens": total(agents, "tokens"), "duration_ms": total(agents, "duration_ms")},
+        "time_to_green_s": green,
+    }
+
+
+def _scrubbed(value, root):
+    """`value` (JSON data) with every string, keys included, scrubbed."""
+    if isinstance(value, str):
+        return scrub(value, root)
+    if isinstance(value, dict):
+        return {scrub(str(k), root): _scrubbed(v, root) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scrubbed(v, root) for v in value]
+    return value
+
+
+def _flow_lines(name, s):
+    """A few readable lines for one flow."""
+    def pct(p):
+        return f"{p['agreed']}/{p['files']} files ({round(p['share'] * 100)}%)"
+    green = "never green yet" if s["time_to_green_s"] is None else \
+        f"first green check {s['time_to_green_s']} s after the first approval"
+    lines = [f"Flow {name}:",
+             f"  approvals {s['approvals']}, Stop restarts {s['restarts']}, hand-backs {s['hand_backs']}",
+             f"  checks: {s['checks']['run']} run, {s['checks']['reused']} reused, {s['checks']['green']} green; {green}"]
+    rr = s["review_rounds"]
+    if rr["files"]:
+        lines.append(f"  review rounds per file: max {rr['max']}, mean {rr['mean']} ({rr['files']} files)")
+        lines.append("  verdicts: " + "; ".join(
+            f"{m} " + ", ".join(f"{n} {v}" for v, n in sorted(c.items())) for m, c in sorted(s["verdicts"].items())))
+    if s["agreement"]:
+        lines.append("  agreement: " + "; ".join(f"{k} {pct(p)}" for k, p in sorted(s["agreement"].items())))
+    m = s["mutants"]
+    if m["runs"] or m["judged_missing_test"] or m["judged_equivalent"]:
+        lines.append(f"  mutants: {m['total']} run, {m['survived']} survived; judged {m['judged_missing_test']} "
+                     f"missing test, {m['judged_equivalent']} equivalent")
+    lines.append(f"  mapping questions {s['mapping_questions']}; evaluator {s['evaluator']['PASS']} PASS, "
+                 f"{s['evaluator']['FAIL']} FAIL")
+    a = s["agents"]
+    lines.append(f"  agents: {a['runs']} runs, {a['tokens']} tokens, {round(a['duration_ms'] / 1000, 1)} s")
+    return lines
+
+
+def digest(work, root):
+    """(text, data, skipped): the task's insights. `data` holds the measures per flow (each event's `flow`), the
+    number of events read and of bad lines skipped, and insights-notes.md as `notes`. `text` is a short readable
+    digest, the marker line, then `data` as JSON. Everything is scrubbed: repository-relative paths only, no home
+    path, no email. Never raises on a bad metrics file: what can't be read is said, not guessed."""
+    events, skipped, readable = read_events(work)
+    by_flow = {}
+    for e in events:
+        by_flow.setdefault(str(e.get("flow")), []).append(e)
+    notes, notes_state = None, "absent"
+    path = Path(work) / NOTES
+    if path.exists():
+        try:
+            notes, notes_state = path.read_text(errors="replace"), "read"
+        except OSError:
+            notes_state = "unreadable"
+    data = _scrubbed({"events": len(events), "skipped": skipped, "readable": readable,
+                      "flows": {f: flow_stats(es) for f, es in sorted(by_flow.items())}, "notes": notes}, root)
+    lines = ["[Lodestar] Insights for this task (local metrics, never sent anywhere)."]
+    if not readable:
+        lines.append(f"The metrics file ({FILE}) can't be read: no measure below.")
+    elif not events:
+        lines.append("No metrics recorded yet for this task.")
+    else:
+        lines.append(f"Events: {len(events)}.")
+    if skipped:
+        lines.append(f"{skipped} bad line(s) skipped in {FILE}.")
+    for name, stats in data["flows"].items():
+        lines += _flow_lines(name, stats)
+    if notes_state == "read":
+        lines += ["", f"## Notes from {NOTES}", data["notes"].rstrip("\n")]
+    elif notes_state == "unreadable":
+        lines += ["", f"{NOTES} can't be read."]
+    text = "\n".join(lines) + "\n" + MARK + "\n" + json.dumps(data, indent=2, ensure_ascii=False)
+    return scrub(text, root), data, skipped

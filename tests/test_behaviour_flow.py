@@ -1906,6 +1906,272 @@ class Metrics(unittest.TestCase):
         self.assertNotIn("metrics", body)
 
 
+
+MARK = "--- insights json ---"
+
+
+def ev(t, event, flow="behaviours", **fields):
+    """One metrics line as metrics.record writes it, at second `t` of 2026-12-20 10:00."""
+    stamp = f"2026-12-20T10:{t // 60:02d}:{t % 60:02d}.000Z"
+    return json.dumps(dict({"t": stamp, "event": event, "flow": flow, "session": None}, **fields))
+
+
+def review_ev(t, model, file, verdict, judged=None):
+    return ev(t, "review", model=model, file=file, verdict=verdict, behaviours={"B1": "covered"},
+              mutants_judged=judged or {"missing test": 0, "equivalent": 0}, round=0)
+
+
+SEEDED = [
+    ev(0, "approval", file=".claude/work/main/INTENT.md", requirements_changed=True, size="M"),
+    ev(5, "approval", file=".claude/work/main/INTENT.md", requirements_changed=False, size="M"),
+    ev(10, "check", ok=False, failing=2, how="ran", seconds=1.0),
+    ev(11, "stop", outcome="held", reason="not done", restart=1, total=1),
+    ev(12, "check", ok=False, failing=2, how="reused", seconds=0.0),
+    ev(13, "stop", outcome="held", reason="not done", restart=2, total=2),
+    ev(14, "stop", outcome="handed_back", reason="3 restarts", restart=3, total=3),
+    ev(20, "mapping", behaviours=2, questions=4, ambiguities=1, edge_cases=2),
+    # tests/a.py: haiku twice (ACCEPT, ACCEPT), sonnet twice (REJECT, ACCEPT), opus once (ACCEPT)
+    review_ev(30, "haiku", "tests/a.py", "ACCEPT", {"missing test": 5, "equivalent": 5}),
+    review_ev(31, "sonnet", "tests/a.py", "REJECT"),
+    review_ev(32, "opus", "tests/a.py", "ACCEPT"),
+    review_ev(33, "haiku", "tests/a.py", "ACCEPT", {"missing test": 1, "equivalent": 2}),
+    review_ev(34, "sonnet", "tests/a.py", "ACCEPT", {"missing test": 0, "equivalent": 1}),
+    # tests/b.py: haiku ACCEPT, sonnet REJECT (one round each)
+    review_ev(40, "haiku", "tests/b.py", "ACCEPT"),
+    review_ev(41, "sonnet", "tests/b.py", "REJECT"),
+    ev(50, "mutants", file="tests/a.py", total=10, killed=7, survived=3, timeout=1, baseline="ok"),
+    ev(51, "mutants", file="tests/a.py", total=10, killed=9, survived=1, timeout=0, baseline="ok"),
+    ev(60, "agent", agent="lodestar:test-reviewer-haiku", tokens=1000, duration_ms=2000),
+    ev(61, "agent", agent="lodestar:test-reviewer-sonnet", tokens=500, duration_ms=1500),
+    ev(62, "agent", agent="general-purpose"),
+    ev(70, "evaluator", verdict="FAIL"),
+    ev(90, "check", ok=True, failing=0, how="ran", seconds=2.0),
+    ev(95, "evaluator", verdict="PASS"),
+    ev(96, "check", ok=True, failing=0, how="ran", seconds=2.0),
+    # the criteria flow, in the same file (a task that changed flow)
+    ev(100, "approval", flow="criteria", file=".claude/work/main/criteria.json", requirements_changed=True,
+       size="S"),
+    ev(130, "check", flow="criteria", ok=True, failing=0, how="ran", seconds=1.0),
+    ev(131, "stop", flow="criteria", outcome="allowed", reason="check green"),
+]
+
+
+def seed(r, lines):
+    r.work.mkdir(parents=True, exist_ok=True)
+    (r.work / ".metrics.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def digest_json(out):
+    """The JSON block after the marker line of a printed digest."""
+    return json.loads(out.split(MARK + "\n", 1)[1])
+
+
+class Insights(unittest.TestCase):
+    """§9 / C15: intent.py insights and /lodestar:insights print a digest plus JSON (repository-relative, no home
+    path, no email), with insights-notes.md; close shows it; evals/compare_insights.py merges digests by flow."""
+
+    def insights(self, r):
+        res = r.cli("insights")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(MARK, res.stdout)
+        return res.stdout, digest_json(res.stdout)
+
+    def test_insights_prints_digest_and_json(self):
+        r = BRepo()
+        seed(r, SEEDED)
+        out, data = self.insights(r)
+        self.assertEqual(data["events"], len(SEEDED))
+        self.assertEqual(data["skipped"], 0)
+        b = data["flows"]["behaviours"]
+        self.assertEqual((b["approvals"], b["restarts"], b["hand_backs"]), (2, 2, 1))
+        self.assertEqual(b["checks"], {"run": 3, "reused": 1, "green": 2})
+        self.assertEqual(b["review_rounds"], {"files": 2, "max": 2, "mean": 1.5})
+        self.assertEqual(b["verdicts"], {"haiku": {"ACCEPT": 3}, "opus": {"ACCEPT": 1},
+                                         "sonnet": {"ACCEPT": 1, "REJECT": 2}})
+        # a.py: haiku/sonnet agree at their common round 2; haiku/opus and opus/sonnet at round 1 (ACCEPT vs
+        # ACCEPT, ACCEPT vs REJECT). b.py: haiku/sonnet disagree at round 1.
+        self.assertEqual(b["agreement"]["haiku/sonnet"], {"files": 2, "agreed": 1, "share": 0.5})
+        self.assertEqual(b["agreement"]["haiku/opus"], {"files": 1, "agreed": 1, "share": 1.0})
+        self.assertEqual(b["agreement"]["opus/sonnet"], {"files": 1, "agreed": 0, "share": 0.0})
+        # judged mutants: the latest review per model and file (haiku a.py 1+2, sonnet a.py 0+1)
+        self.assertEqual(b["mutants"], {"runs": 2, "total": 20, "survived": 4, "judged_missing_test": 1,
+                                        "judged_equivalent": 3})
+        self.assertEqual(b["mapping_questions"], 4)
+        self.assertEqual(b["evaluator"], {"PASS": 1, "FAIL": 1})
+        self.assertEqual(b["agents"], {"runs": 3, "tokens": 1500, "duration_ms": 3500})
+        self.assertEqual(b["time_to_green_s"], 90)
+        c = data["flows"]["criteria"]
+        self.assertEqual((c["approvals"], c["restarts"], c["hand_backs"]), (1, 0, 0))
+        self.assertEqual(c["time_to_green_s"], 30)
+        self.assertEqual(c["review_rounds"], {"files": 0, "max": 0, "mean": None})
+        text = out.split(MARK)[0]
+        for words in ("behaviours", "criteria", "haiku/sonnet", "1500", "90"):
+            self.assertIn(words, text)
+        self.assertLess(len(text.splitlines()), 40)   # short
+
+    def test_insights_without_metrics_says_so(self):
+        r = BRepo()
+        out, data = self.insights(r)
+        self.assertIn("No metrics", out)
+        self.assertEqual((data["events"], data["skipped"], data["flows"]), (0, 0, {}))
+        r.write_behaviours()
+        out, data = self.insights(r)
+        self.assertIn("No metrics", out)
+
+    def test_no_home_paths_or_emails(self):
+        r = BRepo()
+        home = str(Path.home())
+        mail = "someone" + "@" + "corp-mail.org"
+        odd = home + "/secret/" + mail
+        seed(r, SEEDED + [review_ev(200, odd, "tests/c.py", "ACCEPT"),
+                          ev(201, "agent", agent=str(r.path.resolve()) + "/agent", tokens=1)])
+        (r.work / "insights-notes.md").write_text(f"False alarm in {r.path.resolve()}/tests/c.py, "
+                                                  f"seen from {home}/x, ask {mail}\n")
+        out, data = self.insights(r)
+        for bad in (home, mail, str(r.path.resolve()), str(r.path)):
+            self.assertNotIn(bad, out)
+        self.assertNotRegex(out, r"/(Users|home)/[A-Za-z0-9._-]+/")
+        self.assertNotRegex(out, r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+        self.assertIn("./tests/c.py", data["notes"])
+        self.assertIn("<email>", data["notes"])
+        metrics = intent_module("metrics")
+        self.assertEqual(metrics.scrub(f"{r.path}/a {home}/b {mail}", r.path), "./a ~/b <email>")
+
+    def test_includes_insights_notes(self):
+        r = BRepo()
+        seed(r, SEEDED)
+        notes = "# My notes\n\n- haiku's REJECT on tests/b.py was a false alarm\n- question 3 was useless\n"
+        (r.work / "insights-notes.md").write_text(notes)
+        out, data = self.insights(r)
+        self.assertEqual(data["notes"], notes)
+        self.assertIn(notes, out.split(MARK)[0])
+        self.assertIn("insights-notes.md", out.split(MARK)[0])
+        (r.work / "insights-notes.md").unlink()
+        out, data = self.insights(r)
+        self.assertIsNone(data["notes"])
+
+    def test_corrupt_lines_skipped_and_counted(self):
+        r = BRepo()
+        seed(r, SEEDED[:3] + ["{not json", "[1, 2]", '{"no": "event"}', "", SEEDED[3][:20]])
+        with (r.work / ".metrics.jsonl").open("ab") as f:
+            f.write(b"\xff\xfe garbage\n")
+        out, data = self.insights(r)
+        self.assertEqual(data["skipped"], 5)
+        self.assertEqual(data["events"], 3)
+        self.assertEqual(data["flows"]["behaviours"]["approvals"], 2)
+        self.assertIn("5 bad line(s) skipped", out.split(MARK)[0])
+        metrics = intent_module("metrics")
+        text, d, skipped = metrics.digest(r.work, r.path)
+        self.assertEqual((skipped, d["skipped"]), (5, 5))
+        self.assertIn(MARK, text)
+        # an unreadable file: still exit 0, and it says so
+        (r.work / ".metrics.jsonl").unlink()
+        (r.work / ".metrics.jsonl").mkdir()
+        res = r.cli("insights")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("can't be read", res.stdout)
+        self.assertIn(MARK, res.stdout)
+        # hooks still answer
+        self.assertEqual(r.hook("stop", SID).returncode, 0)
+
+    def test_close_first_run_shows_digest(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve()
+        res = r.cli("close", "--if-finished", "--yes")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("isn't marked done", res.stdout)
+        self.assertTrue(r.work.exists())
+        self.assertLess(res.stdout.index("Not closed"), res.stdout.index(MARK))
+        self.assertEqual(digest_json(res.stdout)["flows"]["behaviours"]["approvals"], 1)
+
+    def test_close_refusal_shows_digest(self):
+        r = BRepo()
+        r.write_behaviours(status="done"); r.approve()   # marked done but no reviews: check refuses
+        res = r.cli("close", "--if-finished", "--yes")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("Not closed", res.stdout)
+        self.assertTrue(r.work.exists())
+        self.assertLess(res.stdout.index("Not closed"), res.stdout.index(MARK))
+        self.assertIn("behaviours", digest_json(res.stdout)["flows"])
+        plain = r.cli("close", "--yes")   # the terminal form: the digest after the report, then the refusal
+        self.assertNotEqual(plain.returncode, 0)
+        self.assertIn(MARK, plain.stdout)
+        self.assertTrue(r.work.exists())
+
+    def test_close_deleting_run_shows_digest_before_deleting(self):
+        r = BRepo()
+        r.write_behaviours(status="done"); r.approve(); r.accept_all(); r.eval_pass()
+        res = r.cli("close", "--if-finished", "--yes")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(r.work.exists(), res.stdout)
+        self.assertLess(res.stdout.index(MARK), res.stdout.index("Working folder deleted."))
+        data = json.loads(res.stdout.split(MARK + "\n", 1)[1].split("\nWorking folder deleted.")[0])
+        self.assertEqual(data["flows"]["behaviours"]["evaluator"]["PASS"], 1)
+
+    def test_insights_command_file(self):
+        text = (ROOT / "commands" / "insights.md").read_text()
+        self.assertIn('!`python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" insights`', text)
+        self.assertIn('allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" insights:*)', text)
+        self.assertIn("unchanged", text)
+        self.assertIn("maintainer", text)
+        self.assertIn("PR description", text)
+        close = (ROOT / "commands" / "close.md").read_text()
+        self.assertIn(MARK, close)
+
+    def compare(self, *paths):
+        import subprocess
+        return subprocess.run([sys.executable, str(ROOT / "evals" / "compare_insights.py"), *map(str, paths)],
+                              capture_output=True, text=True)
+
+    def test_compare_median_mean_by_flow(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+
+        def digest(flows):
+            return f"Some readable text\n{MARK}\n" + json.dumps({"events": 1, "skipped": 0, "flows": flows,
+                                                                  "notes": None}, indent=2) + "\n"
+
+        def flow(approvals, tokens, share=None, ttg=None):
+            d = {"approvals": approvals, "agents": {"runs": 1, "tokens": tokens, "duration_ms": 1},
+                 "time_to_green_s": ttg}
+            if share is not None:
+                d["agreement"] = {"haiku/sonnet": {"files": 1, "agreed": 1, "share": share}}
+            return d
+        one = Path(tmp.name) / "one.md"   # two digests pasted in one file, with prose around them
+        one.write_text("Task A:\n" + digest({"behaviours": flow(1, 100, 1.0, 60)}) + "\nTask B:\n```\n"
+                       + digest({"behaviours": flow(2, 200, 0.5, 120), "criteria": flow(1, 50)}) + "```\n")
+        two = Path(tmp.name) / "two.txt"
+        two.write_text(digest({"behaviours": flow(6, 900, 0.0)}))
+        res = self.compare(one, two)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = res.stdout
+        beh, crit = out.split("Flow criteria")[0], out.split("Flow criteria")[1]
+        self.assertIn("Flow behaviours", beh)
+        self.assertRegex(beh, r"approvals\s*: median 2, mean 3 \(3 digests\)")
+        self.assertRegex(beh, r"agents\.tokens\s*: median 200, mean 400 \(3 digests\)")
+        self.assertRegex(beh, r"agreement\.haiku/sonnet\.share\s*: median 0\.5, mean 0\.5 \(3 digests\)")
+        self.assertRegex(beh, r"time_to_green_s\s*: median 90, mean 90 \(2 digests\)")
+        self.assertRegex(crit, r"approvals\s*: median 1, mean 1 \(1 digest\)")
+        # main() is callable and returns the exit code
+        sys.path.insert(0, str(ROOT / "evals"))
+        import importlib
+        mod = importlib.import_module("compare_insights")
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(mod.main([str(two)]), 0)
+        self.assertRegex(buf.getvalue(), r"approvals\s*: median 6, mean 6 \(1 digest\)")
+        # unreadable input: exit 2
+        bad = Path(tmp.name) / "bad.md"
+        bad.write_text(f"{MARK}\n{{not json\n")
+        empty = Path(tmp.name) / "empty.md"
+        empty.write_text("no digest here\n")
+        for paths in ((Path(tmp.name) / "missing.md",), (bad,), (empty,), (two, bad), ()):
+            res = self.compare(*paths)
+            self.assertEqual(res.returncode, 2, (paths, res.stdout, res.stderr))
+            self.assertTrue(res.stderr.strip(), paths)
+
 def ast_dump_of(source, name):
     """ast.dump of the top-level function `name` in source."""
     import ast
