@@ -2,13 +2,17 @@
 
 [README](../README.md) · **User guide** · [Reference](reference.md) · [Limitations](limitations.md) · [Design and comparison](state-of-the-art.md)
 
-This guide walks through a task from first request to close. For the exact commands, settings and files, see the [reference](reference.md).
+This guide walks through a task from first request to close. New tasks use the **behaviour flow**: one `INTENT.md` holding Given/When/Then behaviours, approved once, with tests guarded by reviewer agents. The **criteria flow** (`INTENT.md` plus `criteria.json` and acceptance tests you approve) stays available when you ask for it. For the exact commands, settings and files, see the [reference](reference.md).
 
 - [1. Ask for a task](#1-ask-for-a-task)
 - [2. Change your mind at any time](#2-change-your-mind-at-any-time)
-- [3. Claude can't stop before it's done](#3-claude-cant-stop-before-its-done)
-- [4. Check yourself whenever you want](#4-check-yourself-whenever-you-want)
-- [5. Close the task](#5-close-the-task)
+- [3. Tests and reviews](#3-tests-and-reviews)
+- [4. Claude can't stop before it's done](#4-claude-cant-stop-before-its-done)
+- [5. Check yourself whenever you want](#5-check-yourself-whenever-you-want)
+- [6. Close the task](#6-close-the-task)
+- [The criteria flow](#the-criteria-flow)
+- [Insights: local metrics](#insights-local-metrics)
+- [Notifications and the status line](#notifications-and-the-status-line)
 - [Across sessions and large tasks](#across-sessions-and-large-tasks)
 - [Merges on a branch with no task](#merges-on-a-branch-with-no-task)
 - [Specs in the repository](#specs-in-the-repository)
@@ -20,28 +24,39 @@ This guide walks through a task from first request to close. For the exact comma
 Ask as usual. Lodestar is active in every session started in a git repository; outside one it does nothing.
 
 - **Clarifying questions.** For a medium or large task, Claude first asks you up to 5 clarifying questions, one at a time: multiple choice or a few words, each with why it matters and a recommended option. Your answers go under `## Clarifications` in the intent. Small tasks skip this.
-- **Reviewing the intent in a doc.** When the session has a docs connector with comments, such as Claude Docs (connected to your claude.ai account; Claude Code loads it in the CLI and the desktop app when you are logged in with that account), Claude drafts a medium or large task's intent as a doc in your account first: the intent's sections, then the criteria as a table. You comment on it line by line, Claude answers each comment in its thread and revises the doc, and once you say it is agreed, it writes the files below from the doc. Approving those files is still what counts; a comment in the doc approves nothing. Without such a connector, or if you ask to skip it, Claude writes the files directly.
-- **The intent.** Claude then writes `.claude/work/<branch>/INTENT.md` (prose) and `criteria.json` (each criterion has a `verify` command, or is `manual`; `size` is `S`, `M` or `L`).
-- **Your approval.** An approval prompt opens for each file. It ends with a quality check of the version you're approving: placeholders left, vague words with no number, duplicate criteria, criteria with no `verify`, and missing sections for a medium or large task. Approve only if it says what you want.
+- **Reviewing the intent in a doc.** When the session has a docs connector with comments, such as Claude Docs (connected to your claude.ai account; Claude Code loads it in the CLI and the desktop app when you are logged in with that account), Claude drafts a medium or large task's intent as a doc in your account first: the intent's sections with its behaviours. You comment on it line by line, Claude answers each comment in its thread and revises the doc, and once you say it is agreed, it writes the files below from the doc. Approving those files is still what counts; a comment in the doc approves nothing. Without such a connector, or if you ask to skip it, Claude writes the files directly.
+- **Example Mapping.** For a medium or large task, Claude copies the agreed behaviours to `draft.md` and runs the `example-mapper` agent (Sonnet), which lists ambiguities, edge cases and questions, one per behaviour. Claude asks you those points with Claude Code's question tool, up to 4 at a time, with options drawn from the mapping and room for your own answer, and records your answers under `## Clarifications`.
+- **The intent.** Claude then writes `.claude/work/<branch>/INTENT.md`: header lines `Flow: behaviours`, `Size: S|M|L` and `Status: active`, the prose sections, `## Behaviours` (`- B1: Given …, when …, then …`; `(critical)` after the id asks for mutation evidence) and `## Checks` (the commands that must exit 0, such as the full test suite). The [reference](reference.md#intentmd-format-behaviour-flow) has the full format.
+- **Your approval.** One approval prompt opens, for `INTENT.md`. It ends with a quality check of the version you're approving (placeholders left, vague words with no number, malformed or duplicate behaviours, missing sections for a medium or large task) and says whether Example Mapping ran on these exact behaviours, on an earlier draft (naming what changed since), or not at all. That line informs you; it doesn't stop you approving. Approve only if it says what you want.
 - Until then, code edits are refused.
 
 ## 2. Change your mind at any time
 
 Claude must update the intent before coding, and the approval prompt opens again. `/lodestar:intent <change>` makes the update explicitly; `/lodestar:intent` alone shows the intent in force. Type plugin commands with their `lodestar:` prefix. Claude Code's docs only promise the namespaced form, and in a check with Claude Code 2.1.346 a plain `/intent` did not reach the plugin's command, even with no other command of that name.
 
-## 3. Claude can't stop before it's done
+## 3. Tests and reviews
+
+In the behaviour flow you don't approve tests one by one: reviewer agents guard them.
+
+- **The test map.** Claude writes the tests and keeps `test-map.json`: for each test file, the behaviour ids it covers (named in the file itself), the command that runs it, and for each critical behaviour the code under test (`path.py::function`). Helpers and fixtures are mapped as `supporting`. `check` fails while a behaviour has no test file, a listed file is missing, or a file lacks an id it claims.
+- **Every changed test file is guarded.** Any test file added or changed since the branch left its base (`test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`, or under `tests/`, `test/`, `__tests__/`) must be mapped and accepted, not only the ones Claude chose to map. A deleted test file is named in `check`'s output, and the evaluator must judge each deletion.
+- **Mutants.** Before a file covering a critical behaviour with Python code is reviewed, Claude runs `intent.py mutants <test-file>`: it changes one operator at a time in the code under test, runs the file's command against each change in a temporary copy of the repository, and records which changes no test noticed. Survivors are evidence for the reviewers, never a failure by themselves; a review written before the report doesn't count. Code in other languages gets a note and no mutants.
+- **Three reviewers, majority quorum.** `test-reviewer-haiku`, `test-reviewer-sonnet` and `test-reviewer-opus` each read the behaviours, one whole test file, the code it tests and the mutation report, and write a verdict (`ACCEPT` or `REJECT`, behaviour by behaviour, with findings and a judgement on each survivor). Their models are fixed: a launch with another model is refused. 2 of 3 ACCEPTs accept the file; 2 REJECTs fail `check`, which points to the findings, and Claude fixes the tests and has them reviewed again.
+- **Frozen by fingerprint.** A review counts only for the exact test file, behaviours and map entry it judged. An accepted file stays accepted while those are unchanged; change the file by one byte, or edit a behaviour it claims, and it needs review again. An edit elsewhere in `INTENT.md`, or a code change, reopens nothing.
+
+## 4. Claude can't stop before it's done
 
 …unless it asks you something.
 
-- **The Stop hook checks.** At every attempt to finish, it runs the `verify` commands and checks the evaluator's verdict (reusing the last result when nothing it reads has changed: see [Slow `verify` commands](limitations.md)). It also fails while the intent still contains a placeholder (`TODO`, `TBD`, `???`…; words in backticks are ignored).
-- **A traceability map.** For a medium or large task, Claude must first write `trace.md`: for each criterion, the code that meets it and the test that proves it, plus what nothing covers and what nobody asked for. `check` fails while it is missing or leaves out a criterion. The evaluator checks this map instead of trusting it.
+- **The Stop hook checks.** At every attempt to finish, it runs the `## Checks` (or `verify`) commands, the coverage, the test guard and the review quorum (behaviour flow), and checks the evaluator's verdict (reusing the last result when nothing it reads has changed: see [Slow `verify` commands](limitations.md)). It also fails while the intent still contains a placeholder (`TODO`, `TBD`, `???`…; words in backticks are ignored).
+- **A traceability map.** For a medium or large task, Claude must first write `trace.md`: for each behaviour (or criterion), the code that meets it and the test that proves it, plus what nothing covers and what nobody asked for. `check` fails while it is missing or leaves out an id. The evaluator checks this map instead of trusting it.
 - **An independent verdict.** The verdict counts only if the `intent-evaluator` agent wrote it, and only for the code as it was then. Committing doesn't invalidate it; changing the code does.
 - If anything is missing, Claude is sent back to work.
 - **Handing back to you.** Claude can hand back at any time by writing a question in `needs-human`. The Stop hook then lets the session that asked stop, but the task stays not done. The question stays there while you talk it over, so a question-and-answer turn isn't blocked; it is cleared when that session acts on your answer (its next change to the code or the intent), or when you delete or empty it. A question you write or add there yourself (or one written through the shell) lets every session stop. A session adds its question to another's (Edit); overwriting another session's question is refused.
-- **No endless loops.** The kit also hands back to you with a question in `needs-human` after 5 restarts with no change to the code, or after 20 restarts in total since your last message, whichever comes first.
+- **No endless loops.** The kit also hands back to you, with a desktop notification, with a question in `needs-human` after 5 restarts with no change to the code, or after 20 restarts in total since your last message, whichever comes first.
 - **Side sessions.** Only the sessions that changed something for the task (code or intent) are held. Another session on the same branch that only reads, such as a `/btw` side chat or a second terminal, is not held: it gets a one-line notice instead (see [Side sessions](limitations.md) for the exceptions). Each working session has its own restart count and its own hand-back.
 
-## 4. Check yourself whenever you want
+## 5. Check yourself whenever you want
 
 The session-start text shows the exact command; the script lives in the plugin folder, `~/.claude/plugins/cache/lodestar/lodestar/<version>/intent-mode/intent.py`:
 
@@ -49,16 +64,19 @@ The session-start text shows the exact command; the script lives in the plugin f
 python3 <script> check     # exit 0 = done
 python3 <script> status
 python3 <script> lint      # quality of the intent; exit 1 on a placeholder
+python3 <script> insights  # this task's local metrics
 ```
 
-## 5. Close the task
+`check` ends with a stage list, the same stages Claude keeps in Claude Code's task list: `[done]`, `[pending]` or `[failing]` for draft, Example Mapping, approval, tests, reviews (`4/6 files accepted`), mutants, checks, trace and evaluator.
+
+## 6. Close the task
 
 Type `/lodestar:close`, twice.
 
-- **How it runs.** Each run first runs `close --if-finished` itself, before Claude sees anything (an inline shell line of the command, allowed by its own `allowed-tools` rule, so there's no path to copy and no prompt). That call closes only a task marked done with nothing left to settle. Otherwise it says why and deletes nothing.
+- **How it runs.** Each run first runs `close --if-finished` itself, and shows the task's [insights digest](#insights-local-metrics) (the last copy, once the folder is deleted), before Claude sees anything (an inline shell line of the command, allowed by its own `allowed-tools` rule, so there's no path to copy and no prompt). That call closes only a task marked done with nothing left to settle. Otherwise it says why and deletes nothing.
 - **First run: what to keep.** The task isn't marked done yet, so Claude walks you through the closing steps. It proposes what to keep: acceptance tests, a PR description summarizing the intent and decisions. It goes through every `BACKLOG.md` item one by one and asks you where it goes (a committed `ROADMAP.md`, an issue, the next task's brief, or dropped), then puts the tag at the end of the item's top-level line (for example `- Cache the results [kept: ROADMAP.md]`; a tag anywhere else doesn't count). It writes every file first; if it wrote any, it runs the evaluator again, since a new file makes the PASS stale.
 - **What `close` refuses.** `close` refuses, even with `--force`, while a question is pending in `needs-human` (an emptied file doesn't count) or `BACKLOG.md` still has something undecided: a top-level list item (any Markdown marker: `-`, `*`, `+`, `1.`) whose line doesn't end with `[kept: <where>]`, `[dropped]` or `[done]`, any text outside a list item, text inside an HTML comment, or a `BACKLOG.md` it can't read. Indented lines and sub-items belong to the top-level item right above them; a heading or an empty bullet ends that item, and anything indented with no item above counts as undecided. Headings are section titles, not items: put ideas in list items. What it can't judge is whether the place you named was really written to: that's the closing walk's job, with you.
-- Claude then commits, sets `"status": "done"` (which opens an approval prompt) and runs `check` once more.
+- Claude then commits, marks the task done (`Status: done` in `INTENT.md`, or `"status": "done"` in `criteria.json`; either opens an approval prompt, and keeps the verdict) and runs `check` once more.
 - **Second run.** The task is marked done, so the call reruns `close`'s checks and deletes the working folder. It reuses `check`'s last result when nothing that result depends on has changed (as for the Stop hook), so it doesn't rerun every `verify` command. If anything is left (uncommitted work, a red check, an undecided backlog item, a pending question), it says so, deletes nothing, and Claude helps you settle it. `--force` has no effect there.
 - **Archiving instead, in the desktop app.** In a Claude Code desktop-app worktree (a linked worktree directly under `.claude/worktrees/`), the walk can end by archiving the session instead of the second run: archiving removes the worktree, and the working folder with it. The call's output says when you're in one. Every earlier step stays required, since archiving checks nothing: Claude proposes it only once `git status --porcelain` prints nothing. The app also warns before archiving a worktree with uncommitted changes.
 - **In a terminal.** `python3 <script> close` asks you to type YES. It always reruns the whole check (every `verify` command, which can take minutes), showing each command as it runs, with its result and time, then deletes the working folder. It refuses while the check isn't green. `check` shows the same progress. Claude can't run `close` through its shell: a hook refuses it (best effort, like the shell guard).
@@ -69,8 +87,8 @@ Type `/lodestar:close`, twice.
 
 ## Across sessions and large tasks
 
-- The intent, the criteria and the end of `PROGRESS.md` are re-injected at every start, resume, `/clear` and compaction. The intent's state is recalled at every message. A fresh session on the same branch picks up where the last one stopped.
-- On large tasks, Claude delegates groups of criteria to the `intent-implementer` agent (fresh context), commits after each green group and keeps `PROGRESS.md` up to date.
+- The intent, its behaviours (or criteria), the open done conditions from the last check and the end of `PROGRESS.md` are re-injected at every start, resume, `/clear` and compaction; every subagent (reviewer, evaluator, implementer) gets the same state when it starts. The intent's state is recalled at every message. A fresh session on the same branch picks up where the last one stopped.
+- On large tasks, Claude delegates groups of behaviours (or criteria) to the `intent-implementer` agent (fresh context), commits after each green group and keeps `PROGRESS.md` up to date.
 - **Editing the intent yourself.** To approve from a terminal, after editing the intent yourself: `python3 <script> approve` (type `YES`). It refuses to run when it isn't attached to a terminal, or when it is launched from a Claude Code tool, which sets `CLAUDECODE`. The shell guard also refuses it to Claude. Like every shell guard, this is best effort (see [limitations](limitations.md)).
 
 ## Merges on a branch with no task
@@ -89,11 +107,33 @@ Once a task is closed (or marked done), bringing `main` back into its branch and
 
 By default Lodestar writes nothing to your repository: the intent lives in `.claude/work/<branch>/` and is deleted at close. Three cases:
 
-- **The repo already keeps specs** (Spec Kit layout, `specs/*/spec.md`): Claude is told so at session start. It names the task's spec in `criteria.json` (`"spec": "specs/001-name/spec.md"`, an existing spec or a new one with the next number). That `spec.md` holds the requirements and is protected like `INTENT.md` (approval prompt, fingerprint, re-injected at start). `INTENT.md` points to it and keeps Clarifications and Decisions. The spec stays in the repository at close.
+- **The repo already keeps specs** (Spec Kit layout, `specs/*/spec.md`): Claude is told so at session start. It names the task's spec in `INTENT.md`'s `Spec:` line (criteria flow: `"spec"` in `criteria.json`), an existing spec (`specs/001-name/spec.md`) or a new one with the next number. That `spec.md` holds the requirements and is protected like `INTENT.md` (approval prompt, fingerprint, re-injected at start). `INTENT.md` points to it and keeps Clarifications and Decisions. The spec stays in the repository at close.
 - **The repo keeps no specs, and you don't want any** (default): nothing is written outside the working folder; closing leaves only your code.
-- **The repo keeps no specs, and you decide it should start**: tell Claude. It records your decision in `INTENT.md`, writes `specs/001-<short-name>/spec.md`, and names it in `"spec"`; from then on the repository counts as keeping specs.
+- **The repo keeps no specs, and you decide it should start**: tell Claude. It records your decision in `INTENT.md`, writes `specs/001-<short-name>/spec.md`, and names it; from then on the repository counts as keeping specs.
 
 `check` fails while the named spec is missing, is not a file, or resolves outside the repository (a symlink, say). When an approval of `criteria.json` newly names a spec or a protected test that already has content, the approval prompt says that approving locks that content too: read the file first. The lint warns when a repo with specs has a task naming none, when the path doesn't follow `specs/<NNN>-<short-name>/spec.md`, or when `INTENT.md` doesn't name the spec.
+
+## The criteria flow
+
+Ask for it ("use the criteria flow") and Claude writes `INTENT.md` with `Flow: criteria` plus `criteria.json`: each criterion has a `verify` command, or is `manual`, and `size` is `S`, `M` or `L`. An approval prompt opens for each file, then for each acceptance test listed in `protected_tests`, which Claude writes and shows failing before implementing. The prompt's quality check also flags duplicate criteria and criteria with no `verify`. Done means every `verify` command passes, `trace.md` for medium and large tasks, and the evaluator's PASS; there are no reviewers or mutants. Tasks that already have a `criteria.json` stay in this flow. A task never switches flow midway: write a new intent instead.
+
+## Insights: local metrics
+
+Both flows append events to `.metrics.jsonl` in the working folder: approvals, Stop restarts and hand-backs, check results, each reviewer's verdict per file and behaviour, review rounds, mutants, Example Mapping question counts, evaluator verdicts, and agent runs with their tokens and duration when Claude Code reports them. Nothing is sent anywhere, and recording never blocks a session.
+
+`/lodestar:insights` (or `python3 <script> insights`) prints a short digest and a JSON block, with repository-relative paths only. Your own remarks (a false alarm, a useless question) go in `insights-notes.md` in the working folder, and the digest includes them. The first `/lodestar:close` shows the digest too: paste it to the maintainer or keep it in the PR description, since the folder (and the metrics) go when the task is closed. What metrics can't tell is in the [limitations](limitations.md).
+
+## Notifications and the status line
+
+- **Spinner and one-line messages.** Each Lodestar hook names what it checks in Claude Code's spinner (`Lodestar: checking done conditions`). A refusal or a hand-back gives you one line; Claude gets the full reason. When a review round ends, each reviewer's one-line verdict appears.
+- **Desktop notifications.** When Claude Code waits for you (a permission prompt, an idle prompt, a question) or the kit hands back to you, Lodestar sends a desktop notification through the terminal. The `bell` plugin option (off by default) also rings the terminal bell.
+- **Status line (optional).** `bin/lodestar-statusline`, in the plugin folder, prints flow, size and the next blocking condition (`behaviours · L · 2 files pending review`), from the last check. A plugin can't install a status line, so add `statusLine` to `~/.claude/settings.json` yourself:
+
+  ```json
+  {"statusLine": {"type": "command", "command": "~/.claude/plugins/cache/lodestar/lodestar/<version>/bin/lodestar-statusline"}}
+  ```
+
+  Replace `<version>` with the installed version (the session-start text shows the plugin's path), and update it after a plugin update.
 
 ## Long or unattended runs: `/goal`
 

@@ -12,9 +12,9 @@ Long Claude Code sessions drift. You ask for one thing, a few hours (or days) la
 
 Lodestar is a Claude Code plugin that makes the task explicit and "done" checkable:
 
-- **No code before you approve a short written intent** for the task, with criteria that can be verified.
+- **No code before you approve a short written intent** for the task: behaviours written as Given/When/Then, in one approval.
 - **No silent change of plan:** when you change your mind, the intent is updated first, with your approval.
-- **No "done" on Claude's word:** it can't finish until every criterion passes *and* an independent evaluator agent says PASS for the current code. When it's stuck, it stops and asks you instead of looping.
+- **No "done" on Claude's word:** it can't finish until every check passes, every behaviour is covered by tests that three reviewer agents accepted, *and* an independent evaluator agent says PASS for the current code. When it's stuck, it stops and asks you instead of looping.
 
 ## What it looks like
 
@@ -27,25 +27,28 @@ claude  A few questions first (1/3): should limits be per API key or per IP?
         Why it matters: it changes the storage and the tests. Recommended: per key.
 you     Per key.
         ...
-claude  Here is the intent and 4 criteria, each with a command that checks it.
-        → approval prompt opens: you read it and approve
+claude  Example Mapping found 3 open points. (asks them, you pick the answers)
+claude  Here is the intent: 4 behaviours and the checks that must pass.
+        → one approval prompt opens: you read it and approve
 
-claude  (writes the code and the tests, then tries to finish)
-        ✗ Stop blocked: C3 "returns 429 with Retry-After" fails.
-claude  (fixes it, runs the independent evaluator)
-        ✓ every criterion verified, evaluator PASS for the current code.
+claude  (writes the code and the tests, maps each test file to its behaviours,
+         runs mutants on the critical code, then the three test reviewers)
+        ✗ Stop blocked: tests/test_rate.py rejected by 2 reviewers (B3 not asserted).
+claude  (strengthens the test, has it reviewed again, runs the independent evaluator)
+        ✓ every behaviour covered and accepted, evaluator PASS for the current code.
 
 you     /lodestar:close
-        → keeps the acceptance tests, sorts the backlog; /lodestar:close again
-          (or archiving the app session) deletes the working files.
+        → shows the task's insights, keeps the tests, sorts the backlog;
+          /lodestar:close again (or archiving the app session) deletes the working files.
 ```
 
 ### Why it works
 
 - **The rules are enforced by hooks, not by a prompt.** Code edits are refused until the intent is approved; the session can't stop until a script says the task is covered.
-- **"Done" is computed.** Each criterion carries a `verify` command, and the evaluator's verdict is sealed to the exact code it reviewed.
+- **"Done" is computed.** Every check is a command, every behaviour must be named by a test file, and the reviewers' and the evaluator's verdicts are sealed to the exact files they read.
+- **You approve the intent, not every test.** A majority of three reviewer agents (Haiku, Sonnet, Opus) guards the tests, with mutation reports as evidence on critical Python code. In the research behind this design they caught about 92% of weak tests: see the [limitations](docs/limitations.md).
 - **The intent survives long sessions.** It is re-injected at every start, resume, `/clear` and compaction, so a fresh session picks up where the last one stopped.
-- **It scales with the task.** A small task needs three lines of intent; a large one gets clarifying questions, a traceability map and delegated sub-agents.
+- **It scales with the task.** A small task needs three lines of intent; a large one gets clarifying questions, Example Mapping, a traceability map and delegated sub-agents.
 - **It stays out of your repository.** The working files live in `.claude/work/<branch>/`, are never committed, and are deleted when you close the task.
 
 How it compares with `/goal`, Spec Kit, ralph-loop and other plugins: [design and comparison](docs/state-of-the-art.md).
@@ -63,6 +66,12 @@ In Claude Code:
 
 Then open any git repository and ask for a task as usual. Claude will propose an intent before touching code; read it, approve it, and let it work. When it's done, type `/lodestar:close`: once to settle what to keep, once more to close.
 
+Optional extras: a `bell` option rings the terminal bell with Lodestar's desktop notifications (off by default), and a status line shows where the task stands (`behaviours · L · reviews: 4/6 files accepted`). A plugin can't install a status line, so add it to `~/.claude/settings.json` yourself, pointing at the plugin's `bin/lodestar-statusline`:
+
+```json
+{"statusLine": {"type": "command", "command": "~/.claude/plugins/cache/lodestar/lodestar/<version>/bin/lodestar-statusline"}}
+```
+
 Used the older copy-based "intent mode" kit? Run `migrate.sh` once: see [migrating](docs/guide.md#migrating-from-the-copy-based-kit).
 
 ## Update
@@ -76,19 +85,24 @@ Auto-update is off by default for marketplaces other than Anthropic's. To turn i
 
 ## How it works
 
-1. **Intent.** For each branch, Claude writes `INTENT.md` (what and why, in prose) and `criteria.json` (checkable criteria). You approve each in a prompt that also flags vague words and placeholders.
+1. **Intent.** For each branch, Claude writes `INTENT.md`: what and why, in prose, with `Flow: behaviours`, the behaviours as Given/When/Then and the commands that must pass. For a medium or large task, an `example-mapper` agent first looks for gaps in the draft and Claude asks you its questions. You approve once, in a prompt that also flags vague words and placeholders and says whether Example Mapping ran.
 2. **Guarded work.** Until the intent is approved, code edits are refused. Any new requirement goes into the intent first, through another approval. Ideas nobody asked for go to a backlog, not into the code.
-3. **Gated finish.** Every time Claude tries to stop, a hook runs the criteria checks and looks for a fresh PASS from the `intent-evaluator` agent. If something is missing, Claude goes back to work.
-4. **Hand-back.** If Claude needs a decision, or keeps failing without progress, it writes a question for you and stops, rather than looping or pretending.
-5. **Close.** `/lodestar:close` proposes what to keep (acceptance tests, a PR description, where each backlog idea goes). Typed again once the task is marked done, it deletes the working files; in a Claude Code desktop-app worktree, archiving the session does that too.
+3. **Reviewed tests.** Claude writes the tests and maps each test file to the behaviours it covers (`test-map.json`); every test file changed on the branch must be mapped. Before a review of critical Python code, `intent.py mutants` records which code changes the tests miss. Three test reviewers (Haiku, Sonnet, Opus) judge each whole file; 2 of 3 ACCEPTs accept it, and an accepted file stays accepted until it changes.
+4. **Gated finish.** Every time Claude tries to stop, a hook runs the checks, coverage and review quorum, and looks for a fresh PASS from the `intent-evaluator` agent. If something is missing, Claude goes back to work.
+5. **Hand-back.** If Claude needs a decision, or keeps failing without progress, it writes a question for you, notifies you on the desktop, and stops, rather than looping or pretending.
+6. **Close.** `/lodestar:close` shows the task's insights and proposes what to keep (tests, a PR description, where each backlog idea goes). Typed again once the task is marked done, it deletes the working files; in a Claude Code desktop-app worktree, archiving the session does that too.
+
+**The criteria flow** stays available when you ask for it: `INTENT.md` says `Flow: criteria`, and `criteria.json` lists checkable criteria, each with a `verify` command, plus acceptance tests you approve one by one. Tasks started that way keep it.
+
+**Local metrics.** Both flows record what happened (approvals, restarts, each reviewer's verdicts, mutants, agent tokens) in the working folder, never sent anywhere. `/lodestar:insights` prints a digest you can paste to the maintainer; it helps decide which flow and which reviewers to keep.
 
 To turn it off for one session: `INTENT_MODE=off claude`. Other ways are in the [reference](docs/reference.md#disable).
 
 ## Documentation
 
-- [User guide](docs/guide.md): a task from first request to close, merges on a branch with no task, specs in your repository, long unattended runs with `/goal`.
-- [Reference](docs/reference.md): commands, settings, files, the `criteria.json` format.
-- [Known limitations](docs/limitations.md): what Lodestar does and doesn't guard against.
+- [User guide](docs/guide.md): a task from first request to close, in both flows, merges on a branch with no task, specs in your repository, long unattended runs with `/goal`.
+- [Reference](docs/reference.md): commands, hooks, settings, files, and the `INTENT.md`, `test-map.json`, review, mutation report, metrics and `criteria.json` formats.
+- [Known limitations](docs/limitations.md): what Lodestar does and doesn't guard against, with the reviewers' measured limits.
 - [Design and comparison](docs/state-of-the-art.md): why this design, and how it compares with other tools.
 
 ## Contributing

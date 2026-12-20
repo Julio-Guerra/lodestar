@@ -27,17 +27,64 @@ In Claude Code (type them with the `lodestar:` prefix: a plain `/intent` isn't p
 |---|---|
 | `/lodestar:intent` | shows the intent in force |
 | `/lodestar:intent <change>` | updates the intent with the change you describe (approval prompt) |
-| `/lodestar:close` | closes the task: deletes the working folder when it is marked done with nothing left to settle; otherwise checks compliance, proposes what to keep, sorts the backlog and marks it done, for the next `/lodestar:close` (or archiving, in a desktop-app worktree) |
+| `/lodestar:insights` | prints this task's local metrics digest (readable part, then JSON), to paste to the maintainer or keep in the PR description |
+| `/lodestar:close` | closes the task: deletes the working folder when it is marked done with nothing left to settle; otherwise checks compliance, proposes what to keep, sorts the backlog and marks it done, for the next `/lodestar:close` (or archiving, in a desktop-app worktree). Both runs show the insights digest |
 
 In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<version>/intent-mode/intent.py` (the session-start text shows the exact path):
 
 | Command | What it does |
 |---|---|
-| `python3 <script> check` | runs each distinct `verify` command once and checks the verdict; exit 0 = done |
+| `python3 <script> check` | runs each distinct `verify` (or `## Checks`) command once, checks the flow's other done conditions and the verdict, and ends with the stage list; exit 0 = done |
 | `python3 <script> status` | shows the branch, the working folder and whether the intent is approved |
 | `python3 <script> lint` | quality of the intent; exit 1 on a placeholder |
 | `python3 <script> approve` | approves an intent you edited yourself (type `YES`; refused to Claude) |
+| `python3 <script> mutants <test-file>` | behaviour flow: mutation report for one mapped test file (see [Mutation reports](#mutation-reports-mutants)); exit 1 when the file isn't mapped, the baseline is broken or the run fails |
+| `python3 <script> insights` | the insights digest, as `/lodestar:insights` shows it; always exits 0 |
 | `python3 <script> close` | refuses uncommitted work, reruns the whole check, deletes the working folder, then says how to remove the task branch (type `YES`, or `--yes` where nobody can type; refused to Claude through its shell). `--if-finished` (what `/lodestar:close` runs): closes only a task marked done, reuses `check`'s stored result, and exits 0 with "Not closed" and the reason when it doesn't close |
+
+`check`'s stage list, one line per stage, just above the verdict line: `[done]`, `[pending]` or `[failing]`, then the stage and a count. Behaviour flow: draft, Example Mapping (informative), approval, tests, reviews (`4/6 files accepted`), mutants, checks, trace (M, L), evaluator. Criteria flow: approval, checks, trace, evaluator.
+
+`evals/compare_insights.py` (in a clone) merges several digests and prints median and mean per flow: approvals, restarts, review rounds, tokens, time to done, reviewer agreement per model pair.
+
+## Agents
+
+| Agent | Model | Writes |
+|---|---|---|
+| `intent-evaluator` | the session's | `eval.md` (both flows) |
+| `intent-implementer` | the session's | code and tests for the behaviours or criteria it is given, and `test-map.json` entries; never reviews |
+| `example-mapper` | `sonnet`, fixed | `mapping.md` (behaviour flow) |
+| `test-reviewer-haiku`, `test-reviewer-sonnet`, `test-reviewer-opus` | `haiku`, `sonnet`, `opus`, fixed | `reviews/<model>/` (behaviour flow) |
+
+Launching an agent whose model is fixed with another `model` (a full id or `inherit` included) through the Agent or Task tool is refused; launching it without one is allowed.
+
+## Hooks
+
+| Event | What Lodestar does |
+|---|---|
+| `SessionStart` | injects the method, the intent in force and where the task stands |
+| `UserPromptSubmit` | recalls the intent's state |
+| `PreToolUse` (edit tools, Bash) | refuses code before approval, asks for approval of the source of truth, guards the kit's files |
+| `PreToolUse` (`Agent`, `Task`) | refuses a fixed-model agent launched with another model |
+| `PostToolUse` | records approvals, seals verdicts, mappings and reviews, records agent runs in the metrics |
+| `SubagentStart` | gives the subagent the flow, the approved behaviours (or criteria) and the open done conditions as `additionalContext` |
+| `Notification` (`permission_prompt`, `idle_prompt`, `agent_needs_input`) | a desktop notification through `terminalSequence` (OSC 777), preceded by the terminal bell only when the `bell` option is on |
+| `Stop` | runs the check and holds the session until it is green, or hands back to you |
+
+Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done conditions`). A refusal or hand-back also gives you a one-line `systemMessage`; a held Stop gives it as the first line of its feedback.
+
+## Plugin options
+
+| Option | Default | Effect |
+|---|---|---|
+| `bell` | off | also rings the terminal bell with each desktop notification (a session needs you, or was handed back to you). A plugin `userConfig` option: Claude Code asks for it when the plugin is enabled and passes it to the hooks as `CLAUDE_PLUGIN_OPTION_BELL` |
+
+## Status line (optional)
+
+`bin/lodestar-statusline` prints one line: flow, size and the next blocking condition (`behaviours · L · reviews: 4/6 files accepted`), read from the last check kept in `.check-cache` (it never runs one, so it can be stale until the next Stop or `check`). A plugin can't set your status line: add it to `~/.claude/settings.json` yourself, with the plugin's real folder:
+
+```json
+{"statusLine": {"type": "command", "command": "~/.claude/plugins/cache/lodestar/lodestar/<version>/bin/lodestar-statusline"}}
+```
 
 ## Disable
 
@@ -53,18 +100,108 @@ In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<ver
 | `INTENT_MAX_BLOCKS` | 5 | restarts by the Stop hook, with no code change, before handing back to you |
 | `INTENT_MAX_TOTAL` | 4 × `INTENT_MAX_BLOCKS` | restarts in total since your last message, before handing back to you |
 | `INTENT_TEST_TIMEOUT` | 900 | max seconds per `verify` command |
+| `INTENT_MUTANT_TIMEOUT` | 60 | max seconds per mutant run (the unmutated baseline gets 5 times as long); a mutant past it counts as killed |
+| `INTENT_MUTANT_MAX` | 30 | max mutants per target function |
 | `INTENT_DEDUPE` | on | `off`: a copy of the kit that isn't the installed plugin answers every delivery, even the same event twice |
 
 ## Files in `.claude/work/<branch>/`
 
 | File | Written by |
 |---|---|
-| `INTENT.md`, `criteria.json` | Claude, through approval prompts (or you) |
-| `PROGRESS.md`, `BACKLOG.md`, `needs-human`, `trace.md` (medium and large tasks) | Claude |
+| `INTENT.md` (both flows), `criteria.json` (criteria flow) | Claude, through approval prompts (or you) |
+| `PROGRESS.md`, `BACKLOG.md`, `needs-human`, `trace.md` (medium and large tasks), `draft.md`, `test-map.json` | Claude |
+| `insights-notes.md` | you or Claude: your remarks (a false alarm, a useless question), included in the digest |
 | `eval.md` | the `intent-evaluator` agent only |
-| `.lock.json` (approved fingerprints), `.eval-seal`, `.sessions/` (sessions working on the task, restart counts), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the Stop hook's last check and the inputs it saw), `.hooks.log` (what the hooks decided) | Lodestar only |
+| `mapping.md` | the `example-mapper` agent only |
+| `reviews/<model>/<key>.md` | the matching `test-reviewer-<model>` agent only |
+| `.lock.json` (approved fingerprints), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (each review's fingerprints), `.mutants/` (mutation reports), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check and the inputs it saw), `.hooks.log` (what the hooks decided) | Lodestar only |
 
-## `criteria.json` format
+## `INTENT.md` format (behaviour flow)
+
+```markdown
+# Intent: rate limiting
+
+Flow: behaviours
+Size: M
+Status: active
+Spec: specs/004-rate-limit/spec.md
+
+## Goal
+…
+## Behaviours
+- B1: Given a key under its limit, when it calls the API, then the call succeeds
+- B2 (critical): Given a key over its limit, when it calls the API, then it gets 429 with Retry-After
+## Checks
+- `python3 -m pytest`
+## Clarifications
+…
+```
+
+- Header lines come before the first `##` heading. `Flow: behaviours` selects the flow (a `## Behaviours` section with no `criteria.json` does too; `Flow: criteria`, or a `criteria.json`, selects the criteria flow; `Flow: behaviours` with a `criteria.json` fails `check`). `Size` is required (`S`, `M` or `L`, as in `criteria.json`). `Status` is `active` (the default) or `done`; changing it alone asks for approval but keeps the verdict. `Spec` only in repositories that keep specs.
+- `## Behaviours`: one list item per behaviour, `- B<n>: …` or `- B<n> (critical): …`, ids unique. A missing or empty section, a malformed item or a duplicate id blocks the finish. Lint warns when an item doesn't read as Given…, when…, then….
+- `## Checks`: list items with commands in backticks; each must exit 0 (they run as `K1`, `K2`… in `check`). Lint warns when there is none.
+- The other sections are as in the criteria flow: Goal, Context, Imposed design, Out of scope, Edge cases, Clarifications, Decisions.
+
+## `test-map.json` format
+
+```json
+{
+  "tests/test_rate.py": {"behaviours": ["B1", "B2"], "command": "python3 -m pytest tests/test_rate.py",
+                         "targets": {"B2": "app/rate.py::Limiter.allow"}},
+  "tests/conftest.py": {"supporting": true}
+}
+```
+
+- Keys are test file paths relative to the repository. Each entry: `behaviours` (ids the file covers, each named in the file itself), `command` (runs the file; needed by `mutants`), `targets` (for each critical behaviour, the code under test as `path::function`; `function` may be `Class.method`), `supporting` (`true` for a helper or fixture that claims no behaviour: still reviewed).
+- `check` fails, naming each, on: a behaviour no file covers; a listed file missing; a file lacking an id it claims; an id `INTENT.md` doesn't have; an entry with no behaviour that isn't `supporting`; a critical behaviour with no target, or a target that doesn't exist; an unreadable or invalid map. A non-Python target is noted (no mutation), not failed.
+- Every test file added or changed since the branch left its base (`test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`, or under `tests/`, `test/`, `__tests__/`) must be in the map. A deleted test file is named in `check`'s output for the evaluator to judge.
+
+## Reviews (`reviews/`)
+
+`reviews/<model>/<key>.md`, where `<key>` is the test path with `%` replaced by `%25`, then `/` by `%2F` (`tests/test_rate.py` → `tests%2Ftest_rate.py`):
+
+```
+VERDICT: ACCEPT
+- B1: covered — which test checks it and how
+- B2: not covered — why
+## Findings
+None.
+## Mutants
+- Limiter.allow#3: equivalent — the reason
+```
+
+The first line is `VERDICT: ACCEPT` or `VERDICT: REJECT`. A review counts only when its seal matches now: the review's own bytes, the test file's fingerprint, the text and critical flag of the behaviours it claims plus its map entry, and the mutation report (for a file claiming a critical Python behaviour, a review sealed before any report doesn't count). An edit elsewhere in `INTENT.md` voids nothing. 2 fresh ACCEPTs accept the file; 2 fresh REJECTs fail `check`, which names the reviews to read; anything else is pending.
+
+## Mutation reports (`.mutants/`)
+
+`intent.py mutants <test-file>` mutates each target function of the file's critical behaviours with a Python target, using the standard library's `ast` (comparison, boolean, arithmetic and unary operators, constants, `min`/`max`, dropped method calls, slices, `return None`; at most `INTENT_MUTANT_MAX` per target, sampled evenly; ids are `function#n`). It runs the map's `command` first on unmutated code, then once per mutant, each time in a fresh temporary copy of the repository's tracked and untracked files (no `.git`, no working folder), never in the working tree. The report, `.mutants/<key>.json`, is written whole once complete:
+
+```json
+{"test": "tests/test_rate.py", "command": "…", "complete": true, "baseline": "ok",
+ "targets": {"app/rate.py::Limiter.allow": {"behaviours": ["B2"], "source": "<sha256>", "mutants": 12}},
+ "mutants": [{"id": "Limiter.allow#0", "target": "app/rate.py::Limiter.allow", "description": "Lt->LtE", "result": "killed"}]}
+```
+
+`result` is `killed`, `survived` or `timeout` (counted as killed). `baseline: broken` means the command already fails on unmutated code: no mutant runs, and `check` notes it. The report has no time stamp, so rerunning on unchanged code gives the same bytes and keeps the reviews sealed against it; changing the code under test later doesn't void an acceptance. A survivor never blocks by itself: it is evidence for the reviewers.
+
+## Metrics (`.metrics.jsonl`)
+
+One JSON line per event, appended by the hooks and commands, kept in the working folder (deleted with it) and never sent anywhere. Each line has `t` (UTC time), `event`, `flow` (`behaviours`, `criteria`, `conflict` or `none`), `session` (a hash of the session id, `null` for a command), plus:
+
+| Event | Fields |
+|---|---|
+| `approval` | `file`, `requirements_changed`, `size` |
+| `stop` | `outcome` (`allowed`, `held`, `handed_back`), `reason`, `restart`, `total` |
+| `check` | `ok`, `failing` (✗ lines), `how` (`ran`, `reused`), `seconds` |
+| `review` | `model`, `file`, `verdict`, `behaviours` (`covered` or `not covered` per id), `mutants_judged`, `round`, `fingerprint` |
+| `mapping` | `behaviours`, `questions`, `ambiguities`, `edge_cases` |
+| `mutants` | `file`, `total`, `killed`, `survived`, `timeout`, `baseline` |
+| `evaluator` | `verdict` |
+| `agent` | `agent`, and when Claude Code reports them: `tokens`, `duration_ms`, `input_tokens`, `output_tokens` |
+
+A recording error is noted in `.hooks.log` and never blocks. `insights` skips bad lines and says how many. The digest shows repository-relative paths only, with home paths and email addresses scrubbed, and includes `insights-notes.md`.
+
+## `criteria.json` format (criteria flow)
 
 ```json
 {

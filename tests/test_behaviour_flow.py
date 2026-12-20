@@ -2552,5 +2552,81 @@ def ast_dump_of(source, name):
     return next(ast.dump(n) for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == name)
 
 
+class Docs(unittest.TestCase):
+    """C16: the method, the agents and the docs describe both flows, the metrics and their limits."""
+
+    @staticmethod
+    def text(*parts):
+        return ROOT.joinpath(*parts).read_text()
+
+    def test_method_mentions_flow_behaviours_default(self):
+        method = self.text("intent-mode", "METHOD.md")
+        for needed in ("Flow: behaviours", "Flow: criteria", "by default", "Size:", "Status:", "Spec:",
+                       "## Behaviours", "(critical)", "## Checks", "draft.md", "example-mapper", "AskUserQuestion",
+                       "up to 4", "## Clarifications", "test-map.json", "supporting", "path.py::function",
+                       "every changed test file", "mutants", "test-reviewer-haiku", "without a model override",
+                       "task list", "insights-notes.md", "digest", "{WORK}", "{SCRIPT}"):
+            self.assertIn(needed, method, needed)
+        # Placeholders are filled in the injected text: none is left for the session to read.
+        out = BRepo().hook("session-start", {"source": "startup"}).stdout
+        self.assertIn("Flow: behaviours", out)
+        self.assertNotIn("{WORK}", out)
+        self.assertNotIn("{SCRIPT}", out)
+
+    def test_limitations_names_each_limit(self):
+        limits = self.text("docs", "limitations.md")
+        for limit, needed in [("reviewer recall", "92.7%"), ("reviewer recall", "92.3%"),
+                              ("false alarms", "1.7"), ("false alarms", "2.8%"),
+                              ("measured in the research", "not on your code"),
+                              ("model override", "only through the Agent/Task tool"),
+                              ("metrics", "can't measure recall"),
+                              ("mutation", "Python only"), ("mutation", "equivalent mutants"),
+                              ("mutation", "without `.git`"),
+                              ("Example Mapping", "soft gate"),
+                              ("default", "enlarged E3"), ("default", "2026-12-20"),
+                              ("held Stop", "first line of the hook's feedback"),
+                              ("status line", "can't install the status line"),
+                              ("test guard", "name and folder patterns")]:
+            self.assertIn(needed, limits, f"{limit}: {needed}")
+
+    def test_reference_documents_new_files(self):
+        ref = self.text("docs", "reference.md")
+        for needed in ("test-map.json", "reviews/", ".mutants", ".metrics.jsonl", "insights", "insights-notes.md",
+                       "mutants <test-file>", "/lodestar:insights", "SubagentStart", "Notification",
+                       "mapping.md", "draft.md", ".review-seals.json", "bin/lodestar-statusline", "`supporting`",
+                       "VERDICT: ACCEPT", "Flow: behaviours"):
+            self.assertIn(needed, ref, needed)
+
+    def test_hook_messages_name_the_flows_files(self):
+        def reason(r):
+            res = r.hook("pre-tool", r.edit("app.py", "Write"))
+            return json.loads(res.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        b = BRepo()
+        b.write_behaviours(cover=False)   # written, not approved
+        self.assertIn("INTENT.md", reason(b))
+        self.assertNotIn("criteria.json", reason(b))
+        self.assertNotIn("criteria.json", b.hook("prompt", {"prompt": "hello"}).stdout)
+        c = BRepo()
+        c.write_intent()                  # criteria flow, not approved
+        self.assertIn("INTENT.md and criteria.json", reason(c))
+        self.assertIn("INTENT.md and criteria.json", c.hook("prompt", {"prompt": "hello"}).stdout)
+        none = BRepo()                    # no intent yet: the default flow is named
+        self.assertIn("behaviour flow by default", reason(none))
+
+    def test_agents_work_in_both_flows(self):
+        evaluator = self.text("agents", "intent-evaluator.md")
+        for needed in ("## Behaviours", "criteria.json", "test-map.json", "reviews/", "claims",
+                       "deleted test file"):
+            self.assertIn(needed, evaluator, needed)
+        implementer = self.text("agents", "intent-implementer.md")
+        for needed in ("behaviours", "criteria", "test-map.json", "never write"):
+            self.assertIn(needed, implementer, needed)
+        for doc in ("README.md", "docs/guide.md"):
+            text = self.text(doc)
+            for needed in ("Flow: criteria", "/lodestar:insights", "statusLine", "bin/lodestar-statusline", "bell",
+                           "mutants"):
+                self.assertIn(needed, text, f"{doc}: {needed}")
+
+
 if __name__ == "__main__":
     unittest.main()

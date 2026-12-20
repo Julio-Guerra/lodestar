@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Intent mode: one source of truth per branch, always enforced.
 
-Called by Claude Code hooks (session-start, prompt, pre-tool, post-tool, stop)
-and by hand (check, status, lint, approve, close). Inactive outside a git repository,
+Called by Claude Code hooks (session-start, prompt, pre-tool, post-tool, subagent-start, notification, stop)
+and by hand (check, status, lint, approve, close, mutants, insights). Inactive outside a git repository,
 when INTENT_MODE=off, or when the file .claude/work/OFF exists in the repository.
 
 Working files (ignored by git via .git/info/exclude):
-  <repo>/.claude/work/<branch>/INTENT.md      intent in prose (approved by the human)
-  <repo>/.claude/work/<branch>/criteria.json  verifiable criteria (approved by the human)
+  <repo>/.claude/work/<branch>/INTENT.md      intent in prose (approved by the human); in the behaviour flow,
+                                              also its behaviours and checks (behaviours.py reads it)
+  <repo>/.claude/work/<branch>/criteria.json  verifiable criteria (approved by the human; criteria flow only)
+  <repo>/.claude/work/<branch>/test-map.json  test file -> behaviours, command, targets (behaviour flow)
+  <repo>/.claude/work/<branch>/reviews/       the test reviewers' verdicts (behaviour flow)
   <repo>/.claude/work/<branch>/PROGRESS.md    handoff log
   <repo>/.claude/work/<branch>/BACKLOG.md     out-of-scope ideas
   <repo>/.claude/work/<branch>/eval.md        independent evaluator's verdict
@@ -1364,8 +1367,23 @@ def hook_prompt(ctx, data):
     # a question-and-answer turn must not be blocked by Stop.
     print(f"[Intent mode] Branch \"{ctx.branch}\", intent: {state_summary(ctx)}. "
           f"If this message adds, removes or changes a requirement, first update "
-          f"{ctx.rel(ctx.work)}/INTENT.md and criteria.json (the human will approve) before coding. "
+          f"{intent_files(ctx)} (the human will approve) before coding. "
           f"Otherwise, keep working from the version in force.")
+
+
+def intent_files(ctx):
+    """The files the human approves for this branch's task, for hook messages: INTENT.md and criteria.json in
+    the criteria flow; INTENT.md alone in the behaviour flow, which new tasks use by default."""
+    work = ctx.rel(ctx.work)
+    try:
+        flow = ctx.flow()
+    except Exception:
+        flow = "none"
+    if flow in ("criteria", "conflict"):
+        return f"{work}/INTENT.md and criteria.json"
+    if flow == "behaviours":
+        return f"{work}/INTENT.md"
+    return f"{work}/INTENT.md (behaviour flow by default; criteria.json too only in the criteria flow)"
 
 
 def one_line(text, limit=120):
@@ -1740,8 +1758,8 @@ def hook_pre_tool(ctx, data):
             return
         ctx.log(f"deny code-before-approval {ctx.rel(Path(path).resolve())}")
         decide("deny", "Intent mode: " + "; ".join(ctx.lock_problems()) + ". Before changing any code, "
-               f"write {ctx.rel(ctx.work)}/INTENT.md and criteria.json (format in the intent mode "
-               "instructions) and get them approved by the human.")
+               f"write {intent_files(ctx)} (format in the intent mode instructions) and get the human's "
+               "approval.")
 
 
 def pre_bash(ctx, data):
