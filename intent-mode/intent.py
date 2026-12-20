@@ -37,8 +37,9 @@ KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-c
 KIT_DIRS = (".mutants",)   # kit-only folders in the working folder: every file under them is the kit's
 SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md", "mapping.md")
 # Free working-folder files: editing them is not a code change (Stop doesn't start holding the session for it).
-FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human", "draft.md", "test-map.json", "insights-notes.md",
-              "trace.md", "PLAN.md")
+# test-map.json is deliberately absent: "done" depends on it, so editing it counts as a change for the task
+# (Stop holds the session) and shell writes to it are refused, like trace.md; the edit tools still write it freely.
+FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human", "draft.md", "insights-notes.md")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*([^\s;&|<>]+)")
 WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
                        r"\btruncate\b|\bdd\b|\bln\b|\btouch\b|\binstall\b|\bchmod\b|open\(|\.write|unlink|"

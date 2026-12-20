@@ -594,7 +594,7 @@ class ExampleMapping(unittest.TestCase):
 
 
 class FreeFiles(unittest.TestCase):
-    NAMES = ("draft.md", "test-map.json", "insights-notes.md", "trace.md", "PLAN.md")
+    NAMES = ("draft.md", "insights-notes.md")
 
     def test_editing_new_free_files_is_not_a_change(self):
         a, b = {"session_id": "session-A"}, {"session_id": "session-B"}
@@ -614,6 +614,39 @@ class FreeFiles(unittest.TestCase):
         r.hook("post-tool", dict(r.edit("calc.py", "Write"), **b))
         self.assertEqual(r.hook("stop", b).returncode, 2)   # a code change still holds it
         self.assertEqual(r.hook("stop", b).returncode, 2)   # and it stays held
+
+    def test_trace_and_plan_edits_hold_session_criteria_flow(self):
+        """trace.md and PLAN.md were never free: in the criteria flow an edit to either still holds the
+        session, and the shell guard still refuses writes to them."""
+        for name in ("trace.md", "PLAN.md"):
+            with self.subTest(name=name):
+                sid = {"session_id": "session-" + name}
+                r = Repo()
+                r.write_intent(verify="false"); r.approve()
+                # another session's change starts tracking: Stop now holds only sessions that changed something
+                r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), session_id="session-other"))
+                (r.work / name).write_text("- C1: add\n")
+                r.hook("post-tool", dict(r.edit(f".claude/work/main/{name}", "Write"), **sid))
+                self.assertEqual(r.hook("stop", sid).returncode, 2)   # held, as before the behaviour flow
+                self.assertEqual(r.hook("stop", sid).returncode, 2)   # and it stays held
+                shell = {"tool_name": "Bash", "tool_input": {"command": f"cp /dev/null .claude/work/main/{name}"}}
+                self.assertEqual(r.decision(r.hook("pre-tool", shell)), "deny")
+
+    def test_test_map_edit_holds_session(self):
+        """test-map.json is what "done" depends on: editing only it holds the session while check fails,
+        yet the edit tools still write it without an approval prompt."""
+        sid = {"session_id": "session-map"}
+        r = BRepo()
+        r.write_behaviours(checks=("false",)); r.approve()
+        # another session's change starts tracking: Stop now holds only sessions that changed something
+        r.hook("post-tool", dict(r.edit(".claude/work/main/INTENT.md", "Write"), session_id="session-other"))
+        pre = r.hook("pre-tool", r.edit(".claude/work/main/test-map.json", "Write"))
+        self.assertNotIn(r.decision(pre), ("deny", "ask"))
+        r.write_map(json.loads((r.work / "test-map.json").read_text()))
+        r.hook("post-tool", dict(r.edit(".claude/work/main/test-map.json", "Write"), **sid))
+        self.assertEqual(r.cli("check").returncode, 1)
+        self.assertEqual(r.hook("stop", sid).returncode, 2)   # held
+        self.assertEqual(r.hook("stop", sid).returncode, 2)   # and it stays held
 
 
 B10 = "- B10: Given ten numbers, when they are added, then their sum is returned"
