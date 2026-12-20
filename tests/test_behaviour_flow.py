@@ -1610,6 +1610,302 @@ class DoneAndStop(unittest.TestCase):
             self.assertIn(name, body, name)
 
 
+SID = {"session_id": "raw-session-id-42"}
+
+
+def events(r, name=None):
+    """The parsed lines of the working folder's .metrics.jsonl (all, or only events called `name`)."""
+    path = r.work / ".metrics.jsonl"
+    lines = path.read_text().splitlines() if path.is_file() else []
+    out = [json.loads(l) for l in lines]
+    return [e for e in out if name is None or e["event"] == name]
+
+
+def normalised(res, r, kit=None):
+    """A hook or CLI result with what legitimately differs between two runs (the repository's and the kit's paths,
+    timings) blanked."""
+    def clean(s):
+        if kit is not None:
+            for p in (str(Path(kit).resolve()), str(kit)):
+                s = s.replace(p, "<kit>")
+        for p in (str(r.path.resolve()), str(r.path)):
+            s = s.replace(p, "<repo>")
+        return re.sub(r"\d+(\.\d+)? s\b", "<n> s", s)
+    return res.returncode, clean(res.stdout), clean(res.stderr)
+
+
+class Metrics(unittest.TestCase):
+    """§9 / C14: both flows append local metrics to .metrics.jsonl in the working folder, and recording never
+    changes a decision."""
+
+    def assert_common(self, e, flow):
+        self.assertRegex(e["t"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|\+00:00)$")
+        self.assertEqual(e["flow"], flow)
+        self.assertIn("session", e)
+
+    def assert_clean(self, r):
+        """No absolute path, and never the raw session id."""
+        text = (r.work / ".metrics.jsonl").read_text()
+        for p in (str(r.path.resolve()), str(r.path), str(Path.home())):
+            self.assertNotIn(p, text)
+        self.assertNotIn(SID["session_id"], text)
+
+    def test_criteria_flow_records_approval_check_stop(self):
+        r = Repo()
+        r.write_intent(verify="false"); r.approve()
+        r.hook("post-tool", dict(r.edit("calc.py"), **SID))   # this session changed something: it is held
+        self.assertEqual(r.hook("stop", SID).returncode, 2)
+        self.assertEqual(r.hook("stop", SID).returncode, 2)   # unchanged: the check is reused
+        self.assertEqual(r.cli("check").returncode, 1)
+        (approval,) = events(r, "approval")
+        self.assert_common(approval, "criteria")
+        self.assertEqual(approval["file"], ".claude/work/main/INTENT.md")
+        self.assertIs(approval["requirements_changed"], True)
+        checks = events(r, "check")
+        self.assertEqual([c["how"] for c in checks], ["ran", "reused", "ran"])
+        for c in checks:
+            self.assert_common(c, "criteria")
+            self.assertIs(c["ok"], False)
+            self.assertEqual(c["failing"], 2)   # ✗ C1 and ✗ no verdict from the evaluator
+            self.assertIsInstance(c["seconds"], (int, float))
+        stops = events(r, "stop")
+        self.assertEqual([(s["outcome"], s["restart"], s["total"]) for s in stops], [("held", 1, 1), ("held", 2, 2)])
+        self.assertRegex(stops[0]["session"], r"^[0-9a-f]{16}$")
+        self.assertIsNone(checks[2]["session"])   # the CLI has no session
+        self.assert_clean(r)
+        # a second approval that changes only the status: requirements unchanged
+        r.write_intent(verify="false", status="done")
+        r.hook("post-tool", r.edit(".claude/work/main/criteria.json"))
+        self.assertIs(events(r, "approval")[-1]["requirements_changed"], False)
+        self.assertEqual(events(r, "approval")[-1]["file"], ".claude/work/main/criteria.json")
+        self.assertEqual(r.hook("stop", SID).returncode, 0)
+        last = events(r, "stop")[-1]
+        self.assertEqual((last["outcome"], last["reason"]), ("allowed", "task done"))
+
+    def test_hand_back_recorded(self):
+        r = Repo()
+        r.write_intent(verify="false"); r.approve()
+        r.hook("post-tool", dict(r.edit("calc.py"), **SID))
+        env = {"INTENT_MAX_BLOCKS": "1"}
+        self.assertEqual(r.hook("stop", SID, env=env).returncode, 2)
+        self.assertEqual(r.hook("stop", SID, env=env).returncode, 0)   # handed back
+        self.assertTrue((r.work / "needs-human").exists())
+        held, back = events(r, "stop")[-2:]
+        self.assertEqual(held["outcome"], "held")
+        self.assertEqual((back["outcome"], back["restart"], back["total"]), ("handed_back", 2, 2))
+        self.assertIn("restarts", back["reason"])
+
+    def test_behaviour_flow_records_review_verdicts_per_model_and_behaviour(self):
+        r = BRepo()
+        r.write_behaviours(behaviours=(B1, B2.replace(" (critical)", ""))); r.approve()
+        rel = "tests/test_behaviours.py"
+
+        def review(model, verdict, b2):
+            name = f"reviews/{model}/{key_of(rel)}.md"
+            payload = dict(r.edit(r.rel_work(name), "Write"), agent_type=f"test-reviewer-{model}", **SID)
+            f = r.work / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"VERDICT: {verdict}\n- B1: covered — test_add checks it\n- B2: {b2} — why\n\n"
+                         "## Findings\nNone.\n\n## Mutants\n- m1: missing test — no zero case\n"
+                         "- m2: equivalent — same result\n- m3: equivalent — dead branch\n")
+            r.hook("post-tool", payload)
+        review("haiku", "ACCEPT", "covered")
+        review("sonnet", "REJECT", "not covered")
+        review("haiku", "ACCEPT", "covered")
+        got = events(r, "review")
+        self.assertEqual([(e["model"], e["verdict"], e["round"]) for e in got],
+                         [("haiku", "ACCEPT", 1), ("sonnet", "REJECT", 1), ("haiku", "ACCEPT", 2)])
+        for e in got:
+            self.assert_common(e, "behaviours")
+            self.assertEqual(e["file"], rel)
+            self.assertEqual(e["mutants_judged"], {"missing test": 1, "equivalent": 2})
+        self.assertEqual(got[0]["behaviours"], {"B1": "covered", "B2": "covered"})
+        self.assertEqual(got[1]["behaviours"], {"B1": "covered", "B2": "not covered"})
+        r.eval_pass()
+        (ev,) = events(r, "evaluator")
+        self.assert_common(ev, "behaviours")
+        self.assertEqual(ev["verdict"], "PASS")
+        self.assert_clean(r)
+
+    def test_mutants_run_recorded(self):
+        r = Mutation().setup()
+        res = r.mutants(TEST_M)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        report = json.loads((r.work / ".mutants" / (key_of(TEST_M) + ".json")).read_text())
+        (e,) = events(r, "mutants")
+        self.assert_common(e, "behaviours")
+        results = [m["result"] for m in report["mutants"]]
+        self.assertEqual(e["file"], TEST_M)
+        self.assertEqual(e["baseline"], "ok")
+        self.assertEqual(e["total"], len(results))
+        self.assertEqual(e["survived"], results.count("survived"))
+        self.assertEqual(e["timeout"], results.count("timeout"))
+        self.assertEqual(e["killed"], len(results) - results.count("survived"))
+        self.assertGreater(e["survived"], 0)
+
+    def test_mapping_question_count_recorded(self):
+        r = BRepo()
+        r.work.mkdir(parents=True)
+        (r.work / "draft.md").write_text("# Draft\n\n## Behaviours\n" + B1 + "\n" + B2 + "\n")
+        mapping = ("- [B1] edge case: what about overflow?\n- [B1] ambiguity: which sum?\n"
+                   "- [B2] question: is zero negative?\n- [B2] edge case: very large numbers?\n")
+        payload = dict(r.edit(".claude/work/main/mapping.md", "Write"), agent_type="example-mapper")
+        (r.work / "mapping.md").write_text(mapping)
+        r.hook("post-tool", payload)
+        (e,) = events(r, "mapping")
+        self.assertEqual((e["behaviours"], e["questions"], e["ambiguities"], e["edge_cases"]), (2, 4, 1, 2))
+
+    def test_agent_tokens_recorded_when_given(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve()
+        given = {"totalTokens": 1234, "totalDurationMs": 5678, "usage": {"input_tokens": 10, "output_tokens": 20}}
+        for response in (given, {"usage": {"output_tokens": 7}}, None, "a string", {"totalTokens": "many"}):
+            payload = dict(agent_call("lodestar:test-reviewer-haiku"), **SID)
+            if response is not None:
+                payload["tool_response"] = response
+            res = r.hook("post-tool", payload)
+            self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
+        got = events(r, "agent")
+        self.assertEqual(len(got), 5)
+        for e in got:
+            self.assert_common(e, "behaviours")
+            self.assertEqual(e["agent"], "lodestar:test-reviewer-haiku")
+        self.assertEqual({k: got[0][k] for k in ("tokens", "duration_ms", "input_tokens", "output_tokens")},
+                         {"tokens": 1234, "duration_ms": 5678, "input_tokens": 10, "output_tokens": 20})
+        self.assertEqual(got[1]["output_tokens"], 7)
+        for e in got[1:]:   # nothing invented: absent or non-numeric values are left out
+            self.assertFalse({"tokens", "duration_ms", "input_tokens"} & set(e), e)
+        self.assertFalse((r.work / ".sessions").exists())   # launching an agent is still not a change
+
+    def test_metrics_only_in_working_folder(self):
+        r = Repo()
+        r.write_intent(verify="false"); r.approve()
+
+        def outside():
+            return sorted(str(p.relative_to(r.path)) for p in r.path.rglob("*")
+                          if ".git" not in p.relative_to(r.path).parts[:1]
+                          and not str(p.relative_to(r.path)).startswith(".claude/work"))
+        status = run(["git", "status", "--porcelain", "--untracked-files=all"], r.path).stdout
+        before = outside()
+        r.hook("post-tool", dict(r.edit("calc.py"), **SID))
+        r.hook("stop", SID); r.cli("check"); r.eval_pass()
+        r.hook("post-tool", dict(agent_call("general-purpose"), tool_response={"totalTokens": 3}, **SID))
+        self.assertEqual(run(["git", "status", "--porcelain", "--untracked-files=all"], r.path).stdout, status)
+        self.assertEqual(outside(), before)
+        self.assertTrue(events(r))
+        self.assertEqual([p for p in r.path.rglob(".metrics.jsonl")], [r.work / ".metrics.jsonl"])
+
+    def test_record_never_creates_the_working_folder_nor_raises(self):
+        metrics = intent_module("metrics")
+        r = Repo()
+        self.assertIsNone(metrics.record(r.work, "check", ok=True))
+        self.assertFalse(r.work.exists())
+        r.work.mkdir(parents=True)
+        metrics.record(r.work, "check", ok=True, odd=object())   # not JSON-serialisable: swallowed
+        (r.work / ".metrics.jsonl").mkdir()
+        metrics.record(r.work, "check", ok=True)                 # can't be opened: swallowed
+        metrics.record(None, "check")
+
+    def test_unwritable_metrics_never_blocks(self):
+        """With .metrics.jsonl a directory, every hook and command answers exactly as with a writable one."""
+        def scenario(broken):
+            out = []
+            r = BRepo()
+            r.write_intent(verify="false")
+            if broken:
+                (r.work / ".metrics.jsonl").mkdir()
+            out.append(r.approve())
+            out.append(r.hook("pre-tool", dict(r.edit("calc.py"), **SID)))
+            out.append(r.hook("post-tool", dict(r.edit("calc.py"), **SID)))
+            out.append(r.hook("pre-tool", r.edit(".claude/work/main/eval.md", "Write")))
+            out.append(r.hook("stop", SID))
+            out.append(r.hook("stop", SID))
+            out.append(r.cli("check"))
+            out.append(r.hook("post-tool", dict(agent_call("general-purpose"), tool_response={"totalTokens": 3})))
+            r.eval_pass()
+            out.append(r.hook("stop", SID))
+            # the behaviour flow: a sealed review and a mapping
+            b = BRepo()
+            b.write_behaviours()
+            if broken:
+                (b.work / ".metrics.jsonl").mkdir()
+            out.append(b.approve())
+            b.review("tests/test_behaviours.py", "haiku")
+            (b.work / "draft.md").write_text("## Behaviours\n" + B1 + "\n")
+            (b.work / "mapping.md").write_text("- [B1] question: why?\n")
+            out.append(b.hook("post-tool", dict(b.edit(".claude/work/main/mapping.md", "Write"),
+                                                agent_type="example-mapper")))
+            out.append(b.check())
+            out.append(b.hook("stop", SID))
+            self.assertEqual((b.work / ".metrics.jsonl").is_dir(), broken)
+            self.assertTrue((b.work / ".review-seals.json").exists())
+            self.assertTrue((b.work / ".mapping-seal").exists())
+            return [normalised(res, r if i < 9 else b) for i, res in enumerate(out)]
+        self.assertEqual(scenario(True), scenario(False))
+
+    def test_missing_or_broken_metrics_module_never_blocks(self):
+        """A kit copy whose metrics.py is missing or crashes at import answers like the full kit, in both flows."""
+        import shutil, tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+
+        def kit(variant):
+            k = Path(tmp.name) / variant
+            shutil.copytree(ROOT / "intent-mode", k, ignore=shutil.ignore_patterns("__pycache__"))
+            if variant == "missing":
+                (k / "metrics.py").unlink()
+            elif variant == "broken":
+                (k / "metrics.py").write_text("raise SystemExit(3)\n")
+            return k / "intent.py"
+
+        def scenario(script):
+            def hook(r, sub, payload=None):
+                data = dict({"cwd": str(r.path)}, **(payload or {}))
+                return run([sys.executable, str(script), sub], r.path, json.dumps(data))
+            out = []
+            r = BRepo()
+            r.write_intent(verify="false")
+            out.append(hook(r, "post-tool", r.edit(".claude/work/main/INTENT.md")))
+            out.append(hook(r, "post-tool", dict(r.edit("calc.py"), **SID)))
+            out.append(hook(r, "stop", SID))
+            out.append(run([sys.executable, str(script), "check"], r.path))
+            b = BRepo()
+            b.write_behaviours()
+            out.append(hook(b, "post-tool", b.edit(".claude/work/main/INTENT.md")))
+            out.append(hook(b, "post-tool", dict(agent_call("general-purpose"), tool_response={"totalTokens": 3})))
+            out.append(hook(b, "stop", SID))
+            out.append(run([sys.executable, str(script), "check"], b.path))
+            return [normalised(res, r if i < 4 else b, script.parent) for i, res in enumerate(out)]
+        full = scenario(kit("full"))
+        self.assertEqual(scenario(kit("missing")), full)
+        self.assertEqual(scenario(kit("broken")), full)
+
+    def test_concurrent_appends_whole_lines(self):
+        import subprocess
+        r = Repo()
+        r.work.mkdir(parents=True)
+        code = ("import importlib.util, sys\n"
+                "spec = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                "from pathlib import Path\n"
+                "for i in range(200):\n"
+                "    m.record(Path(sys.argv[2]), 'check', who=sys.argv[3], i=i, pad='x' * 3000)\n")
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(ROOT / "intent-mode" / "metrics.py"),
+                                   str(r.work), who]) for who in ("a", "b")]
+        for p in procs:
+            self.assertEqual(p.wait(), 0)
+        got = events(r)
+        self.assertEqual(len(got), 400)
+        for who in ("a", "b"):
+            self.assertEqual(sorted(e["i"] for e in got if e["who"] == who), list(range(200)))
+
+    def test_check_does_not_read_metrics(self):
+        """Metrics are not an input of check: check_key leaves them out, so recording never voids a cached result."""
+        src = (ROOT / "intent-mode" / "intent.py").read_text()
+        body = src[src.index("def check_key("):src.index("def guard_start(")]
+        self.assertNotIn("metrics", body)
+
+
 def ast_dump_of(source, name):
     """ast.dump of the top-level function `name` in source."""
     import ast

@@ -134,6 +134,34 @@ def kit_module(name):
     return _MODULES[name]
 
 
+def metric(ctx, data, event, **fields):
+    """Records one local metrics event (metrics.py) with the task's flow and the hook's hashed session. Telemetry
+    never changes a decision: a missing or broken module, or any error here, is swallowed (and logged)."""
+    try:
+        mod, why = kit_module("metrics")
+        if mod is None:
+            if not getattr(ctx, "_metrics_noted", False):
+                ctx._metrics_noted = True
+                ctx.log(f"metrics off: {why}")
+            return
+        mod.record(ctx.work, event, flow=ctx.flow(), session=session_key(data or {}), **fields)
+    except Exception as e:
+        try:
+            ctx.log(f"metrics not recorded ({event}): {type(e).__name__}: {e}")
+        except Exception:
+            pass
+
+
+def metrics_helper(name, *args):
+    """metrics.<name>(*args), or None when the module can't run or the reader fails: the event then has fewer
+    fields, never an error."""
+    try:
+        mod, _ = kit_module("metrics")
+        return getattr(mod, name)(*args) if mod is not None else None
+    except Exception:
+        return None
+
+
 def folder_name(branch):
     """The working folder's name for a branch: "feat/x" and "feat-x" must not share a folder."""
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch)
@@ -771,7 +799,7 @@ def write_mapping_seal(ctx):
                                             "mapping": hashlib.sha256(ctx.mapping.read_bytes()).hexdigest()}) + "\n")
 
 
-def seal_review_write(ctx, model, name):
+def seal_review_write(ctx, model, name, data=None):
     """A test reviewer just wrote reviews/<model>/<name>: seal it with the test file's, the claimed behaviours'
     and the mutation report's fingerprints. Whatever goes wrong leaves the review unsealed (it doesn't count) and
     is logged, never raised."""
@@ -792,6 +820,12 @@ def seal_review_write(ctx, model, name):
         intent = mod.parse_intent(read_or_none(ctx.intent) or "")
         why = mod.seal_review(ctx.root, ctx.work, intent, tmap, model, rel)
         ctx.log(f"review not sealed ({model}, {rel}): {why}" if why else f"review sealed: {model} {rel}")
+        if not why:
+            fields = metrics_helper("review_fields", read_or_none(ctx.work / REVIEWS_DIR / model / name) or "")
+            verdict, behaviours, judged = fields or (None, {}, {})
+            earlier = metrics_helper("count", ctx.work, "review", {"model": model, "file": rel}) or 0
+            metric(ctx, data, "review", model=model, file=rel, verdict=verdict, behaviours=behaviours,
+                   mutants_judged=judged, round=earlier + 1)
     except Exception as e:
         ctx.log(f"review not sealed: {type(e).__name__}: {e}")
 
@@ -852,8 +886,23 @@ def behaviour_problems(ctx, c):
         return [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], []
 
 
-def check(ctx, progress=None):
-    """Returns (done, report). `progress` (CLI only, never the hooks) is told what runs as it runs."""
+def check(ctx, progress=None, data=None):
+    """Returns (done, report), and records the result (metric "check", how "ran"). `progress` (CLI only, never the
+    hooks) is told what runs as it runs; `data` is the hook's input, for the metric's session."""
+    started = time.monotonic()
+    ok, report = run_check(ctx, progress)
+    metric_check(ctx, data, ok, report, "ran", time.monotonic() - started)
+    return ok, report
+
+
+def metric_check(ctx, data, ok, report, how, seconds):
+    """The "check" metric: the result, how many ✗ lines (a failed command's output, indented, doesn't count),
+    whether it ran or was reused, and how long it took."""
+    failing = sum(1 for l in report.splitlines() if l.startswith("✗") or l.startswith("  ✗ "))
+    metric(ctx, data, "check", ok=ok, failing=failing, how=how, seconds=round(seconds, 3))
+
+
+def run_check(ctx, progress=None):
     say = progress or (lambda msg: None)
     lines, ok = [], True
     probs = ctx.lock_problems()
@@ -1580,22 +1629,33 @@ def hook_post_tool(ctx, data):
         if before and after and before != after:
             note_change(ctx, data, "shell change")
         return
-    if data.get("tool_name") in AGENT_TOOLS:
-        return   # launching an agent changes nothing by itself (its own tool calls get their own hooks)
+    if data.get("tool_name") in AGENT_TOOLS:   # the subagent finished: record it, nothing else (not a change)
+        ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+        metric(ctx, data, "agent", agent=str(ti["subagent_type"]) if ti.get("subagent_type") else None,
+               **(metrics_helper("agent_fields", data.get("tool_response")) or {}))
+        return
     path = tool_path(ctx, data)
     if data.get("tool_name") not in EDIT_TOOLS or not path or not ctx.in_repo(path):
         return
     if Path(path).resolve() == ctx.eval.resolve() and is_evaluator(data):
         ctx.write_seal()
-        ctx.log("verdict sealed: " + " ".join(ctx.eval.read_text().split()[:2]))
+        words = ctx.eval.read_text().split()[:2]
+        ctx.log("verdict sealed: " + " ".join(words))
+        metric(ctx, data, "evaluator", verdict=words[1] if len(words) == 2 and words[0] == "VERDICT:" else None)
         return
     if Path(path).resolve() == ctx.mapping.resolve() and is_mapper(data):
         write_mapping_seal(ctx)
         ctx.log("mapping sealed")
+        try:
+            sealed = len(json.loads(ctx.mapping_seal.read_text())["behaviours"])
+        except Exception:
+            sealed = None
+        metric(ctx, data, "mapping", behaviours=sealed,
+               **(metrics_helper("mapping_fields", read_or_none(ctx.mapping) or "") or {}))
         return
     review = review_folder_target(ctx, path)
     if review and review[0] and review[0] == reviewer_model(data):
-        seal_review_write(ctx, review[0], review[1])
+        seal_review_write(ctx, review[0], review[1], data)
         return
     resolved = Path(path).resolve()
     free = resolved.parent == ctx.work.resolve() and resolved.name in FREE_FILES
@@ -1620,8 +1680,15 @@ def hook_post_tool(ctx, data):
         before = (ctx.read_lock() or {}).get("requirements")
         ctx.relock(only=path)              # the human just approved this file ("ask" permission)
         ctx.log(f"approved {ctx.rel(Path(path).resolve())}")
-        if before != ctx.hashes(requirements_only=True):   # new requirements: old verdict is void
+        changed = before != ctx.hashes(requirements_only=True)
+        if changed:   # new requirements: old verdict is void
             ctx.drop_verdict()
+        try:
+            c = ctx.load_criteria()
+            size = c.get("size") if isinstance(c, dict) else None
+        except Exception:
+            size = None
+        metric(ctx, data, "approval", file=ctx.rel(Path(path).resolve()), requirements_changed=changed, size=size)
 
 
 def only_subagents(tasks):
@@ -1730,7 +1797,7 @@ def file_state(f):
         return b"U"   # e.g. a parent folder that denies access: unreadable, never "missing"
 
 
-def stop_check(ctx, c):
+def stop_check(ctx, c, data=None):
     """check() for the Stop hook: reuses the last result when its inputs are unchanged (a question-and-answer turn
     must not rerun minutes of tests). Returns (ok, report, how). Anything wrong with the cache means a full run."""
     key = check_key(ctx, c)
@@ -1738,11 +1805,12 @@ def stop_check(ctx, c):
         cached = json.loads(ctx.check_cache.read_text())
         if (isinstance(cached, dict) and cached.get("key") == key and isinstance(cached.get("ok"), bool)
                 and isinstance(cached.get("report"), str)):
+            metric_check(ctx, data, cached["ok"], cached["report"], "reused", 0)
             return cached["ok"], cached["report"], "reused"
     except Exception:
         pass
     started = time.monotonic()
-    ok, report = check(ctx)
+    ok, report = check(ctx, data=data)
     how = f"ran in {time.monotonic() - started:.1f} s"
     store_check(ctx, c, key, ok, report)
     return ok, report, how
@@ -1777,25 +1845,29 @@ def hook_stop(ctx, data):
         return   # no approved intent yet: the pre-tool gate holds the code instead
     if asked_by(ctx, data):
         ctx.log("stop allowed: question pending for the human")
+        metric(ctx, data, "stop", outcome="allowed", reason="question pending for the human")
         return
     c = ctx.load_criteria()
     if c is not None and c.get("status") == "done" and ctx.approved():
         ctx.log("stop allowed: task done")
+        metric(ctx, data, "stop", outcome="allowed", reason="task done")
         return
     if not holds(ctx, data):   # e.g. a /btw side chat or a second terminal that only reads
         ctx.log(f"stop allowed: session {session_key(data)[:8]} changed nothing for the task")
         print(json.dumps({"systemMessage": f"[Intent mode] This session changed nothing for the task on branch "
                                            f"\"{ctx.branch}\", so it is not held to its done check."}))
+        metric(ctx, data, "stop", outcome="allowed", reason="session changed nothing for the task")
         return
     if only_subagents(data.get("background_tasks")):
         ctx.log("stop allowed: background subagent still running")
+        metric(ctx, data, "stop", outcome="allowed", reason="background subagent still running")
         return   # e.g. the evaluator is running: Claude Code resumes the session when it finishes
     own = session_file(ctx, data)
     counter = own if own is not None and ctx.sessions.is_dir() else ctx.blocks   # per session when it can be told apart
     if c is None:
         ok, report, how = False, unreadable_report(ctx), "not run"
     else:
-        ok, report, how = stop_check(ctx, c)
+        ok, report, how = stop_check(ctx, c, data)
     def reset():
         if counter is ctx.blocks:
             ctx.blocks.unlink(missing_ok=True)
@@ -1804,6 +1876,7 @@ def hook_stop(ctx, data):
     if ok:
         reset()
         ctx.log(f"stop allowed: check green ({how})")
+        metric(ctx, data, "stop", outcome="allowed", reason="check green")
         return
     n, last_tree, total = read_blocks(counter)
     tree = ctx.tree()
@@ -1819,12 +1892,14 @@ def hook_stop(ctx, data):
         add_asker(ctx, data, before)
         reset()
         ctx.log(f"stop handed back to the human (check {how})")
+        metric(ctx, data, "stop", outcome="handed_back", reason=why, restart=n, total=total)
         return
     counter.write_text(json.dumps({"n": n, "tree": tree, "total": total}))
     bg = data.get("background_tasks")
     kinds = ",".join(str(t.get("type") or t.get("kind") or "?") if isinstance(t, dict) else type(t).__name__
                      for t in bg) if isinstance(bg, list) else type(bg).__name__
     ctx.log(f"stop-block {n}/{MAX_BLOCKS} background={kinds or 'none'} check {how}")
+    metric(ctx, data, "stop", outcome="held", reason="not done", restart=n, total=total)
     sys.stderr.write(f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
                      "Keep going until everything matches. If you need a decision from the human "
                      "(ambiguity, a criterion that looks wrong), write the question in "
@@ -2021,6 +2096,7 @@ def cmd_mutants(ctx, args):
         print(f"[Intent mode] {rel}: nothing to mutate (no critical behaviour with a Python target "
               "`path.py::function`); no report needed.")
         return 0
+    metric(ctx, None, "mutants", file=rel, **(metrics_helper("mutants_fields", report) or {}))
     shown = ctx.rel(ctx.work / ".mutants" / (bmod.key_of(rel) + ".json"))
     print(mod.summary(report, shown))
     return 0 if report["baseline"] == "ok" else 1
@@ -2376,10 +2452,11 @@ def main():
             data = json.loads(raw or "{}")
         except Exception:
             data = {}
-    # Agent/Task launches reach pre-tool and post-tool only so a fixed-model agent can't be run on another model:
-    # every other launch leaves at once, before any git call (one per subagent, so it must stay cheap).
-    if (cmd in ("pre-tool", "post-tool") and isinstance(data, dict) and data.get("tool_name") in AGENT_TOOLS
-            and not (cmd == "pre-tool" and model_override(data))):
+    # Agent/Task launches reach pre-tool so a fixed-model agent can't be run on another model: every other launch
+    # leaves at once, before any git call (one per subagent, so it must stay cheap). Post-tool (the subagent has
+    # finished) goes on only to record its metrics: one Ctx, no decision.
+    if (cmd == "pre-tool" and isinstance(data, dict) and data.get("tool_name") in AGENT_TOOLS
+            and not model_override(data)):
         return
     # Hook: the cwd given by Claude Code. Manual command: the current folder (never
     # CLAUDE_PROJECT_DIR, which leaks into subprocesses and would check the wrong repository).
