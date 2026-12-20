@@ -47,6 +47,10 @@ WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[
 # Untracked caches that must not make a verdict stale (verify commands create them).
 NOISE = {".omc", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv",
          "node_modules", ".DS_Store", ".coverage", ".hypothesis", ".nox"}
+# Repository-root files whose edits keep the evaluator's PASS and the cached check (Ctx.verdict_tree): the closing
+# walk writes the kept backlog items to ROADMAP.md, and that alone must not force the checks and the evaluator to
+# run again. Root only, exact path: a docs/ROADMAP.md is ordinary content.
+VERDICT_FREE = frozenset({"ROADMAP.md"})
 HOOKS = {"session-start", "prompt", "pre-tool", "post-tool", "stop", "subagent-start", "notification"}
 
 
@@ -404,8 +408,9 @@ class Ctx:
         return hashlib.sha256(self.eval.read_bytes()).hexdigest() if self.eval.exists() else None
 
     def write_seal(self):
-        """Records that the evaluator's verdict was written for this exact working tree."""
-        self.seal.write_text(json.dumps({"tree": self.tree(), "eval": self.eval_hash(),
+        """Records that the evaluator's verdict was written for this exact working tree (ROADMAP.md aside: see
+        verdict_tree)."""
+        self.seal.write_text(json.dumps({"tree": self.verdict_tree(), "eval": self.eval_hash(),
                                          "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
 
     def read_seal(self):
@@ -498,10 +503,21 @@ class Ctx:
         it; editing content does. Writes nothing in the repository (no git objects). Memoised for the rest of
         this hook call (forget() drops it once verify commands have run): the Stop hook needs it several times."""
         if "tree" not in self._memo:
-            self._memo["tree"] = self._tree()
+            self._memo["tree"], self._memo["verdict_tree"] = self._tree()
         return self._memo["tree"]
 
+    def verdict_tree(self):
+        """tree() without the root files in VERDICT_FREE (ROADMAP.md): what the evaluator's seal and check_key
+        fingerprint. Saving the kept backlog items to ROADMAP.md at closing then keeps the PASS and the cached
+        check, so finishing needs no second round. tree() itself still sees ROADMAP.md: a session that edits it
+        did change something (Stop holds it, a shell edit counts as a change). Equal to tree() when no
+        ROADMAP.md exists, so seals written before this existed stay valid."""
+        if "verdict_tree" not in self._memo:
+            self._memo["tree"], self._memo["verdict_tree"] = self._tree()
+        return self._memo["verdict_tree"]
+
     def _tree(self):
+        """(full, verdict) fingerprints from one git listing: the second leaves out VERDICT_FREE."""
         self.ensure_excluded()
         def z(*args):
             out = git(*args, cwd=self.root)
@@ -526,7 +542,7 @@ class Ctx:
             r = subprocess.run(["git", "hash-object", "--stdin-paths"], cwd=self.root, input="\n".join(to_hash),
                                capture_output=True, text=True)   # without -w: nothing is written
             hashed = dict(zip(to_hash, r.stdout.split())) if r.returncode == 0 else {}
-        h = hashlib.sha256()
+        h, v = hashlib.sha256(), hashlib.sha256()
         for path in paths:
             if path in hashed:
                 digest = hashed[path]
@@ -534,8 +550,11 @@ class Ctx:
                 digest = "missing"
             else:
                 digest = index[path]
-            h.update(f"{path}\0{digest}\0".encode())
-        return h.hexdigest()
+            entry = f"{path}\0{digest}\0".encode()
+            h.update(entry)
+            if path not in VERDICT_FREE:   # git paths are relative to the root: "ROADMAP.md" is the root one only
+                v.update(entry)
+        return h.hexdigest(), v.hexdigest()
 
     def unapproved(self, path):
         """True when this protected file already differs from its approved fingerprint."""
@@ -1147,7 +1166,7 @@ def run_check(ctx, progress=None, found=None):
             ok = False
             found["evaluator"] = "unsealed"
             lines.append("✗ PASS verdict not recorded by the intent-evaluator agent: run it again")
-        elif seal.get("tree") != ctx.tree():
+        elif seal.get("tree") != ctx.verdict_tree():   # a roadmap-only change keeps the PASS
             ok = False
             found["evaluator"] = "stale"
             lines.append("✗ PASS verdict is stale: the code changed since, run the evaluator again")
@@ -2015,7 +2034,9 @@ def check_key(ctx, c):
     directly, since the code fingerprint leaves out what git ignores), the approval record, the verdict, the trace
     and the kit itself. Byte-identical inputs give the same result, so the Stop hook may reuse it. In the behaviour
     flow it also covers the review state (map, seals, reviews, mutation reports, the mapping) and the commit the
-    test guard compares with, which the tree fingerprint doesn't see."""
+    test guard compares with, which the tree fingerprint doesn't see. The root ROADMAP.md is left out (verdict_tree),
+    so the closing walk's roadmap edit reuses the result; a verify command that reads it isn't rerun for that
+    change alone (docs/limitations.md)."""
     h = hashlib.sha256()
     try:
         protected = ctx.protected_files()   # INTENT.md, criteria.json, protected tests, the spec
@@ -2028,7 +2049,7 @@ def check_key(ctx, c):
     h.update(b"module\0" + module.encode() + b"\0")
     files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", ctx.work / "test-map.json",
                          ctx.work / ".review-seals.json", ctx.mapping, ctx.mapping_seal] + kit
-    h.update(str(ctx.tree()).encode())
+    h.update(str(ctx.verdict_tree()).encode())   # ROADMAP.md aside: a roadmap-only change reuses the result
     h.update(b"guard\0" + guard_start(ctx).encode() + b"\0")
     for f in files:
         h.update(file_state(f))
@@ -2224,6 +2245,9 @@ def hook_stop(ctx, data):
 
 # ---------------------------------------------------------------- manual commands
 BACKLOG_TAG = re.compile(r"\[(kept:\s*[^\]\s][^\]]*|dropped|done)\]\s*$", re.I)   # at the end of the item's line
+# The agent's proposal, written with the item (METHOD.md rule 7). Not a decision: BACKLOG_TAG doesn't match it, so
+# the item stays unsettled until the human confirms it and the agent turns it into its tag.
+BACKLOG_PROPOSAL = re.compile(r"\s*\[proposed:\s*([^\]]*?)\s*\]\s*$", re.I)
 LIST_ITEM = re.compile(r"^( *)(?:[-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?$")
 
 
@@ -2271,6 +2295,22 @@ def unsettled_backlog(ctx):
             pending.append(f"(not under a decided top-level item) {s}")
             owner = False
     return pending
+
+
+def by_proposal(pending):
+    """close's refusal lines for unsettled_backlog()'s items, grouped under the agent's proposal (first seen first,
+    items without one last), so the human confirms the whole list in one answer instead of item by item."""
+    groups = {}
+    for item in pending:
+        m = BACKLOG_PROPOSAL.search(item)
+        where = m.group(1) if m and m.group(1) else None
+        text = item[:m.start()] if m and m.group(1) else item
+        groups.setdefault(where, []).append(text)
+    out = []
+    for where in [w for w in groups if w is not None] + ([None] if None in groups else []):
+        out.append(f"  Proposed: {where}" if where is not None else "  No proposal yet:")
+        out += [f"    - {t[:100]}" for t in groups[where]]
+    return out
 
 
 def uncommitted(ctx):
@@ -2459,10 +2499,12 @@ def settle_close(ctx, yes, force, reuse):
         why = []
         if pending:
             why.append(f"{len(pending)} item(s) in {ctx.rel(ctx.work)}/BACKLOG.md have no decision yet:\n"
-                       + "\n".join(f"  - {p[:100]}" for p in pending)
-                       + "\nType /lodestar:close: Claude asks where each goes, then puts its tag, [kept: <where>], [dropped] "
-                         "or [done], at the end of the item's top-level line, for example "
-                         "`- Cache the results [kept: ROADMAP.md]` (a tag anywhere else doesn't count).")
+                       + "\n".join(by_proposal(pending))
+                       + "\nConfirm the whole list in one answer, correcting only what you disagree with (type "
+                         "/lodestar:close for the walk): Claude then puts each item's tag, [kept: <where>], [dropped] "
+                         "or [done], at the end of its top-level line, for example "
+                         "`- Cache the results [kept: ROADMAP.md]` (a tag anywhere else doesn't count; a "
+                         "[proposed: ...] is not a decision).")
         if question_pending(ctx):
             why.append(f"A question is still pending in {ctx.rel(ctx.needs_human)}: once it is answered, "
                        "Claude empties that file (or delete it yourself).")

@@ -2657,6 +2657,135 @@ def ast_dump_of(source, name):
     return next(ast.dump(n) for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == name)
 
 
+class ClosingProposals(unittest.TestCase):
+    """C21: a backlog item carries the agent's proposal as it is written; a proposal is not a decision, and close's
+    refusal groups the items by proposal so the human confirms the whole list in one answer."""
+
+    def done_repo(self, backlog):
+        r = BRepo()
+        r.write_behaviours(status="done"); r.approve(); r.accept_all(); r.eval_pass()
+        (r.work / "BACKLOG.md").write_text(backlog)
+        return r
+
+    def test_proposed_only_item_keeps_close_refused(self):
+        r = self.done_repo("- Cache the results [proposed: ROADMAP.md]\n- Old idea [dropped]\n")
+        for args in (("close", "--yes"), ("close", "--yes", "--force")):
+            res = r.cli(*args)
+            self.assertNotEqual(res.returncode, 0, res.stdout)
+            self.assertIn("Cache the results", res.stderr)
+            self.assertNotIn("Old idea", res.stderr)
+            self.assertTrue(r.work.is_dir())
+
+    def test_refusal_groups_items_by_proposal_unproposed_last(self):
+        r = self.done_repo("- Alpha idea [proposed: drop]\n- Beta idea [proposed: ROADMAP.md]\n- Gamma idea\n"
+                           "- Delta idea [proposed: ROADMAP.md]\n- Epsilon idea [proposed: next brief]\n"
+                           "- Zeta idea [kept: ROADMAP.md]\n")
+        res = r.cli("close", "--yes", "--force")
+        self.assertNotEqual(res.returncode, 0)
+        lines = res.stderr.splitlines()
+        at = {name: next(i for i, l in enumerate(lines) if name in l)
+              for name in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon")}
+        self.assertNotIn("Zeta", res.stderr)
+        self.assertEqual(at["Delta"], at["Beta"] + 1, res.stderr)   # one group per proposal, items together
+        self.assertGreater(at["Gamma"], max(at["Alpha"], at["Delta"], at["Epsilon"]), res.stderr)   # none: last
+        heads = [l for l in lines[:at["Beta"]] if "ROADMAP.md" in l]
+        self.assertTrue(heads, res.stderr)                           # the group is headed by its proposal
+        self.assertEqual(sum("ROADMAP.md" in l for l in lines[at["Alpha"]:at["Gamma"]]), 1, res.stderr)
+        self.assertIn("one answer", res.stderr)
+
+    def test_kept_item_is_settled(self):
+        r = self.done_repo("- Cache the results [kept: ROADMAP.md]\n")
+        res = r.cli("close", "--yes")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(r.work.exists())
+
+    def test_method_asks_for_a_proposal_on_each_item(self):
+        method = (ROOT / "intent-mode" / "METHOD.md").read_text()
+        rule7 = next(l for l in method.splitlines() if l.startswith("7. "))
+        for needed in ("[proposed: ROADMAP.md|next brief|issue|drop]", "[kept: <where>]", "[dropped]", "[done]",
+                       "not a decision"):
+            self.assertIn(needed, rule7, needed)
+
+
+def counting(test):
+    """A check command that leaves one line in a file outside the repository each time it runs, and its counter."""
+    import tempfile
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    counter = Path(tmp.name) / "runs"
+    return f'echo x >> "{counter}"', (lambda: len(counter.read_text().splitlines()) if counter.exists() else 0)
+
+
+class RoadmapKeepsVerdict(unittest.TestCase):
+    """C22: a change limited to the root ROADMAP.md keeps the evaluator's PASS and the cached check, in both flows;
+    any other change still makes them stale, and a held session stays held."""
+
+    FLOWS = ("criteria", "behaviours")
+
+    def done_repo(self, flow, verify):
+        r = BRepo()
+        if flow == "criteria":
+            r.write_intent(verify=verify); r.approve(); r.eval_pass()
+        else:
+            r.write_behaviours(checks=(verify,)); r.approve(); r.accept_all(); r.eval_pass()
+        return r
+
+    def edit(self, r, rel, text):
+        r.write_file(rel, text)
+        r.hook("post-tool", r.edit(rel, "Write"))
+
+    def test_roadmap_only_edit_keeps_verdict_and_cached_check(self):
+        for flow in self.FLOWS:
+            for committed in (False, True):
+                with self.subTest(flow=flow, committed=committed):
+                    verify, runs = counting(self)
+                    r = self.done_repo(flow, verify)
+                    if committed:   # a ROADMAP.md the project already keeps, edited at closing
+                        r.write_file("ROADMAP.md", "# Roadmap\n")
+                        r.commit("ROADMAP.md")
+                        r.eval_pass()
+                    res = r.hook("stop")
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(runs(), 1)
+                    self.edit(r, "ROADMAP.md", "# Roadmap\n- Cache the results\n")
+                    res = r.hook("stop")
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(runs(), 1, "the cached check is reused")
+                    r.commit("ROADMAP.md")   # committed with the work: still the same verdict
+                    res = r.check()
+                    self.assertEqual(res.returncode, 0, res.stdout)
+                    self.assertIn("independent evaluator: PASS", res.stdout)
+
+    def test_other_changes_make_verdict_stale(self):
+        cases = {"roadmap and code": {"ROADMAP.md": "# Roadmap\n", "app.py": "x = 1\n"},
+                 "nested roadmap": {"docs/ROADMAP.md": "# Roadmap\n"}}
+        for flow in self.FLOWS:
+            for name, files in cases.items():
+                with self.subTest(flow=flow, case=name):
+                    verify, runs = counting(self)
+                    r = self.done_repo(flow, verify)
+                    self.assertEqual(r.hook("stop").returncode, 0)
+                    self.assertEqual(runs(), 1)
+                    for rel, text in files.items():
+                        self.edit(r, rel, text)
+                    res = r.hook("stop")
+                    self.assertEqual(res.returncode, 2, res.stderr)
+                    self.assertIn("stale", res.stderr)
+                    self.assertEqual(runs(), 2, "the cached check is not reused")
+                    self.assertIn("PASS verdict is stale", r.check().stdout)
+
+    def test_held_session_stays_held_after_roadmap_edit(self):
+        for flow in self.FLOWS:
+            with self.subTest(flow=flow):
+                r = self.done_repo(flow, "false")   # check fails for another reason than the verdict
+                self.assertEqual(r.hook("stop").returncode, 2)
+                self.edit(r, "ROADMAP.md", "# Roadmap\n- Cache the results\n")
+                for _ in range(3):
+                    res = r.hook("stop")
+                    self.assertEqual(res.returncode, 2, res.stderr)
+                    self.assertIn("Not done", res.stderr)
+
+
 class Docs(unittest.TestCase):
     """C16: the method, the agents and the docs describe both flows, the metrics and their limits."""
 
@@ -2733,6 +2862,26 @@ class Docs(unittest.TestCase):
             for needed in ("Flow: criteria", "/lodestar:insights", "statusLine", "intent-mode/statusline.py", "bell",
                            "mutants"):
                 self.assertIn(needed, text, f"{doc}: {needed}")
+
+    def test_closing_needs_no_second_round_of_checks(self):
+        """C23: the backlog is sorted before the evaluator, ROADMAP.md is committed with the work, the roadmap-only
+        limit is documented, and Lodestar does nothing with pull requests."""
+        method = self.text("intent-mode", "METHOD.md")
+        closing = method[method.index("## Closing"):]
+        for needed in ("before the evaluator", "ROADMAP.md", "committed with the work", "keeps the verdict",
+                       "only deletes the working folder"):
+            self.assertIn(needed, closing, needed)
+        self.assertLess(closing.index("BACKLOG"), closing.index("intent-evaluator"))
+        close = self.text("commands", "close.md")
+        self.assertLess(close.index("every item in `BACKLOG.md`"), close.index("run the `intent-evaluator` agent"))
+        for needed in ("committed with the work", "only if a file other than `ROADMAP.md` changed",
+                       "only deletes the working folder"):
+            self.assertIn(needed, close, needed)
+        for doc in ("README.md", "docs/guide.md", "docs/reference.md"):
+            self.assertIn("before the evaluator", self.text(doc), doc)
+        self.assertIn("a verify command that reads `ROADMAP.md` isn't rerun", self.text("docs", "limitations.md"))
+        for code in (("intent-mode", "intent.py"), ("hooks", "hooks.json")):
+            self.assertNotIn("gh pr", self.text(*code), code)
 
 
 if __name__ == "__main__":

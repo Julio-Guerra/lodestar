@@ -28,7 +28,7 @@ In Claude Code (type them with the `lodestar:` prefix: a plain `/intent` isn't p
 | `/lodestar:intent` | shows the intent in force |
 | `/lodestar:intent <change>` | updates the intent with the change you describe (approval prompt) |
 | `/lodestar:insights` | prints this task's local metrics digest (readable part, then JSON), to paste to the maintainer or keep in the PR description |
-| `/lodestar:close` | closes the task: deletes the working folder when it is marked done with nothing left to settle; otherwise checks compliance, proposes what to keep, sorts the backlog and marks it done, for the next `/lodestar:close` (or archiving, in a desktop-app worktree). Both runs show the insights digest |
+| `/lodestar:close` | closes the task: deletes the working folder when it is marked done with nothing left to settle; otherwise checks compliance, proposes what to keep, sorts what is left of the backlog and marks it done, for the next `/lodestar:close` (or archiving, in a desktop-app worktree), which only deletes the working folder. The backlog is best sorted before the evaluator: each item carries a `[proposed: ROADMAP.md\|next brief\|issue\|drop]` the human confirms in one answer, and `close`'s refusal lists undecided items grouped by proposal. A change limited to the root `ROADMAP.md` keeps the evaluator's PASS (`.eval-seal`) and the cached check (`.check-cache`). Both runs show the insights digest |
 
 In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<version>/intent-mode/intent.py` (the session-start text shows the exact path):
 
