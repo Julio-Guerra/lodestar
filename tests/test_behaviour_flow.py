@@ -289,5 +289,155 @@ class StatusAndSize(unittest.TestCase):
         self.assertEqual(r.hook("stop").returncode, 0)
 
 
+B3 = "- B3: Given a float, when it is added, then the result is a float"
+
+
+class ExampleMapping(unittest.TestCase):
+    MAPPING = "- [B1] edge case: what about overflow?\n- [B2] question: is zero negative?\n"
+
+    def draft(self, r, *behaviours):
+        r.work.mkdir(parents=True, exist_ok=True)
+        (r.work / "draft.md").write_text("# Draft\n\n## Behaviours\n" + "\n".join(behaviours) + "\n")
+
+    def map_it(self, r, agent="example-mapper", content=None):
+        """The agent's Write of mapping.md: pre-tool, then the file, then post-tool. Returns the pre-tool decision."""
+        payload = dict(r.edit(".claude/work/main/mapping.md", "Write"), agent_type=agent)
+        payload["tool_input"]["content"] = content or self.MAPPING
+        d = r.decision(r.hook("pre-tool", payload))
+        if d != "deny":
+            (r.work / "mapping.md").write_text(content or self.MAPPING)
+            r.hook("post-tool", payload)
+        return d
+
+    def prompt(self, r, env=None, **kw):
+        """The approval prompt (decision, reason) for writing INTENT.md with intent_text(**kw)."""
+        payload = r.edit(".claude/work/main/INTENT.md", "Write")
+        payload["tool_input"]["content"] = intent_text(**kw)
+        out = json.loads(r.hook("pre-tool", payload, env=env).stdout)["hookSpecificOutput"]
+        return out["permissionDecision"], out["permissionDecisionReason"]
+
+    def test_main_session_cannot_write_mapping(self):
+        r = BRepo()
+        self.draft(r, B1)
+        self.assertEqual(self.map_it(r, agent=None), "deny")
+        self.assertFalse((r.work / "mapping.md").exists())
+
+    def test_other_agent_cannot_write_mapping(self):
+        r = BRepo()
+        self.draft(r, B1)
+        self.assertEqual(self.map_it(r, agent="intent-evaluator"), "deny")
+        edit = dict(r.edit(".claude/work/main/mapping.md", "Edit"), agent_type="intent-implementer")
+        self.assertEqual(r.decision(r.hook("pre-tool", edit)), "deny")
+
+    def test_namespaced_mapper_may_write_mapping(self):
+        r = BRepo()
+        self.draft(r, B1)
+        self.assertNotEqual(self.map_it(r, agent="lodestar:example-mapper"), "deny")
+        self.assertTrue((r.work / ".mapping-seal").exists())
+
+    def test_mapper_write_is_sealed_with_draft_behaviours(self):
+        import hashlib
+        r = BRepo()
+        self.draft(r, B1, B2)
+        self.assertNotEqual(self.map_it(r), "deny")
+        seal = json.loads((r.work / ".mapping-seal").read_text())
+
+        def sha(t):
+            return hashlib.sha256(t.encode()).hexdigest()
+        self.assertEqual(seal["behaviours"], {
+            "B1": sha("Given two numbers, when they are added, then their sum is returned"),
+            "B2": sha("Given a negative number, when it is added, then the sign is kept")})
+        self.assertEqual(seal["mapping"], sha(self.MAPPING))
+
+    def test_seal_is_kit_only(self):
+        r = BRepo()
+        r.work.mkdir(parents=True)
+        for name in (".mapping-seal", ".metrics.jsonl", ".review-seals.json", ".mutants/tests%2Ftest_a.py.json"):
+            for agent in (None, "example-mapper"):
+                payload = dict(r.edit(".claude/work/main/" + name, "Write"), agent_type=agent)
+                self.assertEqual(r.decision(r.hook("pre-tool", payload)), "deny", name)
+            for cmd in (f"echo x > .claude/work/main/{name}", f"rm .claude/work/main/{name}"):
+                bash = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+                self.assertEqual(r.decision(r.hook("pre-tool", bash)), "deny", cmd)
+
+    def test_shell_forged_mapping_counts_as_not_run(self):
+        r = BRepo()
+        self.draft(r, B1, B2)
+        (r.work / "mapping.md").write_text(self.MAPPING)   # no mapper run, no seal
+        self.assertIn("Example Mapping: not run.", self.prompt(r, behaviours=(B1, B2))[1])
+        self.map_it(r)
+        (r.work / "mapping.md").write_text("- [B1] question: forged\n")   # rewritten after the sealed run
+        self.assertIn("Example Mapping: not run.", self.prompt(r, behaviours=(B1, B2))[1])
+        bash = {"tool_name": "Bash", "tool_input": {"command": "echo x > .claude/work/main/mapping.md"}}
+        self.assertEqual(r.decision(r.hook("pre-tool", bash)), "deny")
+
+    def test_unreadable_seal_counts_as_not_run(self):
+        r = BRepo()
+        self.draft(r, B1)
+        self.map_it(r)
+        (r.work / ".mapping-seal").write_text("{not json")
+        self.assertIn("Example Mapping: not run.", self.prompt(r)[1])
+
+    def test_mapper_model_is_sonnet(self):
+        text = (ROOT / "agents" / "example-mapper.md").read_text()
+        self.assertTrue(text.startswith("---\n"))
+        pairs = [line.split(":", 1) for line in text.split("---\n")[1].splitlines() if ":" in line]
+        front = {k.strip(): v.strip() for k, v in pairs}
+        self.assertEqual(front["name"], "example-mapper")
+        self.assertEqual(front["model"], "sonnet")
+        self.assertTrue(front["description"])
+        self.assertEqual([t.strip() for t in front["tools"].split(",")], ["Read", "Grep", "Glob", "Write"])
+        self.assertIn("mapping.md", text)
+        self.assertIn("draft.md", text)
+
+    def test_prompt_says_ran_on_these_behaviours(self):
+        r = BRepo()
+        self.draft(r, B1, B2)
+        self.map_it(r)
+        decision, reason = self.prompt(r, behaviours=(B1, B2))
+        self.assertEqual(decision, "ask")
+        self.assertIn("Example Mapping: ran on these behaviours.", reason)
+
+    def test_prompt_names_changed_and_added_ids(self):
+        r = BRepo()
+        self.draft(r, B1, B2)
+        self.map_it(r)
+        changed = B2.replace("sign is kept", "sign is dropped")
+        reason = self.prompt(r, behaviours=(B1, changed, B3))[1]
+        self.assertIn("Example Mapping: ran on an earlier draft; changed or added since: B2, B3.", reason)
+
+    def test_prompt_says_not_run(self):
+        r = BRepo()
+        r.work.mkdir(parents=True)
+        decision, reason = self.prompt(r)
+        self.assertEqual(decision, "ask")
+        self.assertIn("Example Mapping: not run.", reason)
+
+    def test_S_task_line_is_informative(self):
+        r = BRepo()
+        r.work.mkdir(parents=True)
+        decision, reason = self.prompt(r, size="S")
+        self.assertEqual(decision, "ask")
+        self.assertIn("Example Mapping: not run.", reason)
+        self.assertIn("informative", reason)
+        self.assertNotIn("informative", self.prompt(r, size="L")[1])
+
+    def test_prompt_without_behaviours_module_still_asks(self):
+        r = BRepo()
+        self.draft(r, B1)
+        self.map_it(r)
+        decision, reason = self.prompt(r, env={"INTENT_BEHAVIOURS_MODULE": "nonexistent"})
+        self.assertEqual(decision, "ask")
+        self.assertIn("Example Mapping: can't be judged", reason)
+
+    def test_criteria_flow_prompt_has_no_mapping_line(self):
+        r = BRepo()
+        r.write_intent(); r.approve()
+        payload = r.edit(".claude/work/main/criteria.json", "Write")
+        payload["tool_input"]["content"] = (r.work / "criteria.json").read_text()
+        reason = json.loads(r.hook("pre-tool", payload).stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertNotIn("Example Mapping", reason)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,9 +22,12 @@ MAX_TOTAL = int(os.environ.get("INTENT_MAX_TOTAL", str(4 * MAX_BLOCKS)))
 TIMEOUT = int(os.environ.get("INTENT_TEST_TIMEOUT", "900"))
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 EVALUATOR = "intent-evaluator"
+MAPPER = ("example-mapper", "sonnet")   # the only writer of mapping.md, and its model
 # Kit-owned state: never written by Claude, through the edit tools or the shell.
-KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-cache")
-SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md")
+KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-cache",
+             ".mapping-seal", ".metrics.jsonl", ".review-seals.json")
+KIT_DIRS = (".mutants",)   # kit-only folders in the working folder: every file under them is the kit's
+SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md", "mapping.md")
 FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*([^\s;&|<>]+)")
 WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
@@ -152,6 +155,8 @@ class Ctx:
         self.lock = self.work / ".lock.json"
         self.eval = self.work / "eval.md"
         self.seal = self.work / ".eval-seal"
+        self.mapping = self.work / "mapping.md"           # example-mapper's findings (agent-only)
+        self.mapping_seal = self.work / ".mapping-seal"   # the behaviours it read and the mapping's hash
         self.log_file = self.work / ".hooks.log"
         self.progress = self.work / "PROGRESS.md"
         self.blocks = self.work / ".stop-blocks"          # restart count when the session can't be told apart
@@ -492,7 +497,14 @@ class Ctx:
             self.relock()
 
     def is_kit_file(self, path):
-        return self.in_work(path) and Path(path).name in KIT_FILES
+        """A file only the kit writes: a KIT_FILES name, or anything under a KIT_DIRS folder of the working folder."""
+        if not self.in_work(path):
+            return False
+        try:
+            parts = Path(path).resolve().relative_to(self.work.resolve()).parts
+        except Exception:
+            return False
+        return Path(path).name in KIT_FILES or any(p in KIT_DIRS for p in parts[:-1])
 
     def log(self, event):
         try:
@@ -712,10 +724,64 @@ def quality_note(ctx, path, data):
     errors, warnings = lint(intent, criteria, ctx.root)
     if target == ctx.criteria.resolve():
         warnings = newly_locked(ctx, criteria) + warnings
+    mapping = ""
+    if target == ctx.intent.resolve() and flow_from(intent, True, criteria is not None) == "behaviours":
+        mapping = " " + mapping_state(ctx, intent)
     if not errors and not warnings:
-        return " Quality check of this version: no finding."
+        return " Quality check of this version: no finding." + mapping
     items = [f"✗ {e}" for e in errors] + [f"• {w}" for w in warnings]
-    return " Quality check of this version: " + " | ".join(items[:8]) + (" | …" if len(items) > 8 else "")
+    return (" Quality check of this version: " + " | ".join(items[:8]) + (" | …" if len(items) > 8 else "")
+            + mapping)
+
+
+def sha256_text(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def is_mapper(data):
+    agent = str(data.get("agent_type") or "")
+    return agent == MAPPER[0] or agent.endswith(":" + MAPPER[0])
+
+
+def write_mapping_seal(ctx):
+    """Records which draft behaviours example-mapper read (draft.md as it stood when mapping.md was written) and
+    mapping.md's hash, so a mapping rewritten any other way, or a behaviour changed since, shows in the prompt."""
+    behaviours = {}
+    mod, why = behaviours_module()
+    text = read_or_none(ctx.work / "draft.md")
+    if mod is not None and text is not None:
+        behaviours = {b["id"]: sha256_text(b["text"]) for b in mod.parse_intent(text)["behaviours"]}
+    else:
+        ctx.log("mapping sealed without behaviours: " + (why or "draft.md can't be read"))
+    ctx.mapping_seal.write_text(json.dumps({"behaviours": behaviours,
+                                            "mapping": hashlib.sha256(ctx.mapping.read_bytes()).hexdigest()}) + "\n")
+
+
+def mapping_state(ctx, intent_text):
+    """One line for INTENT.md's approval prompt: did Example Mapping run on these exact behaviours, on an earlier
+    draft, or not at all. A mapping whose seal is missing, unreadable or doesn't match its content counts as not
+    run. A soft gate: the line informs the human, the decision stays "ask"."""
+    try:
+        mod, why = behaviours_module()
+        if mod is None:
+            return f"Example Mapping: can't be judged ({why})."
+        p = mod.parse_intent(intent_text or "")
+        small = " (For a small task this line is informative only.)" if p["size"] == "S" else ""
+        try:
+            seal = json.loads(ctx.mapping_seal.read_text())
+            sealed = seal["behaviours"]
+            ok = (isinstance(sealed, dict)
+                  and seal["mapping"] == hashlib.sha256(ctx.mapping.read_bytes()).hexdigest())
+        except Exception:
+            ok = False
+        if not ok:
+            return "Example Mapping: not run." + small
+        since = [b["id"] for b in p["behaviours"] if sealed.get(b["id"]) != sha256_text(b["text"])]
+        if not since:
+            return "Example Mapping: ran on these behaviours." + small
+        return f"Example Mapping: ran on an earlier draft; changed or added since: {', '.join(since)}." + small
+    except Exception as e:
+        return f"Example Mapping: can't be judged ({type(e).__name__}: {e})."
 
 
 # ---------------------------------------------------------------- verification
@@ -1200,6 +1266,11 @@ def hook_pre_tool(ctx, data):
             return
         ctx.log("deny eval-by-main-session")
         decide("deny", "Intent mode: only the intent-evaluator agent writes the verdict. Run that agent.")
+    if Path(path).resolve() == ctx.mapping.resolve():
+        if is_mapper(data):
+            return
+        ctx.log("deny mapping-by-other")
+        decide("deny", "Intent mode: only the example-mapper agent writes mapping.md. Run that agent on draft.md.")
     if ctx.is_protected(path) and no_prompts(data):
         ctx.log(f"deny protected-in-{data.get('permission_mode')} {ctx.rel(Path(path).resolve())}")
         decide("deny", "Intent mode: this permission mode skips approval prompts, so the source of truth "
@@ -1260,11 +1331,11 @@ def pre_bash(ctx, data):
     work_paths = re.findall(r"\.claude/work[^\s;&|'\"]*", cmd)
     risky_paths = [w for w in work_paths if not w.endswith(FREE_FILES)]
     for target in REDIRECT.findall(cmd):
-        if target.endswith(sensitive) or ("/OFF" in target) or \
+        if target.endswith(sensitive) or ("/OFF" in target) or any(f"{d}/" in target for d in KIT_DIRS) or \
                 (".claude/work" in target and any(c in target for c in "*?[")):
             deny("redirect", "change INTENT.md / criteria.json only with the edit tools (the human "
                  "approves); eval.md is written by the intent-evaluator agent; the kit's files are its own.")
-    if WRITE_CMD.search(cmd) and (any(n in cmd for n in sensitive) or risky_paths):
+    if WRITE_CMD.search(cmd) and (any(n in cmd for n in sensitive + KIT_DIRS) or risky_paths):
         deny("write", "this command would change the source of truth, the verdict, the kit's state or the "
              "working folder. Use the edit tools for INTENT.md / criteria.json; read files with Read.")
 
@@ -1401,6 +1472,10 @@ def hook_post_tool(ctx, data):
     if Path(path).resolve() == ctx.eval.resolve() and is_evaluator(data):
         ctx.write_seal()
         ctx.log("verdict sealed: " + " ".join(ctx.eval.read_text().split()[:2]))
+        return
+    if Path(path).resolve() == ctx.mapping.resolve() and is_mapper(data):
+        write_mapping_seal(ctx)
+        ctx.log("mapping sealed")
         return
     resolved = Path(path).resolve()
     free = resolved.parent == ctx.work.resolve() and resolved.name in FREE_FILES
