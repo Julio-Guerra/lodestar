@@ -125,7 +125,7 @@ Both flows append events to `.metrics.jsonl` in the working folder: approvals, S
 
 ## Notifications and the status line
 
-- **Spinner and one-line messages.** Each Lodestar hook names what it checks in Claude Code's spinner (`Lodestar: checking done conditions`). A refusal or a hand-back gives you one line; Claude gets the full reason. When a review round ends, each reviewer's one-line verdict appears.
+- **Spinner and one-line messages.** Each Lodestar hook names what it checks in Claude Code's spinner (`Lodestar: checking done conditions`). A refusal, a held Stop or a hand-back gives you one line; Claude gets the full reason. When a review round ends, each reviewer's one-line verdict appears.
 - **Desktop notifications.** When Claude Code waits for you (a permission prompt, an idle prompt, a question) or the kit hands back to you, Lodestar sends a desktop notification through the terminal. The `bell` plugin option (off by default) also rings the terminal bell.
 - **Status line (optional).** `intent-mode/statusline.py`, in the plugin folder, prints flow, size and the next blocking condition (`behaviours · L · 2 files pending review`), from the last check. A plugin can't install a status line, so add `statusLine` to `~/.claude/settings.json` yourself:
 

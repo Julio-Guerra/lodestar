@@ -2353,6 +2353,9 @@ class Interface(unittest.TestCase):
             self.assertIn(needle, first)
             self.assertIn(f"restart {i}/3", res.stderr)            # Claude still gets the full reason
             self.assertIn("NOT DONE.", res.stderr)
+            reason = self.assert_held_json(res, needle)["reason"]   # the same reason, as JSON on stdout
+            self.assertIn(f"restart {i}/3", reason)
+            self.assertIn("NOT DONE.", reason)
         res = r.hook("stop", SID, env=env)                          # the hand-back
         self.assertEqual(res.returncode, 0)
         out = out_json(res)
@@ -2362,6 +2365,42 @@ class Interface(unittest.TestCase):
         self.assertTrue(out["terminalSequence"].startswith(OSC) and out["terminalSequence"].endswith(BEL), out)
         self.assertIn("Stopped after 3 restarts", (r.work / "needs-human").read_text())
         return res
+
+    def assert_held_json(self, res, needle=None):
+        """A held Stop: exit 2 (blocking even if the JSON were lost) and one JSON object on stdout, whose reason
+        is the full report Claude reads (the stderr text) and whose systemMessage is the human's one line."""
+        self.assertEqual(res.returncode, 2, res.stdout)
+        out = json.loads(res.stdout)                                # valid JSON, and nothing else on stdout
+        self.assertEqual(out["decision"], "block")
+        reason = out["reason"]
+        self.assertTrue(isinstance(reason, str) and reason.strip(), out)
+        self.assertIn("[Intent mode] Not done (restart ", reason)
+        self.assertIn("✗", reason)                             # the report's failing lines
+        self.assertIn(reason.strip(), res.stderr)                   # the same text as stderr
+        msg = out["systemMessage"]
+        self.assertTrue(msg.startswith("[Lodestar] not done:"), msg)
+        self.assertNotIn("\n", msg)
+        self.assertEqual(msg, res.stderr.splitlines()[0])
+        if needle:
+            self.assertIn(needle, msg)
+        return out
+
+    def test_held_stop_json_on_unreadable_state(self):
+        env = dict(NO_BELL, INTENT_MAX_BLOCKS="3")
+        crit = self.held_criteria()
+        (crit.work / "criteria.json").write_text("{not json")
+        beh = self.held_behaviours()
+        (beh.work / "INTENT.md").unlink()
+        (beh.work / "INTENT.md").mkdir()                            # present but can't be read as a file
+        mod = self.held_behaviours()                                # the behaviour flow's module is missing
+        cases = ((crit, "not valid JSON", {}), (beh, "can't be read", {}),
+                 (mod, "behaviour flow can't be evaluated", {"INTENT_BEHAVIOURS_MODULE": "nonexistent"}))
+        for r, needle, extra in cases:
+            for i in (1, 2, 3):                                     # held on every Stop, never let through
+                res = r.hook("stop", SID, env=dict(env, **extra))
+                self.assertEqual(res.returncode, 2, f"{needle}: stop {i} let through: {res.stdout}")
+                self.assertIn(needle, self.assert_held_json(res, needle)["reason"])
+                self.assertIn(needle, res.stderr)
 
     def test_stop_block_one_line_message_and_still_held_criteria_flow(self):
         r = self.held_criteria()
@@ -2650,7 +2689,9 @@ class Docs(unittest.TestCase):
                               ("mutation", "without `.git`"),
                               ("Example Mapping", "soft gate"),
                               ("default", "enlarged E3"), ("default", "2026-12-20"),
-                              ("held Stop", "first line of the hook's feedback"),
+                              ("held Stop", "exits 2 and prints a JSON object with `decision`, `reason` and "
+                                            "`systemMessage`"),
+                              ("held Stop", "up to Claude Code"),
                               ("status line", "can't install the status line"),
                               ("test guard", "name and folder patterns")]:
             self.assertIn(needed, limits, f"{limit}: {needed}")

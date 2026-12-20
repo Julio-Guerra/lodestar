@@ -70,7 +70,7 @@ Launching an agent whose model is fixed with another `model` (a full id or `inhe
 | `Notification` (`permission_prompt`, `idle_prompt`, `agent_needs_input`) | a desktop notification through `terminalSequence` (OSC 777), preceded by the terminal bell only when the `bell` option is on |
 | `Stop` | runs the check and holds the session until it is green, or hands back to you |
 
-Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done conditions`). A refusal or hand-back also gives you a one-line `systemMessage`; a held Stop gives it as the first line of its feedback.
+Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done conditions`). A refusal, a held Stop or a hand-back also gives you a one-line `systemMessage`. A held Stop exits 2 with a JSON `decision: block`, whose `reason` is the full report Claude gets (also written to stderr).
 
 ## Plugin options
 

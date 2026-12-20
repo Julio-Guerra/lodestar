@@ -2206,13 +2206,19 @@ def hook_stop(ctx, data):
     try:
         headline = f"[Lodestar] not done: {first_failing(report)}\n"
     except Exception:
-        headline = "[Lodestar] not done\n"
-    # Exit 2 with the reason on stderr (Claude Code shows it and Claude reads it): the JSON form's systemMessage
-    # isn't read on exit 2, so the human's one-line summary is stderr's first line.
-    sys.stderr.write(headline + f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
-                     "Keep going until everything matches. If you need a decision from the human "
-                     "(ambiguity, a criterion that looks wrong), write the question in "
-                     f"{ctx.rel(ctx.needs_human)} and in PROGRESS.md, ask it, then stop.\n")
+        headline = "[Lodestar] not done: see the report\n"
+    reason = (headline + f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
+              "Keep going until everything matches. If you need a decision from the human "
+              "(ambiguity, a criterion that looks wrong), write the question in "
+              f"{ctx.rel(ctx.needs_human)} and in PROGRESS.md, ask it, then stop.\n")
+    # Exit 2 blocks on its own, even if the JSON were lost or ignored. Claude Code still reads JSON on exit 2: the
+    # blocking decision's reason is what Claude gets, and systemMessage is the human's one line. stderr keeps the
+    # same text, for a client that ignores the JSON.
+    try:
+        print(json.dumps({"decision": "block", "reason": reason, "systemMessage": headline.rstrip("\n")}))
+    except Exception as e:   # the exit code below still holds the session
+        ctx.log(f"stop JSON skipped: {type(e).__name__}: {e}")
+    sys.stderr.write(reason)
     sys.exit(2)
 
 
