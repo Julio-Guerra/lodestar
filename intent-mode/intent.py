@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Intent mode: one source of truth per branch, always enforced.
 
-Called by Claude Code hooks (session-start, prompt, pre-tool, post-tool, stop)
-and by hand (check, status, lint, approve, close). Inactive outside a git repository,
+Called by Claude Code hooks (session-start, prompt, pre-tool, post-tool, subagent-start, notification, stop)
+and by hand (check, status, lint, approve, close, mutants, insights). Inactive outside a git repository,
 when INTENT_MODE=off, or when the file .claude/work/OFF exists in the repository.
 
 Working files (ignored by git via .git/info/exclude):
-  <repo>/.claude/work/<branch>/INTENT.md      intent in prose (approved by the human)
-  <repo>/.claude/work/<branch>/criteria.json  verifiable criteria (approved by the human)
+  <repo>/.claude/work/<branch>/INTENT.md      intent in prose (approved by the human); in the behaviour flow,
+                                              also its behaviours and checks (behaviours.py reads it)
+  <repo>/.claude/work/<branch>/criteria.json  verifiable criteria (approved by the human; criteria flow only)
+  <repo>/.claude/work/<branch>/test-map.json  test file -> behaviours, command, targets (behaviour flow)
+  <repo>/.claude/work/<branch>/reviews/       the test reviewers' verdicts (behaviour flow)
   <repo>/.claude/work/<branch>/PROGRESS.md    handoff log
   <repo>/.claude/work/<branch>/BACKLOG.md     out-of-scope ideas
   <repo>/.claude/work/<branch>/eval.md        independent evaluator's verdict
@@ -22,10 +25,21 @@ MAX_TOTAL = int(os.environ.get("INTENT_MAX_TOTAL", str(4 * MAX_BLOCKS)))
 TIMEOUT = int(os.environ.get("INTENT_TEST_TIMEOUT", "900"))
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 EVALUATOR = "intent-evaluator"
+MAPPER = ("example-mapper", "sonnet")   # the only writer of mapping.md, and its model
+# The test reviewers and their fixed models: test-reviewer-<model> alone writes reviews/<model>/<key>.md.
+REVIEWERS = {"test-reviewer-haiku": "haiku", "test-reviewer-sonnet": "sonnet", "test-reviewer-opus": "opus"}
+FIXED_MODELS = dict(REVIEWERS, **{MAPPER[0]: MAPPER[1]})   # agents never launched on another model
+AGENT_TOOLS = {"Agent", "Task"}   # the tool that launches a subagent (Task in older Claude Code versions)
+REVIEWS_DIR = "reviews"
 # Kit-owned state: never written by Claude, through the edit tools or the shell.
-KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-cache")
-SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md")
-FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human")
+KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-cache",
+             ".mapping-seal", ".metrics.jsonl", ".review-seals.json")
+KIT_DIRS = (".mutants",)   # kit-only folders in the working folder: every file under them is the kit's
+SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md", "mapping.md")
+# Free working-folder files: editing them is not a code change (Stop doesn't start holding the session for it).
+# test-map.json is deliberately absent: "done" depends on it, so editing it counts as a change for the task
+# (Stop holds the session) and shell writes to it are refused, like trace.md; the edit tools still write it freely.
+FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human", "draft.md", "insights-notes.md")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*([^\s;&|<>]+)")
 WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
                        r"\btruncate\b|\bdd\b|\bln\b|\btouch\b|\binstall\b|\bchmod\b|open\(|\.write|unlink|"
@@ -33,7 +47,11 @@ WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[
 # Untracked caches that must not make a verdict stale (verify commands create them).
 NOISE = {".omc", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv",
          "node_modules", ".DS_Store", ".coverage", ".hypothesis", ".nox"}
-HOOKS = {"session-start", "prompt", "pre-tool", "post-tool", "stop"}
+# Repository-root files whose edits keep the evaluator's PASS and the cached check (Ctx.verdict_tree): the closing
+# walk writes the kept backlog items to ROADMAP.md, and that alone must not force the checks and the evaluator to
+# run again. Root only, exact path: a docs/ROADMAP.md is ordinary content.
+VERDICT_FREE = frozenset({"ROADMAP.md"})
+HOOKS = {"session-start", "prompt", "pre-tool", "post-tool", "stop", "subagent-start", "notification"}
 
 
 # ---------------------------------------------------------------- context
@@ -57,6 +75,111 @@ def current_branch(root):
             if ref.startswith("refs/heads/"):
                 return ref[len("refs/heads/"):]
     return "detached-" + (git("rev-parse", "--short", "HEAD", cwd=root) or "x")
+
+
+# ---------------------------------------------------------------- flows
+# A task is in the criteria flow (INTENT.md + criteria.json) or the behaviour flow (INTENT.md alone, with
+# `## Behaviours`). Choosing the flow needs no other module, so the criteria flow never depends on behaviours.py.
+FLOW_LINE = re.compile(r"^Flow:[ \t]*(\S+)", re.I)
+BEHAVIOURS_SECTION = re.compile(r"^##[ \t]+Behaviours\s*$", re.I | re.M)
+MODULE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MODULES = {}
+
+
+def flow_line(text):
+    """The value of INTENT.md's `Flow:` header line (before the first `##` heading), lowercased, or None."""
+    for line in text.splitlines():
+        if line.startswith("##"):
+            break
+        m = FLOW_LINE.match(line)
+        if m:
+            return m.group(1).lower()
+    return None
+
+
+def flow_from(intent_text, intent_exists, criteria_exists):
+    """"behaviours", "criteria", "conflict" or "none" (no intent written yet), from what the working folder holds.
+    An INTENT.md that exists but can't be read, with no criteria.json, is the behaviour flow: its checks then
+    fail safe instead of the task looking unwritten."""
+    if criteria_exists:
+        return "conflict" if intent_text is not None and flow_line(intent_text) == "behaviours" else "criteria"
+    if not intent_exists:
+        return "none"
+    if intent_text is None:
+        return "behaviours"
+    declared = flow_line(intent_text)
+    if declared == "behaviours":
+        return "behaviours"
+    if declared == "criteria":
+        return "criteria"
+    return "behaviours" if BEHAVIOURS_SECTION.search(intent_text) else "none"
+
+
+def behaviours_module():
+    """(module, None) or (None, why): the behaviour flow's module, loaded from the file next to this script and
+    nowhere else. INTENT_BEHAVIOURS_MODULE names another module there (tests use it to simulate a missing file).
+    Any failure (missing file, syntax error, crash at import) is returned, never raised."""
+    return kit_module(os.environ.get("INTENT_BEHAVIOURS_MODULE") or "behaviours")
+
+
+def kit_module(name):
+    """(module, None) or (None, why) for a sibling module of this script, loaded from its own file (see
+    behaviours_module), once per process."""
+    if name not in _MODULES:
+        try:
+            if not MODULE_NAME.match(name):
+                raise ImportError(f"invalid module name {name!r}")
+            path = HERE / f"{name}.py"
+            if not path.is_file():
+                raise ImportError(f"{path.name} is missing next to intent.py (partly installed plugin?)")
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(f"lodestar_{name}", str(path))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _MODULES[name] = (mod, None)
+        except (Exception, SystemExit) as e:   # a broken module calling sys.exit() included
+            _MODULES[name] = (None, f"{type(e).__name__}: {e}")
+    return _MODULES[name]
+
+
+def metric(ctx, data, event, **fields):
+    """Records one local metrics event (metrics.py) with the task's flow and the hook's hashed session. Telemetry
+    never changes a decision: a missing or broken module, or any error here, is swallowed (and logged)."""
+    try:
+        mod, why = kit_module("metrics")
+        if mod is None:
+            if not getattr(ctx, "_metrics_noted", False):
+                ctx._metrics_noted = True
+                ctx.log(f"metrics off: {why}")
+            return
+        mod.record(ctx.work, event, flow=ctx.flow(), session=session_key(data or {}), **fields)
+    except Exception as e:
+        try:
+            ctx.log(f"metrics not recorded ({event}): {type(e).__name__}: {e}")
+        except Exception:
+            pass
+
+
+def metrics_helper(name, *args):
+    """metrics.<name>(*args), or None when the module can't run or the reader fails: the event then has fewer
+    fields, never an error."""
+    try:
+        mod, _ = kit_module("metrics")
+        return getattr(mod, name)(*args) if mod is not None else None
+    except Exception:
+        return None
+
+
+def insights_text(ctx):
+    """The task's insights digest (metrics.digest), or one line saying why there is none. Never raises: the
+    digest is a courtesy, and close must go on whatever happens here."""
+    try:
+        mod, why = kit_module("metrics")
+        if mod is None:
+            return f"[Lodestar] Insights unavailable: {why}"
+        return mod.digest(ctx.work, ctx.root)[0]
+    except Exception as e:
+        return f"[Lodestar] Insights unavailable: {type(e).__name__}: {e}"
 
 
 def folder_name(branch):
@@ -92,6 +215,8 @@ class Ctx:
         self.lock = self.work / ".lock.json"
         self.eval = self.work / "eval.md"
         self.seal = self.work / ".eval-seal"
+        self.mapping = self.work / "mapping.md"           # example-mapper's findings (agent-only)
+        self.mapping_seal = self.work / ".mapping-seal"   # the behaviours it read and the mapping's hash
         self.log_file = self.work / ".hooks.log"
         self.progress = self.work / "PROGRESS.md"
         self.blocks = self.work / ".stop-blocks"          # restart count when the session can't be told apart
@@ -124,14 +249,48 @@ class Ctx:
                 f.write(("\n" if content and not content.endswith("\n") else "") + ".claude/work/\n")
         self._memo["excluded"] = True
 
+    def flow(self):
+        """Which flow this branch's task is in (flow_from). Not memoised: INTENT.md is small, and a memo would be
+        shared with folder_ctx() copies pointed at other working folders."""
+        return flow_from(read_or_none(self.intent), self.intent.exists() or self.intent.is_symlink(),
+                         self.criteria.exists() or self.criteria.is_symlink())
+
     def load_criteria(self):
+        if self.flow() == "behaviours":
+            return self.load_behaviours()
         try:
             return json.loads(self.criteria.read_text())
         except Exception:
             return None
 
+    def load_behaviours(self):
+        """INTENT.md read into the structure criteria.json gives (its checks as criteria K1, K2…), so Stop, close
+        and the merge window work for both flows. None when it can't be read or the behaviour module can't run;
+        self.flow_error then says why (check reports it and fails)."""
+        self.flow_error = None
+        try:
+            text = self.intent.read_text()
+        except Exception as e:
+            self.flow_error = f"{self.rel(self.intent)} can't be read ({type(e).__name__}): fix it (approval needed)"
+            return None
+        mod, why = behaviours_module()
+        if mod is None:
+            self.flow_error = f"behaviour flow can't be evaluated: {why}"
+            return None
+        try:
+            p = mod.parse_intent(text)
+            return {"flow": "behaviours", "size": p["size"], "status": p["status"], "spec": p["spec"],
+                    "behaviours": p["behaviours"], "errors": p["errors"], "protected_tests": [],
+                    "criteria": [{"id": f"K{i}", "text": cmd, "verify": cmd} for i, cmd in enumerate(p["checks"], 1)]}
+        except Exception as e:
+            self.flow_error = f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"
+            return None
+
     def protected_files(self):
-        files = [self.intent, self.criteria]
+        files = [self.intent, self.criteria]   # in the behaviour flow, writing a criteria.json is a change too
+        if self.flow() == "behaviours":
+            spec = self.spec_file()
+            return files + ([spec] if spec is not None else [])
         c = self.load_criteria() or {}
         files += [self.root / p for p in c.get("protected_tests", [])]
         spec = self.spec_file(c)
@@ -139,11 +298,26 @@ class Ctx:
             files.append(spec)
         return files
 
-    def spec_file(self, c=None):
-        """The repository spec named by criteria.json "spec" (Spec Kit layout), or None."""
+    def spec_name(self, c=None):
+        """The spec's repository path: INTENT.md's `Spec:` line in the behaviour flow (read here, without the
+        behaviour module, so approval never depends on it), criteria.json "spec" otherwise; None if none."""
+        if self.flow() == "behaviours":
+            text = read_or_none(self.intent) or ""
+            for line in text.splitlines():
+                if line.startswith("##"):
+                    break
+                m = re.match(r"^Spec:[ \t]*(\S.*?)\s*$", line, re.I)
+                if m:
+                    return m.group(1)
+            return None
         c = self.load_criteria() if c is None else c
         name = (c or {}).get("spec") if isinstance(c, dict) else None
-        if not name or not isinstance(name, str):
+        return name if name and isinstance(name, str) else None
+
+    def spec_file(self, c=None):
+        """The repository spec named by criteria.json "spec" or INTENT.md's Spec: line (Spec Kit layout), or None."""
+        name = self.spec_name(c)
+        if not name:
             return None
         f = self.root / name
         return None if self.spec_problem(c) else f
@@ -151,9 +325,8 @@ class Ctx:
     def spec_problem(self, c=None):
         """Why the named spec can't be protected (outside the repository, e.g. through a symlink,
         or not a file), or None."""
-        c = self.load_criteria() if c is None else c
-        name = (c or {}).get("spec") if isinstance(c, dict) else None
-        if not name or not isinstance(name, str):
+        name = self.spec_name(c)
+        if not name:
             return None
         f = self.root / name
         if not self.in_repo(f):
@@ -171,6 +344,7 @@ class Ctx:
         (closing a task is not a new requirement, so it keeps the verdict; it is still fingerprinted
         for approval, so a shell change of status is detected)."""
         out = {}
+        behaviour_flow = requirements_only and self.flow() == "behaviours"
         for f in self.protected_files():
             rel = self.rel(f)
             if not f.exists():
@@ -179,7 +353,19 @@ class Ctx:
             if not f.is_file():
                 out[rel] = "not-a-file"
                 continue
-            data = f.read_bytes()
+            try:
+                data = f.read_bytes()
+            except OSError:   # never a crash (a crashed hook lets the Stop through): unreadable is its own state
+                out[rel] = "unreadable"
+                continue
+            if f == self.intent and behaviour_flow:
+                # Status: alone is not a requirement. Without the module the whole file counts, so a Status
+                # change then voids the verdict (the safe side).
+                mod, _ = behaviours_module()
+                try:
+                    data = mod.requirements_text(data.decode("utf-8")).encode("utf-8") if mod else data
+                except Exception:
+                    pass
             if f == self.criteria and requirements_only:
                 try:
                     d = json.loads(data)
@@ -222,8 +408,9 @@ class Ctx:
         return hashlib.sha256(self.eval.read_bytes()).hexdigest() if self.eval.exists() else None
 
     def write_seal(self):
-        """Records that the evaluator's verdict was written for this exact working tree."""
-        self.seal.write_text(json.dumps({"tree": self.tree(), "eval": self.eval_hash(),
+        """Records that the evaluator's verdict was written for this exact working tree (ROADMAP.md aside: see
+        verdict_tree)."""
+        self.seal.write_text(json.dumps({"tree": self.verdict_tree(), "eval": self.eval_hash(),
                                          "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
 
     def read_seal(self):
@@ -237,7 +424,11 @@ class Ctx:
         self.seal.unlink(missing_ok=True)
 
     def lock_problems(self):
-        if not (self.intent.exists() and self.criteria.exists()):
+        flow = self.flow()
+        if flow == "conflict":
+            return ["flow conflict: INTENT.md says `Flow: behaviours` but criteria.json exists; keep one flow "
+                    "(remove the Flow line or criteria.json) and have the human approve the result"]
+        if flow != "behaviours" and not (self.intent.exists() and self.criteria.exists()):
             return ["no intent written for this branch yet"]
         if not self.lock.exists():
             return ["intent not approved by the human yet"]
@@ -312,10 +503,21 @@ class Ctx:
         it; editing content does. Writes nothing in the repository (no git objects). Memoised for the rest of
         this hook call (forget() drops it once verify commands have run): the Stop hook needs it several times."""
         if "tree" not in self._memo:
-            self._memo["tree"] = self._tree()
+            self._memo["tree"], self._memo["verdict_tree"] = self._tree()
         return self._memo["tree"]
 
+    def verdict_tree(self):
+        """tree() without the root files in VERDICT_FREE (ROADMAP.md): what the evaluator's seal and check_key
+        fingerprint. Saving the kept backlog items to ROADMAP.md at closing then keeps the PASS and the cached
+        check, so finishing needs no second round. tree() itself still sees ROADMAP.md: a session that edits it
+        did change something (Stop holds it, a shell edit counts as a change). Equal to tree() when no
+        ROADMAP.md exists, so seals written before this existed stay valid."""
+        if "verdict_tree" not in self._memo:
+            self._memo["tree"], self._memo["verdict_tree"] = self._tree()
+        return self._memo["verdict_tree"]
+
     def _tree(self):
+        """(full, verdict) fingerprints from one git listing: the second leaves out VERDICT_FREE."""
         self.ensure_excluded()
         def z(*args):
             out = git(*args, cwd=self.root)
@@ -340,7 +542,7 @@ class Ctx:
             r = subprocess.run(["git", "hash-object", "--stdin-paths"], cwd=self.root, input="\n".join(to_hash),
                                capture_output=True, text=True)   # without -w: nothing is written
             hashed = dict(zip(to_hash, r.stdout.split())) if r.returncode == 0 else {}
-        h = hashlib.sha256()
+        h, v = hashlib.sha256(), hashlib.sha256()
         for path in paths:
             if path in hashed:
                 digest = hashed[path]
@@ -348,8 +550,11 @@ class Ctx:
                 digest = "missing"
             else:
                 digest = index[path]
-            h.update(f"{path}\0{digest}\0".encode())
-        return h.hexdigest()
+            entry = f"{path}\0{digest}\0".encode()
+            h.update(entry)
+            if path not in VERDICT_FREE:   # git paths are relative to the root: "ROADMAP.md" is the root one only
+                v.update(entry)
+        return h.hexdigest(), v.hexdigest()
 
     def unapproved(self, path):
         """True when this protected file already differs from its approved fingerprint."""
@@ -367,7 +572,14 @@ class Ctx:
             self.relock()
 
     def is_kit_file(self, path):
-        return self.in_work(path) and Path(path).name in KIT_FILES
+        """A file only the kit writes: a KIT_FILES name, or anything under a KIT_DIRS folder of the working folder."""
+        if not self.in_work(path):
+            return False
+        try:
+            parts = Path(path).resolve().relative_to(self.work.resolve()).parts
+        except Exception:
+            return False
+        return Path(path).name in KIT_FILES or any(p in KIT_DIRS for p in parts[:-1])
 
     def log(self, event):
         try:
@@ -408,9 +620,14 @@ def is_large(criteria):
     return str((criteria or {}).get("size", "S")).upper() in ("M", "L")
 
 
-def lint(intent_text, criteria_text, root=None):
+def lint(intent_text, criteria_text, root=None, flow=None):
     """Returns (errors, warnings). Errors (placeholders, unreadable criteria, a spec outside the
-    repository) make check fail. root: the repository, for the spec rules."""
+    repository) make check fail. root: the repository, for the spec rules. flow: the task's flow (flow_from),
+    worked out from the two texts when not given."""
+    if flow is None:
+        flow = flow_from(intent_text, intent_text is not None, criteria_text is not None)
+    if flow in ("behaviours", "conflict"):
+        return lint_behaviours(intent_text, criteria_text, root, flow)
     errors, warnings = [], []
     try:
         crit = json.loads(criteria_text) if criteria_text is not None else None
@@ -468,6 +685,45 @@ def lint(intent_text, criteria_text, root=None):
     return errors, warnings
 
 
+def lint_behaviours(intent_text, criteria_text, root, flow):
+    """lint() for the behaviour flow: INTENT.md's own rules (behaviours, ids, Size, Status), plus the placeholder,
+    vague-word, large-task and spec rules the criteria flow has. Anything that can't be evaluated is an error."""
+    errors, warnings = [], []
+    if flow == "conflict":
+        errors.append("flow conflict: INTENT.md says `Flow: behaviours` but criteria.json exists (keep one flow)")
+    if intent_text is None:
+        return errors + ["INTENT.md can't be read"], warnings
+    base_errors, base_warnings = lint(intent_text, None, None, flow="criteria")   # placeholders and vague words
+    errors += base_errors
+    warnings += base_warnings
+    if flow == "conflict":
+        return errors, warnings
+    mod, why = behaviours_module()
+    if mod is None:
+        return errors + [f"behaviour flow can't be evaluated: {why}"], warnings
+    try:
+        p = mod.parse_intent(intent_text)
+    except Exception as e:
+        return errors + [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], warnings
+    errors += [f"INTENT.md: {e}" for e in p["errors"]]
+    warnings += p.get("warnings", [])
+    if p["size"] in ("M", "L"):
+        heads = [h.strip().lower() for h in re.findall(r"^#+\s*(.+)$", strip_code(intent_text), re.M)]
+        for sec in LARGE_SECTIONS:
+            if not any(h.startswith(sec.lower()) for h in heads):
+                warnings.append(f"INTENT.md: no '## {sec}' section (expected for a medium or large task)")
+    spec = p.get("spec")
+    if spec:
+        if spec.startswith("/") or ".." in Path(spec).parts:
+            errors.append(f"INTENT.md: Spec {spec!r} must be a path inside the repository")
+        elif not SPEC_LAYOUT.match(spec):
+            warnings.append(f"INTENT.md: Spec {spec!r} doesn't follow the layout specs/<NNN>-<short-name>/spec.md")
+    elif root is not None and any(Path(root).glob("specs/*/spec.md")):
+        warnings.append("this repository keeps specs (specs/*/spec.md) but INTENT.md names none: "
+                        "add a `Spec:` header line naming the task's spec")
+    return errors, warnings
+
+
 def read_or_none(path):
     try:
         return path.read_text()
@@ -476,14 +732,15 @@ def read_or_none(path):
 
 
 def trace_problems(ctx, crit):
-    """Medium/large task: trace.md must exist and name every criterion."""
+    """Medium/large task: trace.md must exist and name every criterion (every behaviour, in the behaviour flow)."""
     if not is_large(crit):
         return []
     trace = ctx.work / "trace.md"
     if not trace.exists():
         return [f"no {ctx.rel(trace)}: write the consistency map (criterion → code → proof) before the evaluator"]
     text = trace.read_text()
-    missing = [str(c.get("id")) for c in crit.get("criteria", []) or []
+    items = crit.get("behaviours" if crit.get("flow") == "behaviours" else "criteria", []) or []
+    missing = [str(c.get("id")) for c in items
                if not re.search(r"\b" + re.escape(str(c.get("id"))) + r"\b", text)]
     return [f"{ctx.rel(trace)} leaves out: {', '.join(missing)}"] if missing else []
 
@@ -542,10 +799,138 @@ def quality_note(ctx, path, data):
     errors, warnings = lint(intent, criteria, ctx.root)
     if target == ctx.criteria.resolve():
         warnings = newly_locked(ctx, criteria) + warnings
+    mapping = ""
+    if target == ctx.intent.resolve() and flow_from(intent, True, criteria is not None) == "behaviours":
+        mapping = " " + mapping_state(ctx, intent)
     if not errors and not warnings:
-        return " Quality check of this version: no finding."
+        return " Quality check of this version: no finding." + mapping
     items = [f"✗ {e}" for e in errors] + [f"• {w}" for w in warnings]
-    return " Quality check of this version: " + " | ".join(items[:8]) + (" | …" if len(items) > 8 else "")
+    return (" Quality check of this version: " + " | ".join(items[:8]) + (" | …" if len(items) > 8 else "")
+            + mapping)
+
+
+def sha256_text(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def is_mapper(data):
+    agent = str(data.get("agent_type") or "")
+    return agent == MAPPER[0] or agent.endswith(":" + MAPPER[0])
+
+
+def write_mapping_seal(ctx):
+    """Records which draft behaviours example-mapper read (draft.md as it stood when mapping.md was written: each
+    text's hash, and which were critical) and mapping.md's hash, so a mapping rewritten any other way, or a behaviour changed since, shows in the prompt."""
+    behaviours, critical = {}, []
+    mod, why = behaviours_module()
+    text = read_or_none(ctx.work / "draft.md")
+    if mod is not None and text is not None:
+        parsed = mod.parse_intent(text)["behaviours"]
+        behaviours = {b["id"]: sha256_text(b["text"]) for b in parsed}
+        critical = sorted(b["id"] for b in parsed if b["critical"])
+    else:
+        ctx.log("mapping sealed without behaviours: " + (why or "draft.md can't be read"))
+    ctx.mapping_seal.write_text(json.dumps({"behaviours": behaviours, "critical": critical,
+                                            "mapping": hashlib.sha256(ctx.mapping.read_bytes()).hexdigest()}) + "\n")
+
+
+def seal_review_write(ctx, model, name, data=None):
+    """A test reviewer just wrote reviews/<model>/<name>: seal it with the test file's, the claimed behaviours'
+    and the mutation report's fingerprints. Whatever goes wrong leaves the review unsealed (it doesn't count) and
+    is logged, never raised."""
+    try:
+        mod, why = behaviours_module()
+        if mod is None:
+            ctx.log(f"review not sealed: {why}")
+            return
+        key = name[:-3] if name.endswith(".md") else ""
+        rel = mod.rel_of(key)
+        if not key or mod.key_of(rel) != key:
+            ctx.log(f"review not sealed: {name} is not <key>.md")
+            return
+        tmap, why = mod.load_map(ctx.work)
+        if tmap is None:
+            ctx.log(f"review not sealed: {why}")
+            return
+        intent = mod.parse_intent(read_or_none(ctx.intent) or "")
+        why = mod.seal_review(ctx.root, ctx.work, intent, tmap, model, rel)
+        ctx.log(f"review not sealed ({model}, {rel}): {why}" if why else f"review sealed: {model} {rel}")
+        if not why:
+            fields = metrics_helper("review_fields", read_or_none(ctx.work / REVIEWS_DIR / model / name) or "")
+            verdict, behaviours, judged = fields or (None, {}, {})
+            earlier = metrics_helper("count", ctx.work, "review", {"model": model, "file": rel}) or 0
+            seal = (mod.read_seals(ctx.work) or {}).get(f"{model}/{key}")
+            metric(ctx, data, "review", model=model, file=rel, verdict=verdict, behaviours=behaviours,
+                   mutants_judged=judged, round=earlier + 1,
+                   fingerprint=seal.get("file") if isinstance(seal, dict) else None)
+            round_summary(ctx, mod, intent, tmap, rel)
+    except Exception as e:
+        ctx.log(f"review not sealed: {type(e).__name__}: {e}")
+
+
+def round_summary(ctx, mod, intent, tmap, rel):
+    """When a file's review round ends (its third fresh review, or two that agree), tells the human each model's
+    one-line verdict through systemMessage. A courtesy: whatever fails here is logged, and the seal stands."""
+    try:
+        fresh = mod.fresh_verdicts(ctx.root, ctx.work, intent, tmap, rel)
+        votes = list(fresh.values())
+        accepts, rejects = votes.count("ACCEPT"), votes.count("REJECT")
+        if len(fresh) < 3 and accepts < 2 and rejects < 2:
+            return
+        outcome = "accepted" if accepts >= 2 else "rejected" if rejects >= 2 else "no quorum"
+        lines = [f"[Lodestar] review round for {rel}: {outcome} ({accepts} ACCEPT, {rejects} REJECT)"]
+        for model in mod.REVIEW_MODELS:
+            if model not in fresh:
+                lines.append(f"- {model}: no current review")
+                continue
+            finding = first_finding(read_or_none(mod.review_file(ctx.work, model, rel)) or "")
+            lines.append(f"- {model}: {fresh[model] or 'no verdict line'}" + (f" — {finding}" if finding else ""))
+        print(json.dumps({"systemMessage": "\n".join(lines)}))
+    except Exception as e:
+        ctx.log(f"review round summary skipped: {type(e).__name__}: {e}")
+
+
+def first_finding(text):
+    """The first item under a review's `## Findings`, as one short line; "" when there is none."""
+    inside = False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            if inside:
+                break
+            inside = line[3:].strip().lower() == "findings"
+            continue
+        item = re.sub(r"^\s*[-*]\s*", "", line).strip()
+        if inside and item and item.lower() not in ("none", "none."):
+            return one_line(item, 80)
+    return ""
+
+
+def mapping_state(ctx, intent_text):
+    """One line for INTENT.md's approval prompt: did Example Mapping run on these exact behaviours, on an earlier
+    draft, or not at all. A mapping whose seal is missing, unreadable or doesn't match its content counts as not
+    run. A soft gate: the line informs the human, the decision stays "ask"."""
+    try:
+        mod, why = behaviours_module()
+        if mod is None:
+            return f"Example Mapping: can't be judged ({why})."
+        p = mod.parse_intent(intent_text or "")
+        small = " (For a small task this line is informative only.)" if p["size"] == "S" else ""
+        try:
+            seal = json.loads(ctx.mapping_seal.read_text())
+            sealed, critical = seal["behaviours"], seal["critical"]   # a seal without the flags counts as not run
+            ok = (isinstance(sealed, dict) and isinstance(critical, list)
+                  and seal["mapping"] == hashlib.sha256(ctx.mapping.read_bytes()).hexdigest())
+        except Exception:
+            ok = False
+        if not ok:
+            return "Example Mapping: not run." + small
+        since = [b["id"] for b in p["behaviours"]   # the text or the (critical) flag changed, or it's new
+                 if sealed.get(b["id"]) != sha256_text(b["text"]) or (b["id"] in critical) != b["critical"]]
+        if not since:
+            return "Example Mapping: ran on these behaviours." + small
+        return f"Example Mapping: ran on an earlier draft; changed or added since: {', '.join(since)}." + small
+    except Exception as e:
+        return f"Example Mapping: can't be judged ({type(e).__name__}: {e})."
 
 
 # ---------------------------------------------------------------- verification
@@ -556,23 +941,175 @@ def progress_to_stderr(msg):
     sys.stderr.flush()
 
 
-def check(ctx, progress=None):
-    """Returns (done, report). `progress` (CLI only, never the hooks) is told what runs as it runs."""
+def behaviour_problems(ctx, c, results=None):
+    """The behaviour flow's own done conditions: (problems, notes), one line each. Problems make check fail
+    (coverage against test-map.json, every changed test file mapped, every mapped file accepted by the review
+    quorum); notes are shown and never fail (a deleted test file, a non-Python target). Anything that can't be
+    evaluated is a problem, never a pass. `results` (a dict, for the stage list) gets the counts per stage."""
+    results = {} if results is None else results
+    mod, why = behaviours_module()
+    if mod is None:
+        results["tests"] = [why]
+        return [f"behaviour flow can't be evaluated: {why}"], []
+    try:
+        tmap, why = mod.load_map(ctx.work)
+        if tmap is None:
+            results["tests"] = [why]
+            return [why], []
+        problems, notes = mod.coverage_report(ctx.root, c, tmap)
+        more, more_notes = mod.guard_problems(ctx.root, base_branch(ctx), tmap)
+        results["tests"] = problems + more
+        reviews = mod.review_problems(ctx.root, ctx.work, c, tmap)
+        present = [rel for rel in sorted(tmap) if (ctx.root / rel).is_file()]
+        results["reviews"] = (len(present) - len(reviews), len(present),
+                              any(" rejected by " in p for p in reviews))
+        needs = [rel for rel in present if mod.python_targets(c, tmap[rel])]
+        results["mutants"] = (sum(1 for rel in needs if mod.mutants_fp(ctx.work, rel) is not None), len(needs))
+        return problems + more + reviews, notes + more_notes + mod.mutation_notes(ctx.work, tmap)
+    except Exception as e:
+        results["tests"] = [f"{type(e).__name__}: {e}"]
+        return [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], []
+
+
+def check(ctx, progress=None, data=None):
+    """Returns (done, report), and records the result (metric "check", how "ran"). `progress` (CLI only, never the
+    hooks) is told what runs as it runs; `data` is the hook's input, for the metric's session."""
+    started = time.monotonic()
+    results = {}
+    ok, report = run_check(ctx, progress, results)
+    report = with_stages(ctx, report, results)
+    metric_check(ctx, data, ok, report, "ran", time.monotonic() - started)
+    return ok, report
+
+
+VERDICT_LINES = ("EVERYTHING MATCHES THE INTENT.", "NOT DONE.")
+
+
+def with_stages(ctx, report, results):
+    """check's report with the stage list as its last block, just above the verdict line. A display only: any
+    failure in it leaves the report as it was (logged), so it never changes check's verdict or a Stop."""
+    try:
+        stages = stage_list(ctx, results)
+    except Exception as e:
+        try:
+            ctx.log(f"stage list skipped: {type(e).__name__}: {e}")
+        except Exception:
+            pass
+        return report
+    if not stages:
+        return report
+    lines = report.split("\n")
+    if lines and lines[-1] in VERDICT_LINES:
+        return "\n".join(lines[:-1] + [stages, lines[-1]])
+    return report + "\n" + stages
+
+
+def stage_list(ctx, results):
+    """The task's stages as check saw them, one line each: `[done]`, `[pending]` or `[failing]`, then the stage and
+    a count (`[pending] reviews: 4/6 files accepted`). The same stages as the session's task list (METHOD.md);
+    the behaviour flow adds draft, Example Mapping, tests, reviews and mutants. A stage check didn't reach (the
+    intent isn't approved) is pending. Lines marked "(informative)" never block."""
+    if os.environ.get("INTENT_STAGE_CRASH") == "1":   # tests: a crash here must change nothing
+        raise RuntimeError("stage list crash (INTENT_STAGE_CRASH=1)")
+    flow = results.get("flow")
+    if flow not in ("behaviours", "criteria"):
+        return ""
+    out = []
+
+    def add(state, name, detail=None):
+        out.append(f"[{state}] {name}" + (f": {detail}" if detail else ""))
+    reached = "approval" not in results   # set only when check stopped at the approval
+    if flow == "behaviours":
+        add("done", "draft")
+        state = mapping_state(ctx, read_or_none(ctx.intent) or "")
+        if state.startswith("Example Mapping: ran on these behaviours"):
+            add("done", "Example Mapping")
+        else:
+            add("pending", "Example Mapping", one_line(state.split(": ", 1)[-1], 80) + " (informative)")
+    if not reached:
+        add("failing", "approval", one_line(results["approval"], 80))
+    elif results.get("quality"):
+        add("failing", "approval", f"{results['quality']} intent quality error(s)")
+    else:
+        add("done", "approval")
+    if flow == "behaviours":
+        tests = results.get("tests")
+        if tests is None:
+            add("pending", "tests")
+        elif tests:
+            add("failing", "tests", f"{len(tests)} coverage problem(s)")
+        else:
+            add("done", "tests", "every behaviour covered")
+        rev = results.get("reviews")
+        if rev is None:
+            add("pending", "reviews")
+        else:
+            accepted, total, rejected = rev
+            add("done" if accepted == total else "failing" if rejected else "pending", "reviews",
+                f"{accepted}/{total} files accepted")
+        mut = results.get("mutants")
+        if mut is None:
+            add("pending", "mutants")
+        elif mut[1] == 0:
+            add("done", "mutants", "no critical Python target")
+        else:
+            add("done" if mut[0] == mut[1] else "pending", "mutants", f"{mut[0]}/{mut[1]} reports")
+    chk = results.get("checks")
+    if chk is None:
+        add("pending", "checks")
+    else:
+        passed, total, manual = chk
+        detail = f"{passed}/{total} passing" + (f", {manual} manual" if manual else "")
+        add("done" if passed == total else "failing", "checks", detail)
+    if results.get("trace") is not None:
+        add("failing" if results["trace"] else "done", "trace")
+    ev = results.get("evaluator")
+    if ev is None:
+        add("pending", "evaluator")
+    elif ev == "PASS":
+        add("done", "evaluator")
+    else:
+        add("pending" if ev == "none" else "failing", "evaluator",
+            {"none": "no verdict yet", "FAIL": "FAIL", "unsealed": "PASS not recorded by the agent",
+             "stale": "PASS is stale"}.get(ev, ev))
+    return "\n".join(out)
+
+
+def metric_check(ctx, data, ok, report, how, seconds):
+    """The "check" metric: the result, how many ✗ lines (a failed command's output, indented, doesn't count),
+    whether it ran or was reused, and how long it took."""
+    failing = sum(1 for l in report.splitlines() if l.startswith("✗") or l.startswith("  ✗ "))
+    metric(ctx, data, "check", ok=ok, failing=failing, how=how, seconds=round(seconds, 3))
+
+
+def run_check(ctx, progress=None, found=None):
+    """(ok, report). `found` (a dict) gets what each stage gave, for the stage list (stage_list)."""
+    found = {} if found is None else found
     say = progress or (lambda msg: None)
     lines, ok = [], True
+    found["flow"] = ctx.flow()
     probs = ctx.lock_problems()
     if probs:
+        found["approval"] = probs[0]
         return False, "FAILED — intent:\n" + "\n".join("  ✗ " + p for p in probs)
+    flow = ctx.flow()
     c = ctx.load_criteria()
-    errors, _ = lint(read_or_none(ctx.intent), read_or_none(ctx.criteria), ctx.root)
+    if flow == "behaviours" and c is None:   # unreadable INTENT.md or a missing/broken module: never done
+        why = getattr(ctx, "flow_error", None) or "behaviour flow can't be evaluated"
+        found["approval"] = why
+        return False, f"✗ {why}\nNOT DONE."
+    errors, _ = lint(read_or_none(ctx.intent), read_or_none(ctx.criteria), ctx.root, flow)
     spec = ctx.spec_file(c)
     if ctx.spec_problem(c):
         errors.append(ctx.spec_problem(c))
     elif spec is not None and not spec.exists():
-        errors.append(f"the spec named in criteria.json is missing: {ctx.rel(spec)}")
+        where = "INTENT.md" if flow == "behaviours" else "criteria.json"
+        errors.append(f"the spec named in {where} is missing: {ctx.rel(spec)}")
     for e in errors:
         ok = False
         lines.append(f"✗ intent quality: {e} (run {script_cmd()} lint)")
+    found["quality"] = len(errors)
+    counts = found["checks"] = [0, 0, 0]   # passed, run, manual
     # Criteria often share one slow command (a whole test module): run each distinct command once per check and
     # reuse its result. Keyed by the exact string, no normalisation: two spellings of one command run twice.
     # Nothing outlives this call; reusing a whole unchanged check is the Stop hook's job (check_key).
@@ -580,6 +1117,7 @@ def check(ctx, progress=None):
     for crit in c.get("criteria", []):
         cmd = crit.get("verify", "manual")
         if cmd == "manual":
+            counts[2] += 1
             lines.append(f"• {crit['id']} {crit['text']} — manual check (by the evaluator)")
             continue
         key = cmd if isinstance(cmd, str) else repr(cmd)   # a malformed (unhashable) verify must not crash check
@@ -597,28 +1135,46 @@ def check(ctx, progress=None):
             results[key] = (crit["id"], passed, out)
             say(f"  {'✓' if passed else '✗'} {crit['id']} ({time.monotonic() - started:.1f} s)")
         ok &= passed
+        counts[0] += int(passed)
+        counts[1] += 1
         lines.append(f"{'✓' if passed else '✗'} {crit['id']} {crit['text']}")
         if not passed:
             lines += ["    " + l for l in out.strip().splitlines()[-12:]]
     ctx.forget()   # the verify commands may have changed files: what git said before them is stale
-    for t in trace_problems(ctx, c):
+    if flow == "behaviours":   # after the Checks commands: coverage and guard, then reviews (§8's order)
+        problems, notes = behaviour_problems(ctx, c, found)
+        for p in problems:
+            ok = False
+            lines.append(f"✗ {p}")
+        lines += [f"• {n}" for n in notes]
+    traced = trace_problems(ctx, c)
+    found["trace"] = traced if is_large(c) else None
+    for t in traced:
         ok = False
         lines.append(f"✗ consistency pass: {t}")
     if not ctx.eval.exists():
         ok = False
+        found["evaluator"] = "none"
         lines.append("✗ no verdict from the independent evaluator yet (intent-evaluator agent)")
     else:
         first = ctx.eval.read_text().strip().splitlines()[:1]
         if first != ["VERDICT: PASS"]:
             ok = False
+            found["evaluator"] = "FAIL"
             lines.append(f"✗ evaluator verdict: FAIL (see {ctx.rel(ctx.eval)})")
         elif not (seal := ctx.read_seal()) or seal.get("eval") != ctx.eval_hash():
             ok = False
+            found["evaluator"] = "unsealed"
             lines.append("✗ PASS verdict not recorded by the intent-evaluator agent: run it again")
-        elif seal.get("tree") != ctx.tree():
+        elif seal.get("tree") not in (ctx.verdict_tree(), ctx.tree()):
+            # A roadmap-only change keeps the PASS (verdict_tree). The full tree also matches a seal written by a kit
+            # from before ROADMAP.md was set aside (an older plugin, or the copy a repository's settings run): it
+            # means nothing at all changed, so it is never looser than the verdict fingerprint.
             ok = False
+            found["evaluator"] = "stale"
             lines.append("✗ PASS verdict is stale: the code changed since, run the evaluator again")
         else:
+            found["evaluator"] = "PASS"
             lines.append("✓ independent evaluator: PASS")
     lines.append("EVERYTHING MATCHES THE INTENT." if ok else "NOT DONE.")
     return ok, "\n".join(lines)
@@ -665,7 +1221,87 @@ def hook_session_start(ctx, data):
         out += ["\n### PROGRESS.md (tail)", "\n".join(ctx.progress.read_text().splitlines()[-30:])]
     if cleaned:
         out += ["\n### Other working folders"] + cleaned
+    try:
+        state = task_state(ctx)
+        if state:
+            out += ["\n### Where the task stands"] + state
+    except Exception as e:   # the state is a courtesy: the session starts with the rest
+        ctx.log(f"session-start: task state skipped: {type(e).__name__}: {e}")
     print("\n".join(out))
+
+
+def cached_check(ctx):
+    """(ok, report) of the last check kept in .check-cache (by the Stop hook or `check`), or None. Read only: never
+    runs a check, so it may be stale; anything unreadable is None."""
+    try:
+        cached = json.loads(ctx.check_cache.read_text())
+        if isinstance(cached, dict) and isinstance(cached.get("ok"), bool) and isinstance(cached.get("report"), str):
+            return cached["ok"], cached["report"]
+    except Exception:
+        pass
+    return None
+
+
+def open_conditions(ctx):
+    """The open done conditions of the last cached check, one line each: its ✗ lines, then the stages not done."""
+    cached = cached_check(ctx)
+    if cached is None:
+        return ["no check has run yet (the Stop hook runs one, or intent.py check)"]
+    ok, report = cached
+    if ok:
+        return ["none: the last check was green"]
+    lines = [l.strip() for l in report.splitlines() if l.startswith("✗") or l.startswith("  ✗ ")]
+    lines += [l for l in report.splitlines() if l.startswith(("[pending]", "[failing]"))]
+    return lines or ["the last check failed: run intent.py check to see why"]
+
+
+def task_state(ctx):
+    """Where the branch's task stands, as lines for Claude's context (SessionStart, SubagentStart): the flow and
+    size, the approved behaviours (or criteria) with their text, and the open done conditions from the last
+    cached check. None when the branch has no task. Reads files only: never runs a check."""
+    flow = ctx.flow()
+    if flow not in ("behaviours", "criteria") or not ctx.intent.exists():
+        return None
+    c = ctx.load_criteria()
+    c = c if isinstance(c, dict) else {}
+    approved = ctx.lock.exists() and ctx.approved()
+    out = [f"Flow: {flow}", f"Size: {c.get('size') or '?'}", f"Intent: {state_summary(ctx)}"]
+    key = "behaviours" if flow == "behaviours" else "criteria"
+    items = [i for i in (c.get(key) or []) if isinstance(i, dict)]
+    out.append(("Approved " if approved else "Not yet approved ") + key + ":")
+    out += [f"- {i.get('id')}: {i.get('text')}" for i in items] or ["- (none readable)"]
+    out.append("Open done conditions (from the last check; it may be stale, and this never runs one):")
+    out += ["- " + l for l in open_conditions(ctx)]
+    return out
+
+
+def hook_subagent_start(ctx, data):
+    """Gives a subagent (a reviewer, the evaluator, an implementer) the task's state as additionalContext, so it
+    starts from it instead of re-reading files. Nothing when the branch has no task; never runs a check."""
+    state = task_state(ctx)
+    if not state:
+        return
+    text = "\n".join([f"[Lodestar] The task on branch \"{ctx.branch}\" (working folder {ctx.rel(ctx.work)}/):"]
+                     + state)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": text}}))
+
+
+def bell_on():
+    """The plugin's `bell` option (userConfig), which Claude Code passes as CLAUDE_PLUGIN_OPTION_BELL."""
+    return os.environ.get("CLAUDE_PLUGIN_OPTION_BELL", "").strip().lower() in ("true", "1")
+
+
+def notify_sequence(message):
+    """A desktop notification as a terminal escape sequence (OSC 777), with the terminal bell first only when the
+    human turned the `bell` option on. The message is one short line with no control character."""
+    text = one_line(message, 100).replace(";", ",") or "Claude Code needs your attention"
+    return ("\u0007" if bell_on() else "") + "\u001b]777;notify;Lodestar;" + text + "\u0007"
+
+
+def hook_notification(ctx, data):
+    """Claude Code waits for the human (a permission prompt, an idle prompt, a question): a desktop notification
+    through terminalSequence. Writes nothing and reads no task state."""
+    print(json.dumps({"terminalSequence": notify_sequence(data.get("message") or "Claude Code needs your attention")}))
 
 
 def folder_ctx(ctx, folder):
@@ -686,10 +1322,12 @@ def keep_reason(other):
         return f"a question is pending in {other.needs_human.name}"
     if other.intent.exists() or other.criteria.exists():
         c = other.load_criteria()
+        behaviours = other.flow() == "behaviours"
         if c is None:
-            return "its criteria.json is missing or unreadable"
+            return "its INTENT.md can't be read" if behaviours else "its criteria.json is missing or unreadable"
         if c.get("status") != "done" or not other.approved():
-            return "its task isn't marked done (approved, \"status\": \"done\")"
+            return ("its task isn't marked done (approved, Status: done)" if behaviours
+                    else "its task isn't marked done (approved, \"status\": \"done\")")
     return None
 
 
@@ -752,14 +1390,45 @@ def hook_prompt(ctx, data):
     # a question-and-answer turn must not be blocked by Stop.
     print(f"[Intent mode] Branch \"{ctx.branch}\", intent: {state_summary(ctx)}. "
           f"If this message adds, removes or changes a requirement, first update "
-          f"{ctx.rel(ctx.work)}/INTENT.md and criteria.json (the human will approve) before coding. "
+          f"{intent_files(ctx)} (the human will approve) before coding. "
           f"Otherwise, keep working from the version in force.")
 
 
+def intent_files(ctx):
+    """The files the human approves for this branch's task, for hook messages: INTENT.md and criteria.json in
+    the criteria flow; INTENT.md alone in the behaviour flow, which new tasks use by default."""
+    work = ctx.rel(ctx.work)
+    try:
+        flow = ctx.flow()
+    except Exception:
+        flow = "none"
+    if flow in ("criteria", "conflict"):
+        return f"{work}/INTENT.md and criteria.json"
+    if flow == "behaviours":
+        return f"{work}/INTENT.md"
+    return f"{work}/INTENT.md (behaviour flow by default; criteria.json too only in the criteria flow)"
+
+
+def one_line(text, limit=120):
+    """`text` as one short line for the human (systemMessage, notification, status line): its first clause, with
+    control characters removed (so it can't carry an escape sequence) and cut at `limit` characters."""
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or "")).strip()
+    text = re.split(r"(?<=[.;])\s", text, maxsplit=1)[0].rstrip(".;: ")
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def decide(decision, reason):
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                             "permissionDecision": decision,
-                                             "permissionDecisionReason": reason}}))
+    """Answers a PreToolUse call: the full reason goes to Claude, a one-line summary to the human."""
+    out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                  "permissionDecision": decision,
+                                  "permissionDecisionReason": reason}}
+    try:
+        label = {"deny": "denied", "ask": "approval asked"}.get(decision)
+        if label:
+            out["systemMessage"] = f"[Lodestar] {label}: " + one_line(re.sub(r"^Intent mode:\s*", "", reason))
+    except Exception:
+        pass   # the summary is a courtesy: the decision goes out without it
+    print(json.dumps(out))
     sys.exit(0)
 
 
@@ -784,6 +1453,49 @@ def is_evaluator(data):
     return agent == EVALUATOR or agent.endswith(":" + EVALUATOR)
 
 
+def named_agent(agent, names):
+    """The entry of `names` that `agent` is, plugin namespace (`<plugin>:<name>`) allowed, or None."""
+    agent = str(agent or "")
+    return next((n for n in names if agent == n or agent.endswith(":" + n)), None)
+
+
+def reviewer_model(data):
+    """The model of the test reviewer running this tool call (from its agent_type), or None for anyone else."""
+    name = named_agent(data.get("agent_type"), REVIEWERS)
+    return REVIEWERS[name] if name else None
+
+
+def model_override(data):
+    """For an Agent/Task launch of an agent whose model is fixed by definition (the reviewers, example-mapper)
+    with another `model`: the deny reason. None otherwise. An absent, null or blank model is no override; any
+    other spelling (a full model id, "inherit") is refused unless it is the fixed alias itself."""
+    if data.get("tool_name") not in AGENT_TOOLS:
+        return None
+    ti = data.get("tool_input")
+    if not isinstance(ti, dict):
+        return None
+    name = named_agent(ti.get("subagent_type"), FIXED_MODELS)
+    model = ti.get("model")
+    if name is None or model is None or (isinstance(model, str) and not model.strip()):
+        return None
+    if isinstance(model, str) and model.strip().lower() == FIXED_MODELS[name]:
+        return None
+    return (f"Intent mode: {name} runs on {FIXED_MODELS[name]} by definition; launch it without a model "
+            "override.")
+
+
+def review_folder_target(ctx, path):
+    """(model, file name) when `path` is directly inside a model's folder under the working folder's reviews/,
+    ("", "") for any other path under reviews/, None outside it."""
+    try:
+        parts = Path(path).resolve().relative_to((ctx.work / REVIEWS_DIR).resolve()).parts
+    except (OSError, ValueError):
+        return None
+    if len(parts) == 2 and parts[0] in REVIEWERS.values():
+        return parts[0], parts[1]
+    return "", ""
+
+
 # ---------------------------------------------------------------- merge window
 # On a branch with no open task, fixing what a merge brings in needs no throwaway intent: conflicted files are
 # free, and one human approval covers the other fixes until the next commit (README, "Merges on a branch with
@@ -799,10 +1511,13 @@ def no_open_task(ctx):
     unreadable criteria.json or approval record is an open task (fail safe): its intent comes first."""
     if not ctx.intent.exists() and not ctx.criteria.exists():
         return True
-    try:
-        c = json.loads(ctx.criteria.read_text())
-    except (OSError, ValueError):
-        return False
+    if ctx.flow() == "behaviours":
+        c = ctx.load_criteria()   # None when unreadable: an open task
+    else:
+        try:
+            c = json.loads(ctx.criteria.read_text())
+        except (OSError, ValueError):
+            return False
     if not (isinstance(c, dict) and c.get("status") == "done"):
         return False
     if not ctx.lock.exists():
@@ -997,6 +1712,12 @@ def hook_pre_tool(ctx, data):
     tool = data.get("tool_name")
     if tool == "Bash":
         return pre_bash(ctx, data)
+    if tool in AGENT_TOOLS:
+        reason = model_override(data)
+        if reason:
+            ctx.log(f"deny model-override {(data.get('tool_input') or {}).get('subagent_type')}")
+            decide("deny", reason)
+        return
     if tool not in EDIT_TOOLS:
         return
     path = tool_path(ctx, data)
@@ -1010,6 +1731,19 @@ def hook_pre_tool(ctx, data):
             return
         ctx.log("deny eval-by-main-session")
         decide("deny", "Intent mode: only the intent-evaluator agent writes the verdict. Run that agent.")
+    if Path(path).resolve() == ctx.mapping.resolve():
+        if is_mapper(data):
+            return
+        ctx.log("deny mapping-by-other")
+        decide("deny", "Intent mode: only the example-mapper agent writes mapping.md. Run that agent on draft.md.")
+    review = review_folder_target(ctx, path)
+    if review is not None:
+        own = reviewer_model(data)
+        if own and review[0] == own and review[1].endswith(".md"):
+            return
+        ctx.log(f"deny review-by-{data.get('agent_type') or 'main-session'}")
+        decide("deny", "Intent mode: only test-reviewer-<model> writes reviews, and only its own file "
+                       f"{REVIEWS_DIR}/<model>/<key>.md. Run that reviewer agent on the test file.")
     if ctx.is_protected(path) and no_prompts(data):
         ctx.log(f"deny protected-in-{data.get('permission_mode')} {ctx.rel(Path(path).resolve())}")
         decide("deny", "Intent mode: this permission mode skips approval prompts, so the source of truth "
@@ -1047,8 +1781,8 @@ def hook_pre_tool(ctx, data):
             return
         ctx.log(f"deny code-before-approval {ctx.rel(Path(path).resolve())}")
         decide("deny", "Intent mode: " + "; ".join(ctx.lock_problems()) + ". Before changing any code, "
-               f"write {ctx.rel(ctx.work)}/INTENT.md and criteria.json (format in the intent mode "
-               "instructions) and get them approved by the human.")
+               f"write {intent_files(ctx)} (format in the intent mode instructions) and get the human's "
+               "approval.")
 
 
 def pre_bash(ctx, data):
@@ -1070,11 +1804,12 @@ def pre_bash(ctx, data):
     work_paths = re.findall(r"\.claude/work[^\s;&|'\"]*", cmd)
     risky_paths = [w for w in work_paths if not w.endswith(FREE_FILES)]
     for target in REDIRECT.findall(cmd):
-        if target.endswith(sensitive) or ("/OFF" in target) or \
-                (".claude/work" in target and any(c in target for c in "*?[")):
+        if target.endswith(sensitive) or ("/OFF" in target) or any(f"{d}/" in target for d in KIT_DIRS) or \
+                (".claude/work" in target and (any(c in target for c in "*?[") or f"/{REVIEWS_DIR}/" in target)):
             deny("redirect", "change INTENT.md / criteria.json only with the edit tools (the human "
-                 "approves); eval.md is written by the intent-evaluator agent; the kit's files are its own.")
-    if WRITE_CMD.search(cmd) and (any(n in cmd for n in sensitive) or risky_paths):
+                 "approves); eval.md is written by the intent-evaluator agent, reviews by the test-reviewer "
+                 "agents; the kit's files are its own.")
+    if WRITE_CMD.search(cmd) and (any(n in cmd for n in sensitive + KIT_DIRS) or risky_paths):
         deny("write", "this command would change the source of truth, the verdict, the kit's state or the "
              "working folder. Use the edit tools for INTENT.md / criteria.json; read files with Read.")
 
@@ -1205,12 +1940,33 @@ def hook_post_tool(ctx, data):
         if before and after and before != after:
             note_change(ctx, data, "shell change")
         return
+    if data.get("tool_name") in AGENT_TOOLS:   # the subagent finished: record it, nothing else (not a change)
+        ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+        metric(ctx, data, "agent", agent=str(ti["subagent_type"]) if ti.get("subagent_type") else None,
+               **(metrics_helper("agent_fields", data.get("tool_response")) or {}))
+        return
     path = tool_path(ctx, data)
     if data.get("tool_name") not in EDIT_TOOLS or not path or not ctx.in_repo(path):
         return
     if Path(path).resolve() == ctx.eval.resolve() and is_evaluator(data):
         ctx.write_seal()
-        ctx.log("verdict sealed: " + " ".join(ctx.eval.read_text().split()[:2]))
+        words = ctx.eval.read_text().split()[:2]
+        ctx.log("verdict sealed: " + " ".join(words))
+        metric(ctx, data, "evaluator", verdict=words[1] if len(words) == 2 and words[0] == "VERDICT:" else None)
+        return
+    if Path(path).resolve() == ctx.mapping.resolve() and is_mapper(data):
+        write_mapping_seal(ctx)
+        ctx.log("mapping sealed")
+        try:
+            sealed = len(json.loads(ctx.mapping_seal.read_text())["behaviours"])
+        except Exception:
+            sealed = None
+        metric(ctx, data, "mapping", behaviours=sealed,
+               **(metrics_helper("mapping_fields", read_or_none(ctx.mapping) or "") or {}))
+        return
+    review = review_folder_target(ctx, path)
+    if review and review[0] and review[0] == reviewer_model(data):
+        seal_review_write(ctx, review[0], review[1], data)
         return
     resolved = Path(path).resolve()
     free = resolved.parent == ctx.work.resolve() and resolved.name in FREE_FILES
@@ -1235,8 +1991,15 @@ def hook_post_tool(ctx, data):
         before = (ctx.read_lock() or {}).get("requirements")
         ctx.relock(only=path)              # the human just approved this file ("ask" permission)
         ctx.log(f"approved {ctx.rel(Path(path).resolve())}")
-        if before != ctx.hashes(requirements_only=True):   # new requirements: old verdict is void
+        changed = before != ctx.hashes(requirements_only=True)
+        if changed:   # new requirements: old verdict is void
             ctx.drop_verdict()
+        try:
+            c = ctx.load_criteria()
+            size = c.get("size") if isinstance(c, dict) else None
+        except Exception:
+            size = None
+        metric(ctx, data, "approval", file=ctx.rel(Path(path).resolve()), requirements_changed=changed, size=size)
 
 
 def only_subagents(tasks):
@@ -1272,17 +2035,54 @@ def read_blocks(path):
 def check_key(ctx, c):
     """Fingerprint of everything check() reads: the code, the source of truth and every protected file (read
     directly, since the code fingerprint leaves out what git ignores), the approval record, the verdict, the trace
-    and the kit itself. Byte-identical inputs give the same result, so the Stop hook may reuse it."""
+    and the kit itself. Byte-identical inputs give the same result, so the Stop hook may reuse it. In the behaviour
+    flow it also covers the review state (map, seals, reviews, mutation reports, the mapping) and the commit the
+    test guard compares with, which the tree fingerprint doesn't see. The root ROADMAP.md is left out (verdict_tree),
+    so the closing walk's roadmap edit reuses the result; a verify command that reads it isn't rerun for that
+    change alone (docs/limitations.md)."""
     h = hashlib.sha256()
     try:
         protected = ctx.protected_files()   # INTENT.md, criteria.json, protected tests, the spec
     except Exception:
         protected = [ctx.intent, ctx.criteria]
-    files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", Path(__file__)]
-    h.update(str(ctx.tree()).encode())
+    module = os.environ.get("INTENT_BEHAVIOURS_MODULE") or "behaviours"   # the one behaviours_module() loads
+    kit = [Path(__file__), HERE / "behaviours.py", HERE / "mutants.py"]
+    if MODULE_NAME.match(module):
+        kit.append(HERE / f"{module}.py")
+    h.update(b"module\0" + module.encode() + b"\0")
+    files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", ctx.work / "test-map.json",
+                         ctx.work / ".review-seals.json", ctx.mapping, ctx.mapping_seal] + kit
+    h.update(str(ctx.verdict_tree()).encode())   # ROADMAP.md aside: a roadmap-only change reuses the result
+    h.update(b"guard\0" + guard_start(ctx).encode() + b"\0")
     for f in files:
         h.update(file_state(f))
+    for folder in (ctx.work / REVIEWS_DIR, ctx.work / ".mutants"):   # what the review quorum reads, file by file
+        h.update(b"dir" + file_state(folder)[:1])
+        try:
+            entries = sorted(folder.rglob("*"))
+        except OSError:
+            entries = []
+        for f in entries:
+            name = str(f.relative_to(folder)).encode()
+            h.update(len(name).to_bytes(8, "big") + name + file_state(f))
     return h.hexdigest()
+
+
+def guard_start(ctx):
+    """What the behaviour flow's test guard compares the tree with, for check_key: `git merge-base HEAD <base>`, or
+    HEAD when there is no base branch or no merge-base. A moved base (or HEAD) changes which test files count as
+    changed without changing any file, so a cached result must not be reused then. "" outside the behaviour flow
+    (its check doesn't look at history: no extra git call); "?" when it can't be told."""
+    try:
+        if ctx.flow() != "behaviours":
+            return ""
+        base = base_branch(ctx)
+        start = git("merge-base", "HEAD", base, cwd=ctx.root) if base else None
+        if not start:
+            start = git("rev-parse", "-q", "--verify", "HEAD^{commit}", cwd=ctx.root)
+        return f"{base or ''}:{(start or '?').strip()}"
+    except Exception:
+        return "?"
 
 
 def file_state(f):
@@ -1310,7 +2110,7 @@ def file_state(f):
         return b"U"   # e.g. a parent folder that denies access: unreadable, never "missing"
 
 
-def stop_check(ctx, c):
+def stop_check(ctx, c, data=None):
     """check() for the Stop hook: reuses the last result when its inputs are unchanged (a question-and-answer turn
     must not rerun minutes of tests). Returns (ok, report, how). Anything wrong with the cache means a full run."""
     key = check_key(ctx, c)
@@ -1318,11 +2118,12 @@ def stop_check(ctx, c):
         cached = json.loads(ctx.check_cache.read_text())
         if (isinstance(cached, dict) and cached.get("key") == key and isinstance(cached.get("ok"), bool)
                 and isinstance(cached.get("report"), str)):
+            metric_check(ctx, data, cached["ok"], cached["report"], "reused", 0)
             return cached["ok"], cached["report"], "reused"
     except Exception:
         pass
     started = time.monotonic()
-    ok, report = check(ctx)
+    ok, report = check(ctx, data=data)
     how = f"ran in {time.monotonic() - started:.1f} s"
     store_check(ctx, c, key, ok, report)
     return ok, report, how
@@ -1344,32 +2145,50 @@ def store_check(ctx, c, key, ok, report):
             pass
 
 
+def first_failing(report):
+    """The first failing condition of a check report (its first ✗ line), as one short line."""
+    for line in str(report).splitlines():
+        if line.lstrip().startswith("✗"):
+            return one_line(line.lstrip()[1:], 100)
+    return "see the report"
+
+
+def unreadable_report(ctx):
+    """Why the task's state can't be read, for the Stop hook (load_criteria() gave None)."""
+    if ctx.flow() == "behaviours":
+        return "✗ " + (getattr(ctx, "flow_error", None) or ctx.rel(ctx.intent) + " can't be read")
+    return f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed)."
+
+
 def hook_stop(ctx, data):
     sync_askers(ctx)
     if not ctx.lock.exists():
         return   # no approved intent yet: the pre-tool gate holds the code instead
     if asked_by(ctx, data):
         ctx.log("stop allowed: question pending for the human")
+        metric(ctx, data, "stop", outcome="allowed", reason="question pending for the human")
         return
     c = ctx.load_criteria()
     if c is not None and c.get("status") == "done" and ctx.approved():
         ctx.log("stop allowed: task done")
+        metric(ctx, data, "stop", outcome="allowed", reason="task done")
         return
     if not holds(ctx, data):   # e.g. a /btw side chat or a second terminal that only reads
         ctx.log(f"stop allowed: session {session_key(data)[:8]} changed nothing for the task")
         print(json.dumps({"systemMessage": f"[Intent mode] This session changed nothing for the task on branch "
                                            f"\"{ctx.branch}\", so it is not held to its done check."}))
+        metric(ctx, data, "stop", outcome="allowed", reason="session changed nothing for the task")
         return
     if only_subagents(data.get("background_tasks")):
         ctx.log("stop allowed: background subagent still running")
+        metric(ctx, data, "stop", outcome="allowed", reason="background subagent still running")
         return   # e.g. the evaluator is running: Claude Code resumes the session when it finishes
     own = session_file(ctx, data)
     counter = own if own is not None and ctx.sessions.is_dir() else ctx.blocks   # per session when it can be told apart
     if c is None:
-        ok, report, how = (False, f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed).",
-                           "not run")
+        ok, report, how = False, unreadable_report(ctx), "not run"
     else:
-        ok, report, how = stop_check(ctx, c)
+        ok, report, how = stop_check(ctx, c, data)
     def reset():
         if counter is ctx.blocks:
             ctx.blocks.unlink(missing_ok=True)
@@ -1378,6 +2197,7 @@ def hook_stop(ctx, data):
     if ok:
         reset()
         ctx.log(f"stop allowed: check green ({how})")
+        metric(ctx, data, "stop", outcome="allowed", reason="check green")
         return
     n, last_tree, total = read_blocks(counter)
     tree = ctx.tree()
@@ -1393,21 +2213,44 @@ def hook_stop(ctx, data):
         add_asker(ctx, data, before)
         reset()
         ctx.log(f"stop handed back to the human (check {how})")
+        metric(ctx, data, "stop", outcome="handed_back", reason=why, restart=n, total=total)
+        try:   # tell the human, in one line and on the desktop; a failure here changes nothing above
+            msg = f"[Lodestar] handed back to you after {why}: the question is in {ctx.rel(ctx.needs_human)}"
+            print(json.dumps({"systemMessage": msg,
+                              "terminalSequence": notify_sequence(f"Handed back to you: {first_failing(report)}")}))
+        except Exception as e:
+            ctx.log(f"hand-back notice skipped: {type(e).__name__}: {e}")
         return
     counter.write_text(json.dumps({"n": n, "tree": tree, "total": total}))
     bg = data.get("background_tasks")
     kinds = ",".join(str(t.get("type") or t.get("kind") or "?") if isinstance(t, dict) else type(t).__name__
                      for t in bg) if isinstance(bg, list) else type(bg).__name__
     ctx.log(f"stop-block {n}/{MAX_BLOCKS} background={kinds or 'none'} check {how}")
-    sys.stderr.write(f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
-                     "Keep going until everything matches. If you need a decision from the human "
-                     "(ambiguity, a criterion that looks wrong), write the question in "
-                     f"{ctx.rel(ctx.needs_human)} and in PROGRESS.md, ask it, then stop.\n")
+    metric(ctx, data, "stop", outcome="held", reason="not done", restart=n, total=total)
+    try:
+        headline = f"[Lodestar] not done: {first_failing(report)}\n"
+    except Exception:
+        headline = "[Lodestar] not done: see the report\n"
+    reason = (headline + f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
+              "Keep going until everything matches. If you need a decision from the human "
+              "(ambiguity, a criterion that looks wrong), write the question in "
+              f"{ctx.rel(ctx.needs_human)} and in PROGRESS.md, ask it, then stop.\n")
+    # Exit 2 blocks on its own, even if the JSON were lost or ignored. Claude Code still reads JSON on exit 2: the
+    # blocking decision's reason is what Claude gets, and systemMessage is the human's one line. stderr keeps the
+    # same text, for a client that ignores the JSON.
+    try:
+        print(json.dumps({"decision": "block", "reason": reason, "systemMessage": headline.rstrip("\n")}))
+    except Exception as e:   # the exit code below still holds the session
+        ctx.log(f"stop JSON skipped: {type(e).__name__}: {e}")
+    sys.stderr.write(reason)
     sys.exit(2)
 
 
 # ---------------------------------------------------------------- manual commands
 BACKLOG_TAG = re.compile(r"\[(kept:\s*[^\]\s][^\]]*|dropped|done)\]\s*$", re.I)   # at the end of the item's line
+# The agent's proposal, written with the item (METHOD.md rule 7). Not a decision: BACKLOG_TAG doesn't match it, so
+# the item stays unsettled until the human confirms it and the agent turns it into its tag.
+BACKLOG_PROPOSAL = re.compile(r"\s*\[proposed:\s*([^\]]*?)\s*\]\s*$", re.I)
 LIST_ITEM = re.compile(r"^( *)(?:[-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?$")
 
 
@@ -1455,6 +2298,22 @@ def unsettled_backlog(ctx):
             pending.append(f"(not under a decided top-level item) {s}")
             owner = False
     return pending
+
+
+def by_proposal(pending):
+    """close's refusal lines for unsettled_backlog()'s items, grouped under the agent's proposal (first seen first,
+    items without one last), so the human confirms the whole list in one answer instead of item by item."""
+    groups = {}
+    for item in pending:
+        m = BACKLOG_PROPOSAL.search(item)
+        where = m.group(1) if m and m.group(1) else None
+        text = item[:m.start()] if m and m.group(1) else item
+        groups.setdefault(where, []).append(text)
+    out = []
+    for where in [w for w in groups if w is not None] + ([None] if None in groups else []):
+        out.append(f"  Proposed: {where}" if where is not None else "  No proposal yet:")
+        out += [f"    - {t[:100]}" for t in groups[where]]
+    return out
 
 
 def uncommitted(ctx):
@@ -1555,9 +2414,80 @@ def branch_advice(ctx):
     return ["", head + ":"] + ["  " + s for s in steps]
 
 
-def cmd_close(ctx, yes, force=False, reuse=False):
+def repo_rel(ctx, arg):
+    """A path given on the command line (relative to the current folder, or absolute) as a repository-relative
+    POSIX path; the argument unchanged when it lies outside the repository (it then matches no map entry)."""
+    p = Path(os.path.abspath(arg))
+    for base in (ctx.root, ctx.root.resolve()):
+        for cand in (p, p.parent.resolve() / p.name):
+            try:
+                return cand.relative_to(base).as_posix()
+            except ValueError:
+                continue
+    return arg
+
+
+def cmd_mutants(ctx, args):
+    """`intent.py mutants <test-file>`: the mutation report for one mapped test file (a command, never a hook).
+    Exit 0 with a summary; 1 when the file isn't mapped, the baseline is broken or the run fails (an interrupted
+    or crashing run writes no report)."""
+    if len(args) != 1:
+        print(f"Usage: {script_cmd()} mutants <test-file>")
+        return 1
+    mod, why = kit_module("mutants")
+    bmod, bwhy = behaviours_module()
+    if mod is None or bmod is None:
+        print(f"[Intent mode] mutants can't run: {why or bwhy}")
+        return 1
+    rel = repo_rel(ctx, args[0])
+    print(f"[Intent mode] mutants for {rel} (each mutant runs in a temporary copy; this can take a while)...",
+          file=sys.stderr, flush=True)
+    try:
+        report = mod.run_mutants(ctx, rel, bmod)
+    except mod.MutantsError as e:
+        print(f"[Intent mode] mutants: {e}")
+        return 1
+    except Exception as e:
+        print(f"[Intent mode] mutants failed, no report written: {type(e).__name__}: {e}")
+        return 1
+    if report is None:
+        print(f"[Intent mode] {rel}: nothing to mutate (no critical behaviour with a Python target "
+              "`path.py::function`); no report needed.")
+        return 0
+    metric(ctx, None, "mutants", file=rel, **(metrics_helper("mutants_fields", report) or {}))
+    shown = ctx.rel(ctx.work / ".mutants" / (bmod.key_of(rel) + ".json"))
+    print(mod.summary(report, shown))
+    return 0 if report["baseline"] == "ok" else 1
+
+
+def cmd_close(ctx, yes, force=False, reuse=False, digest=True):
     """`reuse`: take the last stored check result when nothing it reads has changed (close --if-finished, which
-    Claude Code aborts after 2 minutes); plain close always runs the checks."""
+    Claude Code aborts after 2 minutes); plain close always runs the checks. The insights digest is printed just
+    before the folder is deleted, and after the report on a run that refuses (`digest`=False leaves that to the
+    caller, which prints it after its own explanation)."""
+    try:
+        settle_close(ctx, yes, force, reuse)
+    except SystemExit:
+        if digest:
+            print("\n" + insights_text(ctx))
+        raise
+    print("\n" + insights_text(ctx))   # the last chance: the metrics go with the folder
+    ctx.deleting = True   # from here on, an error may have deleted part of the folder
+    shutil.rmtree(ctx.work)
+    for d in (ctx.work.parent, ctx.work.parent.parent):   # .claude/work, then .claude, if left empty
+        try:
+            d.rmdir()
+        except OSError:
+            break
+    print("Working folder deleted.")
+    advice = branch_advice(ctx)
+    if advice:
+        print("\n".join(advice))
+
+
+def settle_close(ctx, yes, force, reuse):
+    """Everything close requires before deleting: the checks, a settled backlog, no pending question and the
+    human's YES. Any refusal exits (SystemExit)."""
     refuse_uncommitted(ctx, force)
     if reuse:
         ok, report, _ = stop_check(ctx, None)
@@ -1572,10 +2502,12 @@ def cmd_close(ctx, yes, force=False, reuse=False):
         why = []
         if pending:
             why.append(f"{len(pending)} item(s) in {ctx.rel(ctx.work)}/BACKLOG.md have no decision yet:\n"
-                       + "\n".join(f"  - {p[:100]}" for p in pending)
-                       + "\nType /lodestar:close: Claude asks where each goes, then puts its tag, [kept: <where>], [dropped] "
-                         "or [done], at the end of the item's top-level line, for example "
-                         "`- Cache the results [kept: ROADMAP.md]` (a tag anywhere else doesn't count).")
+                       + "\n".join(by_proposal(pending))
+                       + "\nConfirm the whole list in one answer, correcting only what you disagree with (type "
+                         "/lodestar:close for the walk): Claude then puts each item's tag, [kept: <where>], [dropped] "
+                         "or [done], at the end of its top-level line, for example "
+                         "`- Cache the results [kept: ROADMAP.md]` (a tag anywhere else doesn't count; a "
+                         "[proposed: ...] is not a decision).")
         if question_pending(ctx):
             why.append(f"A question is still pending in {ctx.rel(ctx.needs_human)}: once it is answered, "
                        "Claude empties that file (or delete it yourself).")
@@ -1590,17 +2522,6 @@ def cmd_close(ctx, yes, force=False, reuse=False):
             answer = ""
         if answer.strip() != "YES":
             sys.exit("Cancelled.")
-    ctx.deleting = True   # from here on, an error may have deleted part of the folder
-    shutil.rmtree(ctx.work)
-    for d in (ctx.work.parent, ctx.work.parent.parent):   # .claude/work, then .claude, if left empty
-        try:
-            d.rmdir()
-        except OSError:
-            break
-    print("Working folder deleted.")
-    advice = branch_advice(ctx)
-    if advice:
-        print("\n".join(advice))
 
 
 def archive_hint(ctx):
@@ -1622,32 +2543,38 @@ def cmd_close_if_finished(ctx, yes):
     c = ctx.load_criteria()
     if not isinstance(c, dict) or c.get("status") != "done":
         state = "can't be read" if not isinstance(c, dict) else f"is \"{c.get('status')}\""
-        print(f"Not closed: the task isn't marked done yet (its status in {ctx.rel(ctx.criteria)} {state}), so "
+        source = ctx.intent if ctx.flow() == "behaviours" else ctx.criteria
+        print(f"Not closed: the task isn't marked done yet (its status in {ctx.rel(source)} {state}), so "
               "the closing steps come first. Nothing was checked or deleted.")
         print("\n".join(archive_hint(ctx)))
+        print("\n" + insights_text(ctx))
         return
     real = sys.stderr
     sys.stderr = sys.stdout   # one stream: whatever close says reaches Claude in order
     try:
-        cmd_close(ctx, yes, force=False, reuse=True)
+        cmd_close(ctx, yes, force=False, reuse=True, digest=False)
     except SystemExit as e:
         if e.code not in (None, 0):
             if isinstance(e.code, str):
                 print(e.code)
             print("\nNot closed: nothing was deleted.")
             print("\n".join(archive_hint(ctx)))
+            print("\n" + insights_text(ctx))
     except Exception as e:   # e.g. a criteria.json marked done but malformed: say so instead of aborting the command
         partway = getattr(ctx, "deleting", False)
         print(f"\nNot closed: Lodestar stopped on an error ({type(e).__name__}: {e}). "
               + (f"The deletion stopped partway: check {ctx.rel(ctx.work)}/ and run close again."
                  if partway else "Nothing was deleted: fix what the error names, then type /lodestar:close again."))
         print("\n".join(archive_hint(ctx)))
+        if not partway:
+            print("\n" + insights_text(ctx))
     finally:
         sys.stderr = real
 
 
 HOOK_EVENTS = {"session-start": "SessionStart", "prompt": "UserPromptSubmit", "pre-tool": "PreToolUse",
-               "post-tool": "PostToolUse", "stop": "Stop"}
+               "post-tool": "PostToolUse", "stop": "Stop", "subagent-start": "SubagentStart",
+               "notification": "Notification"}
 SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
 
 
@@ -1904,6 +2831,12 @@ def main():
             data = json.loads(raw or "{}")
         except Exception:
             data = {}
+    # Agent/Task launches reach pre-tool so a fixed-model agent can't be run on another model: every other launch
+    # leaves at once, before any git call (one per subagent, so it must stay cheap). Post-tool (the subagent has
+    # finished) goes on only to record its metrics: one Ctx, no decision.
+    if (cmd == "pre-tool" and isinstance(data, dict) and data.get("tool_name") in AGENT_TOOLS
+            and not model_override(data)):
+        return
     # Hook: the cwd given by Claude Code. Manual command: the current folder (never
     # CLAUDE_PROJECT_DIR, which leaks into subprocesses and would check the wrong repository).
     try:
@@ -1954,7 +2887,8 @@ def run_hook(cmd, data, ctx):
             print("Intent mode is inactive here (not a git repository, or disabled).")
         return
     handlers = {"session-start": hook_session_start, "prompt": hook_prompt, "pre-tool": hook_pre_tool,
-                "post-tool": hook_post_tool, "stop": hook_stop}
+                "post-tool": hook_post_tool, "stop": hook_stop, "subagent-start": hook_subagent_start,
+                "notification": hook_notification}
     if cmd in handlers:
         try:
             ctx.upgrade_lock()
@@ -1993,6 +2927,11 @@ def run_hook(cmd, data, ctx):
         ctx.relock()
         print("Approved.")
         return
+    if cmd == "insights":   # always exit 0: a digest with nothing in it says so
+        print(insights_text(ctx))
+        return
+    if cmd == "mutants":
+        sys.exit(cmd_mutants(ctx, sys.argv[2:]))
     if cmd == "close":
         if "--if-finished" in sys.argv:
             return cmd_close_if_finished(ctx, "--yes" in sys.argv)

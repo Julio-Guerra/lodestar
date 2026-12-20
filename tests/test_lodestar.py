@@ -661,7 +661,8 @@ class TestPlugin(unittest.TestCase):
     def test_hooks_use_the_plugin_root(self):
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
         expected = {"SessionStart": "session-start", "UserPromptSubmit": "prompt", "PreToolUse": "pre-tool",
-                    "PostToolUse": "post-tool", "Stop": "stop"}
+                    "PostToolUse": "post-tool", "Stop": "stop", "SubagentStart": "subagent-start",
+                    "Notification": "notification"}
         self.assertEqual(set(hooks), set(expected))
         for event, sub in expected.items():
             cmd = hooks[event][0]["hooks"][0]["command"]
