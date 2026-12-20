@@ -66,10 +66,10 @@ In Claude Code:
 
 Then open any git repository and ask for a task as usual. Claude will propose an intent before touching code; read it, approve it, and let it work. When it's done, type `/lodestar:close`: once to settle what to keep, once more to close.
 
-Optional extras: a `bell` option rings the terminal bell with Lodestar's desktop notifications (off by default), and a status line shows where the task stands (`behaviours · L · reviews: 4/6 files accepted`). A plugin can't install a status line, so add it to `~/.claude/settings.json` yourself, pointing at the plugin's `bin/lodestar-statusline`:
+Optional extras: a `bell` option rings the terminal bell with Lodestar's desktop notifications (off by default), and a status line shows where the task stands (`behaviours · L · reviews: 4/6 files accepted`). A plugin can't install a status line, so add it to `~/.claude/settings.json` yourself, pointing at the plugin's `intent-mode/statusline.py`:
 
 ```json
-{"statusLine": {"type": "command", "command": "~/.claude/plugins/cache/lodestar/lodestar/<version>/bin/lodestar-statusline"}}
+{"statusLine": {"type": "command", "command": "python3 ~/.claude/plugins/cache/lodestar/lodestar/<version>/intent-mode/statusline.py"}}
 ```
 
 Used the older copy-based "intent mode" kit? Run `migrate.sh` once: see [migrating](docs/guide.md#migrating-from-the-copy-based-kit).

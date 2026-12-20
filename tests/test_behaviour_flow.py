@@ -2530,14 +2530,18 @@ class Interface(unittest.TestCase):
     # ------------------------------------------------------------ the status line script
     def statusline(self, cwd, env=None):
         import subprocess
-        script = ROOT / "bin" / "lodestar-statusline"
+        script = ROOT / "intent-mode" / "statusline.py"
         e = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
         e.update(env or {})
         return subprocess.run([str(script)], input=json.dumps({"cwd": str(cwd), "workspace": {"current_dir": str(cwd)}}),
                               capture_output=True, text=True, cwd=str(ROOT), env=e)
 
+    def test_no_bin_folder(self):
+        # claude.ai refuses plugins with files in bin/: the status line script lives in intent-mode/
+        self.assertFalse((ROOT / "bin").exists())
+
     def test_statusline_script_reads_cache_only(self):
-        script = ROOT / "bin" / "lodestar-statusline"
+        script = ROOT / "intent-mode" / "statusline.py"
         self.assertTrue(os.access(str(script), os.X_OK))
         self.assertEqual(script.read_text().splitlines()[0], "#!/usr/bin/env python3")
         r = BRepo()
@@ -2622,7 +2626,7 @@ class Docs(unittest.TestCase):
         ref = self.text("docs", "reference.md")
         for needed in ("test-map.json", "reviews/", ".mutants", ".metrics.jsonl", "insights", "insights-notes.md",
                        "mutants <test-file>", "/lodestar:insights", "SubagentStart", "Notification",
-                       "mapping.md", "draft.md", ".review-seals.json", "bin/lodestar-statusline", "`supporting`",
+                       "mapping.md", "draft.md", ".review-seals.json", "intent-mode/statusline.py", "`supporting`",
                        "VERDICT: ACCEPT", "Flow: behaviours"):
             self.assertIn(needed, ref, needed)
 
@@ -2652,7 +2656,7 @@ class Docs(unittest.TestCase):
             self.assertIn(needed, implementer, needed)
         for doc in ("README.md", "docs/guide.md"):
             text = self.text(doc)
-            for needed in ("Flow: criteria", "/lodestar:insights", "statusLine", "bin/lodestar-statusline", "bell",
+            for needed in ("Flow: criteria", "/lodestar:insights", "statusLine", "intent-mode/statusline.py", "bell",
                            "mutants"):
                 self.assertIn(needed, text, f"{doc}: {needed}")
 

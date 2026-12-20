@@ -80,10 +80,10 @@ Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done cond
 
 ## Status line (optional)
 
-`bin/lodestar-statusline` prints one line: flow, size and the next blocking condition (`behaviours · L · reviews: 4/6 files accepted`), read from the last check kept in `.check-cache` (it never runs one, so it can be stale until the next Stop or `check`). A plugin can't set your status line: add it to `~/.claude/settings.json` yourself, with the plugin's real folder:
+`intent-mode/statusline.py` prints one line: flow, size and the next blocking condition (`behaviours · L · reviews: 4/6 files accepted`), read from the last check kept in `.check-cache` (it never runs one, so it can be stale until the next Stop or `check`). A plugin can't set your status line: add it to `~/.claude/settings.json` yourself, with the plugin's real folder:
 
 ```json
-{"statusLine": {"type": "command", "command": "~/.claude/plugins/cache/lodestar/lodestar/<version>/bin/lodestar-statusline"}}
+{"statusLine": {"type": "command", "command": "python3 ~/.claude/plugins/cache/lodestar/lodestar/<version>/intent-mode/statusline.py"}}
 ```
 
 ## Disable

@@ -7,7 +7,7 @@ flow · size · the next blocking condition, read from the last check the kit ke
 folder). It never runs a check, so it can be stale until the next Stop or `intent.py check`. A plugin can't install
 a status line: to turn it on, point Claude Code's statusLine setting at this file, e.g. in ~/.claude/settings.json
 
-    {"statusLine": {"type": "command", "command": "<the Lodestar plugin folder>/bin/lodestar-statusline"}}
+    {"statusLine": {"type": "command", "command": "python3 <the Lodestar plugin folder>/intent-mode/statusline.py"}}
 
 Standard library only, Python 3.9. Whatever goes wrong, it prints one line and exits 0.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 def load_kit():
     """intent.py from this plugin's own folder (never one found elsewhere), as a module."""
     import importlib.util
-    path = Path(__file__).resolve().parent.parent / "intent-mode" / "intent.py"
+    path = Path(__file__).resolve().parent / "intent.py"
     spec = importlib.util.spec_from_file_location("lodestar_intent_statusline", str(path))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
