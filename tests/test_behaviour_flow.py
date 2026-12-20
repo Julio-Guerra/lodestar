@@ -81,6 +81,34 @@ class BRepo(Repo):
     def check(self, env=None):
         return run([sys.executable, str(ROOT / "intent-mode" / "intent.py"), "check"], self.path, env=env)
 
+    def review(self, rel, model, verdict="ACCEPT", agent="", tool="Write"):
+        """A reviewer's Write of reviews/<model>/<key>.md through the hook path: pre-tool, then the file, then
+        post-tool. agent="" means test-reviewer-<model>; None means the main session. Returns the decision."""
+        name = f"reviews/{model}/{key_of(rel)}.md"
+        payload = dict(self.edit(self.rel_work(name), tool),
+                       agent_type=f"test-reviewer-{model}" if agent == "" else agent)
+        content = f"VERDICT: {verdict}\n- B1: covered — the test checks it\n\n## Findings\nNone.\n\n## Mutants\nNone.\n"
+        payload["tool_input"]["content"] = content
+        d = self.decision(self.hook("pre-tool", payload))
+        if d != "deny":
+            f = self.work / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(content)
+            self.hook("post-tool", payload)
+        return d
+
+    def accept_all(self, models=("haiku", "sonnet")):
+        """Two sealed ACCEPT reviews for every mapped file that exists (the quorum a done task needs)."""
+        for rel in json.loads((self.work / "test-map.json").read_text()):
+            if (self.path / rel).is_file():
+                for m in models:
+                    assert self.review(rel, m) != "deny", (rel, m)
+
+
+def key_of(rel):
+    """The review key of a test path, as PLAN.md defines it (independent of the kit's own code)."""
+    return rel.replace("%", "%25").replace("/", "%2F")
+
 
 class FlowSelection(unittest.TestCase):
     def test_flow_line_selects_behaviours(self):
@@ -292,14 +320,14 @@ class StatusAndSize(unittest.TestCase):
 
     def test_compliant_behaviour_task_is_done(self):
         r = BRepo()
-        r.write_behaviours(); r.approve(); r.eval_pass()
+        r.write_behaviours(); r.approve(); r.accept_all(); r.eval_pass()
         res = r.check()
         self.assertEqual(res.returncode, 0, res.stdout)
         self.assertEqual(r.hook("stop").returncode, 0)
 
     def test_status_only_change_keeps_verdict(self):
         r = BRepo()
-        r.write_behaviours(); r.approve(); r.eval_pass()
+        r.write_behaviours(); r.approve(); r.accept_all(); r.eval_pass()
         self.assertEqual(r.decision(r.hook("pre-tool", r.edit(".claude/work/main/INTENT.md"))), "ask")
         r.write_behaviours(status="done"); r.approve()
         self.assertTrue((r.work / "eval.md").exists())
@@ -321,7 +349,7 @@ class StatusAndSize(unittest.TestCase):
     def test_size_L_requires_trace(self):
         r = BRepo()
         extra = "\n## Clarifications\nNone.\n\n## Out of scope\nNone.\n\n## Edge cases\nNone.\n"
-        r.write_behaviours(behaviours=(B1, B2), size="L", extra=extra); r.approve(); r.eval_pass()
+        r.write_behaviours(behaviours=(B1, B2), size="L", extra=extra); r.approve(); r.accept_all(); r.eval_pass()
         res = r.check()
         self.assertEqual(res.returncode, 1)
         self.assertIn("trace.md", res.stdout)
@@ -333,7 +361,7 @@ class StatusAndSize(unittest.TestCase):
 
     def test_close_works_in_behaviour_flow(self):
         r = BRepo()
-        r.write_behaviours(status="done"); r.approve(); r.eval_pass()
+        r.write_behaviours(status="done"); r.approve(); r.accept_all(); r.eval_pass()
         res = r.cli("close", "--if-finished", "--yes")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertFalse(r.work.exists(), res.stdout)
@@ -551,7 +579,10 @@ class Coverage(unittest.TestCase):
         r.commit(".")
         if tmap is not None:
             r.write_map(tmap)
-        r.approve(); r.eval_pass()
+        r.approve()
+        if isinstance(tmap, dict):
+            r.accept_all()
+        r.eval_pass()
         return r
 
     def assert_fails(self, r, *words):
@@ -642,7 +673,7 @@ class TestGuard(unittest.TestCase):
         tmap = json.loads((r.work / "test-map.json").read_text())
         tmap.update(tmap_extra or {})
         r.write_map(tmap)
-        r.approve(); r.eval_pass()
+        r.approve(); r.accept_all(); r.eval_pass()
         return r.check()
 
     def test_changed_unmapped_test_fails(self):
@@ -753,6 +784,377 @@ class TestGuard(unittest.TestCase):
             self.assertTrue(behaviours.is_test_path(rel), rel)
         for rel in ("src/app.py", "test_a.txt", "testing/a.py", "latest.py", "contest.py", "mytests/a.py"):
             self.assertFalse(behaviours.is_test_path(rel), rel)
+
+
+def frontmatter(text):
+    """(fields, body) of an agent definition."""
+    assert text.startswith("---\n"), text[:20]
+    _, head, body = text.split("---\n", 2)
+    pairs = [line.split(":", 1) for line in head.splitlines() if ":" in line]
+    return {k.strip(): v.strip() for k, v in pairs}, body
+
+
+REVIEWER_MODELS = ("haiku", "sonnet", "opus")
+
+
+def agent_call(agent, model=None, tool="Agent", with_model=True):
+    ti = {"description": "review", "prompt": "review tests/test_a.py", "subagent_type": agent}
+    if with_model:
+        ti["model"] = model
+    return {"tool_name": tool, "tool_input": ti}
+
+
+class ReviewerGuards(unittest.TestCase):
+    def test_agent_models_fixed(self):
+        for model in REVIEWER_MODELS:
+            front, _ = frontmatter((ROOT / "agents" / f"test-reviewer-{model}.md").read_text())
+            self.assertEqual(front["name"], f"test-reviewer-{model}")
+            self.assertEqual(front["model"], model)
+            self.assertTrue(front["description"])
+            self.assertEqual([t.strip() for t in front["tools"].split(",")], ["Read", "Grep", "Glob", "Bash", "Write"])
+
+    def test_prompts_identical(self):
+        bodies = {m: frontmatter((ROOT / "agents" / f"test-reviewer-{m}.md").read_text()) for m in REVIEWER_MODELS}
+        texts = {m: b for m, (_, b) in bodies.items()}
+        self.assertEqual(texts["haiku"], texts["sonnet"])
+        self.assertEqual(texts["haiku"], texts["opus"])
+        heads = {m: {k: v for k, v in f.items() if k not in ("name", "model")} for m, (f, _) in bodies.items()}
+        self.assertEqual(heads["haiku"], heads["sonnet"])
+        self.assertEqual(heads["haiku"], heads["opus"])
+        body = texts["haiku"]
+        for needle in ("VERDICT: ACCEPT", "VERDICT: REJECT", "## Findings", "## Mutants", "reviews/<model>/<key>.md",
+                       ".mutants/<key>.json", "test-map.json", "%25", "%2F", "${CLAUDE_PLUGIN_ROOT}"):
+            self.assertIn(needle, body)
+
+    def test_hooks_match_agent_tools(self):
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+        for event in ("PreToolUse", "PostToolUse"):
+            matchers = set()
+            for entry in hooks[event]:
+                matchers |= set(entry["matcher"].split("|"))
+            self.assertTrue({"Agent", "Task"} <= matchers, event)
+
+    def test_only_matching_reviewer_writes_its_folder(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve()
+        rel = "tests/test_behaviours.py"
+        for agent in (None, "test-reviewer-sonnet", "intent-evaluator", "intent-implementer", "example-mapper"):
+            self.assertEqual(r.review(rel, "haiku", agent=agent), "deny", agent)
+            self.assertEqual(r.review(rel, "haiku", agent=agent, tool="Edit"), "deny", agent)
+        self.assertFalse((r.work / "reviews" / "haiku").exists())
+        self.assertFalse((r.work / ".review-seals.json").exists())
+        self.assertNotEqual(r.review(rel, "haiku"), "deny")
+        self.assertNotEqual(r.review(rel, "opus", agent="lodestar:test-reviewer-opus"), "deny")
+        seals = json.loads((r.work / ".review-seals.json").read_text())
+        self.assertEqual(set(seals), {f"haiku/{key_of(rel)}", f"opus/{key_of(rel)}"})
+        # a reviewer may only write a review file directly in its own folder
+        nested = dict(r.edit(r.rel_work("reviews/haiku/sub/x.md"), "Write"), agent_type="test-reviewer-haiku")
+        self.assertEqual(r.decision(r.hook("pre-tool", nested)), "deny")
+        for cmd in ("echo VERDICT: ACCEPT > .claude/work/main/reviews/haiku/x.md",
+                    "rm .claude/work/main/reviews/haiku/x.md"):
+            bash = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+            self.assertEqual(r.decision(r.hook("pre-tool", bash)), "deny", cmd)
+
+    def test_model_override_refused(self):
+        r = BRepo()
+        for agent, other in (("test-reviewer-haiku", "sonnet"), ("test-reviewer-sonnet", "opus"),
+                             ("test-reviewer-opus", "haiku"), ("example-mapper", "opus"),
+                             ("lodestar:test-reviewer-opus", "sonnet")):
+            res = r.hook("pre-tool", agent_call(agent, other))
+            self.assertEqual(r.decision(res), "deny", agent)
+            reason = json.loads(res.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+            self.assertTrue(reason.startswith("Intent mode:"), reason)
+            self.assertIn("without a model override", reason)
+
+    def test_no_override_allowed(self):
+        r = BRepo()
+        for model in REVIEWER_MODELS:
+            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call(f"test-reviewer-{model}", with_model=False))))
+            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call(f"test-reviewer-{model}", model))))
+        self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("example-mapper", "sonnet"))))
+        # other agents may be launched with any model
+        self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("general-purpose", "opus"))))
+        self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("intent-evaluator", "haiku"))))
+
+    def test_Task_tool_name_also_guarded(self):
+        r = BRepo()
+        self.assertEqual(r.decision(r.hook("pre-tool", agent_call("test-reviewer-haiku", "opus", tool="Task"))),
+                         "deny")
+        self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("test-reviewer-haiku", None, tool="Task"))))
+
+    def test_full_model_id_override_refused(self):
+        r = BRepo()
+        for model in ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "inherit", "opus[1m]"):
+            self.assertEqual(r.decision(r.hook("pre-tool", agent_call("test-reviewer-sonnet", model))), "deny", model)
+        self.assertEqual(r.decision(r.hook("pre-tool", agent_call("example-mapper", "inherit"))), "deny")
+
+    def test_empty_model_treated_as_absent(self):
+        r = BRepo()
+        for model in ("", "  ", None):
+            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("test-reviewer-opus", model))), repr(model))
+
+    def test_other_agent_calls_ignored(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve()
+        for sub in ("pre-tool", "post-tool"):
+            res = r.hook(sub, agent_call("general-purpose", "opus"))
+            self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""), sub)
+        res = r.hook("post-tool", dict(agent_call("test-reviewer-haiku"), tool_response={"totalTokens": 5}))
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
+        self.assertFalse((r.work / ".sessions").exists())   # launching an agent is not a change
+
+    def test_key_encoding_injective(self):
+        sys.path.insert(0, str(ROOT / "intent-mode"))
+        import behaviours
+        rels = ("tests/a_b.py", "tests/a/b.py", "tests/a%2Fb.py", "tests/a%252Fb.py", "tests/a b.py")
+        keys = [behaviours.key_of(rel) for rel in rels]
+        self.assertEqual(len(set(keys)), len(rels), keys)
+        for rel, key in zip(rels, keys):
+            self.assertNotIn("/", key)
+            self.assertEqual(key, key_of(rel))
+            self.assertEqual(behaviours.rel_of(key), rel)
+
+    def test_path_with_space_reviewed(self):
+        r = BRepo()
+        r.write_behaviours(cover=False)
+        r.write_file("tests/my test.py", "# B1\n")
+        r.commit(".")
+        r.write_map({"tests/my test.py": {"behaviours": ["B1"], "command": "true"}})
+        r.approve(); r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(any(l.startswith("✗") and "tests/my test.py" in l for l in res.stdout.splitlines()), res.stdout)
+        r.accept_all()
+        self.assertTrue((r.work / "reviews" / "haiku" / "tests%2Fmy test.py.md").is_file())
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+
+
+TEST_A = "tests/test_a.py"
+TEST_B = "tests/test_b.py"
+
+
+def two_files():
+    """A behaviour-flow task with B1 in tests/test_a.py and B2 in tests/test_b.py, calc.py as code, both files
+    accepted and evaluated: check exits 0."""
+    r = BRepo()
+    r.write_behaviours(behaviours=(B1, B2), cover=False)
+    r.write_file("calc.py", CALC)
+    r.write_file(TEST_A, "# B1\n")
+    r.write_file(TEST_B, "# B2\n")
+    r.commit(".")
+    r.write_map({TEST_A: {"behaviours": ["B1"], "command": "true"},
+                 TEST_B: {"behaviours": ["B2"], "command": "true"}})
+    r.approve()
+    r.accept_all()
+    r.eval_pass()
+    return r
+
+
+def failing_lines(out, needle):
+    return [l for l in out.splitlines() if l.startswith("✗") and needle in l]
+
+
+class Freeze(unittest.TestCase):
+    def test_accepted_file_changed_loses_acceptance_and_is_named(self):
+        r = two_files()
+        self.assertEqual(r.check().returncode, 0)
+        r.write_file(TEST_A, "# B1\n# one more line\n")
+        r.eval_pass()   # the code changed: a fresh verdict, so only the reviews can fail
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        lines = failing_lines(res.stdout, TEST_A)
+        self.assertTrue(lines, res.stdout)
+        self.assertIn("changed", " ".join(lines))
+        self.assertFalse(failing_lines(res.stdout, TEST_B), res.stdout)
+        r.accept_all()   # reviewed again
+        self.assertEqual(r.check().returncode, 0)
+
+    def test_one_byte_change_voids_acceptance(self):
+        r = two_files()
+        r.write_file(TEST_A, "# B1 \n")
+        r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(failing_lines(res.stdout, TEST_A), res.stdout)
+
+    def test_unchanged_file_keeps_acceptance_across_code_change(self):
+        r = two_files()
+        r.write_file("calc.py", CALC + "\n\ndef mul(a, b):\n    return a * b\n")
+        r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+
+    def test_context_edit_voids_nothing(self):
+        r = two_files()
+        text = (r.work / "INTENT.md").read_text()
+        (r.work / "INTENT.md").write_text(text.replace("Add two numbers.", "Add two numbers, the context changed.")
+                                          .replace("- `true`", "- `true`\n- `echo another check`"))
+        r.approve(); r.eval_pass()   # a new requirement version: the evaluator runs again, the reviews don't
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("echo another check", res.stdout)
+
+    def test_claimed_behaviour_edit_voids_that_file_only(self):
+        r = two_files()
+        text = (r.work / "INTENT.md").read_text()
+        (r.work / "INTENT.md").write_text(text.replace("the sign is kept", "the sign is dropped"))
+        r.approve(); r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(failing_lines(res.stdout, TEST_B), res.stdout)
+        self.assertFalse(failing_lines(res.stdout, TEST_A), res.stdout)
+        # a critical flag change is a requirement change too
+        r2 = two_files()
+        text = (r2.work / "INTENT.md").read_text()
+        (r2.work / "INTENT.md").write_text(text.replace("- B1:", "- B1 (critical):"))
+        r2.approve(); r2.eval_pass()
+        res = r2.check()
+        self.assertTrue(failing_lines(res.stdout, TEST_A), res.stdout)
+        self.assertFalse(failing_lines(res.stdout, TEST_B), res.stdout)
+
+    def test_map_entry_change_voids_that_file_only(self):
+        r = two_files()
+        tmap = json.loads((r.work / "test-map.json").read_text())
+        tmap[TEST_A]["command"] = "python3 -m unittest tests.test_a"
+        r.write_map(tmap)
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(failing_lines(res.stdout, TEST_A), res.stdout)
+        self.assertFalse(failing_lines(res.stdout, TEST_B), res.stdout)
+
+    def test_shell_forged_review_has_no_seal(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        rel = "tests/test_behaviours.py"
+        for model in REVIEWER_MODELS:
+            f = r.work / "reviews" / model / (key_of(rel) + ".md")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("VERDICT: ACCEPT\n")
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(failing_lines(res.stdout, rel), res.stdout)
+        # a sealed review rewritten afterwards doesn't count either
+        r.accept_all()
+        self.assertEqual(r.check().returncode, 0)
+        for model in ("haiku", "sonnet"):
+            (r.work / "reviews" / model / (key_of(rel) + ".md")).write_text("VERDICT: ACCEPT\nedited\n")
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(failing_lines(res.stdout, rel), res.stdout)
+
+    def test_unreadable_seal_counts_nothing(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.accept_all(); r.eval_pass()
+        self.assertEqual(r.check().returncode, 0)
+        seals = r.work / ".review-seals.json"
+        rel = "tests/test_behaviours.py"
+        for broken in ("{not json", "[]", json.dumps({f"haiku/{key_of(rel)}": "x"})):
+            seals.write_text(broken)
+            res = r.check()
+            self.assertEqual(res.returncode, 1, (broken, res.stdout))
+            self.assertTrue(failing_lines(res.stdout, rel), res.stdout)
+            self.assertEqual(r.hook("stop").returncode, 2)
+        seals.unlink()
+        seals.mkdir()
+        self.assertEqual(r.check().returncode, 1)
+        self.assertEqual(r.hook("stop").returncode, 2)
+
+    def test_stop_not_reused_after_review_changes(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        self.assertEqual(r.hook("stop").returncode, 2)   # no review yet
+        r.accept_all()
+        self.assertEqual(r.hook("stop").returncode, 0)   # the cached failure is not reused
+        rel = "tests/test_behaviours.py"
+        (r.work / "reviews" / "haiku" / (key_of(rel) + ".md")).write_text("VERDICT: ACCEPT\nforged\n")
+        self.assertEqual(r.hook("stop").returncode, 2)
+
+
+class Quorum(unittest.TestCase):
+    def setup(self):
+        r = BRepo()
+        r.write_behaviours(); r.approve(); r.eval_pass()
+        return r, "tests/test_behaviours.py"
+
+    def test_two_accepts_accept(self):
+        r, rel = self.setup()
+        r.review(rel, "haiku")
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(failing_lines(res.stdout, rel), res.stdout)
+        r.review(rel, "opus")
+        res = r.check()
+        self.assertEqual(res.returncode, 0, res.stdout)
+        r.review(rel, "sonnet", "REJECT")   # 2 of 3 is enough
+        self.assertEqual(r.check().returncode, 0)
+
+    def test_two_rejects_fail_and_point_to_findings(self):
+        r, rel = self.setup()
+        r.review(rel, "haiku", "REJECT")
+        r.review(rel, "sonnet", "ACCEPT")
+        r.review(rel, "opus", "REJECT")
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        lines = failing_lines(res.stdout, rel)
+        self.assertTrue(lines, res.stdout)
+        joined = " ".join(lines)
+        self.assertIn("reject", joined.lower())
+        self.assertIn(f"reviews/haiku/{key_of(rel)}.md", joined)
+        self.assertIn(f"reviews/opus/{key_of(rel)}.md", joined)
+        self.assertNotIn(f"reviews/sonnet/{key_of(rel)}.md", joined)
+        self.assertEqual(r.hook("stop").returncode, 2)
+
+    def test_one_accept_one_reject_pending(self):
+        r, rel = self.setup()
+        r.review(rel, "haiku", "ACCEPT")
+        r.review(rel, "sonnet", "REJECT")
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        joined = " ".join(failing_lines(res.stdout, rel))
+        self.assertIn("pending", joined)
+        self.assertIn("opus", joined)   # the missing review is named
+        self.assertEqual(r.hook("stop").returncode, 2)
+        self.assertEqual(r.hook("stop").returncode, 2)   # and the session stays held
+
+    def test_three_reviews_two_stale_pending(self):
+        r, rel = self.setup()
+        for m in REVIEWER_MODELS:
+            r.review(rel, m)
+        self.assertEqual(r.check().returncode, 0)
+        r.write_file(rel, "# covers B1\n# changed\n")
+        r.review(rel, "opus")   # only one re-review
+        r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        joined = " ".join(failing_lines(res.stdout, rel))
+        self.assertIn("pending", joined)
+        self.assertIn("haiku", joined)
+        self.assertIn("sonnet", joined)
+
+    def test_malformed_verdict_does_not_count(self):
+        r, rel = self.setup()
+        r.review(rel, "haiku")
+        name = f"reviews/sonnet/{key_of(rel)}.md"
+        payload = dict(r.edit(r.rel_work(name), "Write"), agent_type="test-reviewer-sonnet")
+        (r.work / name).parent.mkdir(parents=True, exist_ok=True)
+        (r.work / name).write_text("I think it's fine.\nVERDICT: ACCEPT\n")
+        r.hook("post-tool", payload)
+        self.assertEqual(r.check().returncode, 1)
+
+    def test_supporting_file_needs_quorum(self):
+        r, rel = self.setup()
+        r.write_file("tests/conftest.py", "import os\n")
+        tmap = json.loads((r.work / "test-map.json").read_text())
+        tmap["tests/conftest.py"] = {"supporting": True, "command": "true"}
+        r.write_map(tmap)
+        r.review(rel, "haiku"); r.review(rel, "sonnet")
+        r.eval_pass()
+        res = r.check()
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertTrue(failing_lines(res.stdout, "tests/conftest.py"), res.stdout)
+        r.accept_all()
+        self.assertEqual(r.check().returncode, 0)
 
 
 if __name__ == "__main__":

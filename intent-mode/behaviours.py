@@ -4,7 +4,7 @@ Imported lazily by intent.py (never at its top level), so a task in the criteria
 file, and a missing or broken copy makes the behaviour flow's check fail with a reason instead of crashing a hook.
 Standard library only, Python 3.9.
 """
-import ast, fnmatch, json, re, subprocess
+import ast, fnmatch, hashlib, json, os, re, subprocess, tempfile
 from pathlib import Path, PurePosixPath
 
 SIZES = ("S", "M", "L")
@@ -354,3 +354,216 @@ def guard_problems(root, base, tmap):
                 "\"supporting\")" for rel in changed if rel not in tmap]
     notes = ([note] if note else []) + [f"deleted test file: {rel} (the evaluator must judge it)" for rel in deleted]
     return problems, notes
+
+
+# ---------------------------------------------------------------- reviews, seals and the quorum
+REVIEW_MODELS = ("haiku", "sonnet", "opus")
+REVIEWS_DIR = "reviews"
+SEALS_NAME = ".review-seals.json"
+MUTANTS_DIR = ".mutants"
+QUORUM = 2
+VERDICT_LINE = re.compile(r"^VERDICT:[ \t]*(ACCEPT|REJECT)[ \t]*$")
+
+
+def key_of(rel):
+    """A test path as one file name: `%` then `/` escaped, so the encoding is injective (tests/a_b.py,
+    tests/a/b.py and tests/a%2Fb.py never share a review)."""
+    return rel.replace("%", "%25").replace("/", "%2F")
+
+
+def rel_of(key):
+    """key_of reversed, in one pass (so an escaped `%2F` is never decoded twice)."""
+    return re.sub(r"%(25|2F)", lambda m: "%" if m.group(1) == "25" else "/", key)
+
+
+def _read_fp(path):
+    """sha256 of a file's bytes, or None when it is missing or can't be read."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def file_fp(root, rel):
+    """The test file's fingerprint (its exact bytes), or None when it is missing or unreadable."""
+    return _read_fp(Path(root) / rel)
+
+
+def _id_order(bid):
+    m = re.match(r"^B(\d+)$", bid)
+    return (int(m.group(1)) if m else float("inf"), bid)
+
+
+def requirements_fp(intent, rel, entry):
+    """What a file's reviews were judged against: the text (and critical flag) of each behaviour it claims, in id
+    order, plus its map entry. An edit elsewhere in INTENT.md leaves it unchanged, so it voids no review."""
+    behaviours = {b["id"]: b for b in intent.get("behaviours", [])}
+    h = hashlib.sha256()
+    for bid in sorted(set(entry.get("behaviours", [])), key=_id_order):
+        b = behaviours.get(bid)
+        state = "missing" if b is None else ("critical" if b.get("critical") else "plain")
+        h.update(f"{bid}\0{state}\0{b['text'] if b else ''}\0".encode())
+    h.update(json.dumps(entry, sort_keys=True).encode())
+    return h.hexdigest()
+
+
+def mutants_fp(work, rel):
+    """The mutation report's fingerprint for this test file, or None when there is none."""
+    return _read_fp(Path(work) / MUTANTS_DIR / (key_of(rel) + ".json"))
+
+
+def review_file(work, model, rel):
+    return Path(work) / REVIEWS_DIR / model / (key_of(rel) + ".md")
+
+
+def read_seals(work):
+    """The review seals, {"<model>/<key>": seal}, or None when the record is unreadable or malformed (then no
+    review counts: never read as permission). No record yet is an empty one."""
+    path = Path(work) / SEALS_NAME
+    if not path.exists() and not path.is_symlink():
+        return {}
+    try:
+        seals = json.loads(path.read_text())
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(seals, dict) or not all(isinstance(v, dict) for v in seals.values()):
+        return None
+    return seals
+
+
+class _SealLock:
+    """An exclusive lock around the seals' read-modify-write (three reviewers may finish at once). The lock file
+    lives in the system temp folder; without fcntl (or on any error) the write goes ahead unlocked rather than
+    failing."""
+    def __init__(self, work):
+        digest = hashlib.sha256(str(Path(work).resolve()).encode()).hexdigest()[:16]
+        self.path = os.path.join(tempfile.gettempdir(), f"lodestar-review-seals-{digest}.lock")
+        self.f = None
+
+    def __enter__(self):
+        try:
+            import fcntl
+            self.f = open(self.path, "a")
+            fcntl.flock(self.f, fcntl.LOCK_EX)
+        except Exception:
+            if self.f is not None:
+                self.f.close()
+            self.f = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.f is not None:
+            self.f.close()   # closing releases the lock
+        return False
+
+
+def seal_review(root, work, intent, tmap, model, rel):
+    """Records that reviewer `model` wrote its review of `rel` for the file's current fingerprint, the current
+    text of the behaviours it claims and the current mutation report. Returns None, or why nothing was sealed (the
+    review then doesn't count). The record is replaced whole (temp file, then os.replace)."""
+    if model not in REVIEW_MODELS:
+        return f"unknown reviewer model {model}"
+    if not isinstance(tmap, dict) or rel not in tmap:
+        return f"{rel} is not in {MAP_NAME}"
+    fp, review = file_fp(root, rel), _read_fp(review_file(work, model, rel))
+    if fp is None:
+        return f"{rel} is missing or unreadable"
+    if review is None:
+        return "the review can't be read"
+    seal = {"file": fp, "req": requirements_fp(intent, rel, tmap[rel]), "mutants": mutants_fp(work, rel),
+            "review": review}
+    path = Path(work) / SEALS_NAME
+    with _SealLock(work):
+        seals = read_seals(work) or {}   # unreadable: start again, so only reviews sealed from now on count
+        seals[f"{model}/{key_of(rel)}"] = seal
+        tmp = path.with_name(f"{SEALS_NAME}.{os.getpid()}")
+        try:
+            tmp.write_text(json.dumps(seals, indent=1, sort_keys=True) + "\n")
+            os.replace(str(tmp), str(path))
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+    return None
+
+
+def _verdict(path):
+    """"ACCEPT", "REJECT", or None when the first line isn't a verdict line."""
+    try:
+        first = Path(path).read_text(errors="replace").splitlines()[:1]
+    except OSError:
+        return None
+    m = VERDICT_LINE.match(first[0].strip()) if first else None
+    return m.group(1) if m else None
+
+
+_UNREAD = object()
+
+
+def review_status(root, work, intent, tmap, rel, seals=_UNREAD):
+    """("accepted"|"rejected"|"pending", reasons) for one mapped file. A review counts only when its seal matches
+    now on every field: the review's own bytes, the test file, the claimed behaviours and map entry, and the
+    mutation report. 2 fresh ACCEPTs: accepted. 2 fresh REJECTs: rejected, the reasons being the review paths.
+    Anything else is pending, the reasons naming each missing or stale review. `seals`: read_seals(work)'s result,
+    passed in to read the record once for many files (None: unreadable, so no review counts)."""
+    if seals is _UNREAD:
+        seals = read_seals(work)
+    entry = tmap.get(rel, {})
+    now = {"file": file_fp(root, rel), "req": requirements_fp(intent, rel, entry), "mutants": mutants_fp(work, rel)}
+    try:
+        work_rel = Path(work).resolve().relative_to(Path(root).resolve()).as_posix()
+    except (OSError, ValueError):
+        work_rel = str(work)
+    accepts, rejects, others = [], [], []
+    for model in REVIEW_MODELS:
+        f = review_file(work, model, rel)
+        if not f.exists():
+            others.append(f"{model}: no review")
+            continue
+        if seals is None:
+            others.append(f"{model}: not counted (the review seals can't be read)")
+            continue
+        seal = seals.get(f"{model}/{key_of(rel)}")
+        if not isinstance(seal, dict) or seal.get("review") != _read_fp(f):
+            others.append(f"{model}: not sealed (not written by test-reviewer-{model}, or changed since)")
+            continue
+        why = []
+        if seal.get("file") != now["file"]:
+            why.append("the test file changed")
+        if seal.get("req") != now["req"]:
+            why.append("its behaviours or map entry changed")
+        if seal.get("mutants") != now["mutants"]:
+            why.append("the mutation report changed")
+        if why:
+            others.append(f"{model}: stale, {' and '.join(why)} since the review")
+            continue
+        verdict = _verdict(f)
+        if verdict == "ACCEPT":
+            accepts.append(model)
+        elif verdict == "REJECT":
+            rejects.append((model, f"{work_rel}/{REVIEWS_DIR}/{model}/{f.name}"))
+        else:
+            others.append(f"{model}: no `VERDICT: ACCEPT` or `VERDICT: REJECT` first line")
+    if len(accepts) >= QUORUM:
+        return "accepted", []
+    if len(rejects) >= QUORUM:
+        return "rejected", [shown for _, shown in rejects]
+    counted = [f"{m}: ACCEPT" for m in accepts] + [f"{m}: REJECT" for m, _ in rejects]
+    return "pending", counted + others
+
+
+def review_problems(root, work, intent, tmap):
+    """One problem line per mapped file (supporting ones included) that the quorum hasn't accepted. A file that
+    doesn't exist is left to the coverage problems."""
+    seals = read_seals(work)
+    problems = []
+    for rel in sorted(tmap):
+        if not (Path(root) / rel).is_file():
+            continue
+        status, reasons = review_status(root, work, intent, tmap, rel, seals=seals)
+        if status == "rejected":
+            problems.append(f"{rel} rejected by {len(reasons)} reviewers: read the findings in "
+                            f"{', '.join(reasons)}, fix the tests, then have them reviewed again")
+        elif status == "pending":
+            problems.append(f"{rel} review pending (2 of 3 fresh ACCEPTs needed: run the test-reviewer agents "
+                            f"on it): {'; '.join(reasons)}")
+    return problems

@@ -8,10 +8,14 @@
     ],
     "PreToolUse": [
       { "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" pre-tool" }] },
+      { "matcher": "Agent|Task",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" pre-tool" }] }
     ],
     "PostToolUse": [
       { "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" post-tool" }] },
+      { "matcher": "Agent|Task",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" post-tool" }] }
     ],
     "Stop": [

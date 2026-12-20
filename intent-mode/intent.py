@@ -23,6 +23,11 @@ TIMEOUT = int(os.environ.get("INTENT_TEST_TIMEOUT", "900"))
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 EVALUATOR = "intent-evaluator"
 MAPPER = ("example-mapper", "sonnet")   # the only writer of mapping.md, and its model
+# The test reviewers and their fixed models: test-reviewer-<model> alone writes reviews/<model>/<key>.md.
+REVIEWERS = {"test-reviewer-haiku": "haiku", "test-reviewer-sonnet": "sonnet", "test-reviewer-opus": "opus"}
+FIXED_MODELS = dict(REVIEWERS, **{MAPPER[0]: MAPPER[1]})   # agents never launched on another model
+AGENT_TOOLS = {"Agent", "Task"}   # the tool that launches a subagent (Task in older Claude Code versions)
+REVIEWS_DIR = "reviews"
 # Kit-owned state: never written by Claude, through the edit tools or the shell.
 KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-cache",
              ".mapping-seal", ".metrics.jsonl", ".review-seals.json")
@@ -761,6 +766,31 @@ def write_mapping_seal(ctx):
                                             "mapping": hashlib.sha256(ctx.mapping.read_bytes()).hexdigest()}) + "\n")
 
 
+def seal_review_write(ctx, model, name):
+    """A test reviewer just wrote reviews/<model>/<name>: seal it with the test file's, the claimed behaviours'
+    and the mutation report's fingerprints. Whatever goes wrong leaves the review unsealed (it doesn't count) and
+    is logged, never raised."""
+    try:
+        mod, why = behaviours_module()
+        if mod is None:
+            ctx.log(f"review not sealed: {why}")
+            return
+        key = name[:-3] if name.endswith(".md") else ""
+        rel = mod.rel_of(key)
+        if not key or mod.key_of(rel) != key:
+            ctx.log(f"review not sealed: {name} is not <key>.md")
+            return
+        tmap, why = mod.load_map(ctx.work)
+        if tmap is None:
+            ctx.log(f"review not sealed: {why}")
+            return
+        intent = mod.parse_intent(read_or_none(ctx.intent) or "")
+        why = mod.seal_review(ctx.root, ctx.work, intent, tmap, model, rel)
+        ctx.log(f"review not sealed ({model}, {rel}): {why}" if why else f"review sealed: {model} {rel}")
+    except Exception as e:
+        ctx.log(f"review not sealed: {type(e).__name__}: {e}")
+
+
 def mapping_state(ctx, intent_text):
     """One line for INTENT.md's approval prompt: did Example Mapping run on these exact behaviours, on an earlier
     draft, or not at all. A mapping whose seal is missing, unreadable or doesn't match its content counts as not
@@ -799,8 +829,9 @@ def progress_to_stderr(msg):
 
 def behaviour_problems(ctx, c):
     """The behaviour flow's own done conditions: (problems, notes), one line each. Problems make check fail
-    (coverage against test-map.json, every changed test file mapped); notes are shown and never fail (a deleted
-    test file, a non-Python target). Anything that can't be evaluated is a problem, never a pass."""
+    (coverage against test-map.json, every changed test file mapped, every mapped file accepted by the review
+    quorum); notes are shown and never fail (a deleted test file, a non-Python target). Anything that can't be
+    evaluated is a problem, never a pass."""
     mod, why = behaviours_module()
     if mod is None:
         return [f"behaviour flow can't be evaluated: {why}"], []
@@ -810,7 +841,8 @@ def behaviour_problems(ctx, c):
             return [why], []
         problems, notes = mod.coverage_report(ctx.root, c, tmap)
         more, more_notes = mod.guard_problems(ctx.root, base_branch(ctx), tmap)
-        return problems + more, notes + more_notes
+        reviews = mod.review_problems(ctx.root, ctx.work, c, tmap)
+        return problems + more + reviews, notes + more_notes
     except Exception as e:
         return [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], []
 
@@ -1056,6 +1088,49 @@ def is_evaluator(data):
     return agent == EVALUATOR or agent.endswith(":" + EVALUATOR)
 
 
+def named_agent(agent, names):
+    """The entry of `names` that `agent` is, plugin namespace (`<plugin>:<name>`) allowed, or None."""
+    agent = str(agent or "")
+    return next((n for n in names if agent == n or agent.endswith(":" + n)), None)
+
+
+def reviewer_model(data):
+    """The model of the test reviewer running this tool call (from its agent_type), or None for anyone else."""
+    name = named_agent(data.get("agent_type"), REVIEWERS)
+    return REVIEWERS[name] if name else None
+
+
+def model_override(data):
+    """For an Agent/Task launch of an agent whose model is fixed by definition (the reviewers, example-mapper)
+    with another `model`: the deny reason. None otherwise. An absent, null or blank model is no override; any
+    other spelling (a full model id, "inherit") is refused unless it is the fixed alias itself."""
+    if data.get("tool_name") not in AGENT_TOOLS:
+        return None
+    ti = data.get("tool_input")
+    if not isinstance(ti, dict):
+        return None
+    name = named_agent(ti.get("subagent_type"), FIXED_MODELS)
+    model = ti.get("model")
+    if name is None or model is None or (isinstance(model, str) and not model.strip()):
+        return None
+    if isinstance(model, str) and model.strip().lower() == FIXED_MODELS[name]:
+        return None
+    return (f"Intent mode: {name} runs on {FIXED_MODELS[name]} by definition; launch it without a model "
+            "override.")
+
+
+def review_folder_target(ctx, path):
+    """(model, file name) when `path` is directly inside a model's folder under the working folder's reviews/,
+    ("", "") for any other path under reviews/, None outside it."""
+    try:
+        parts = Path(path).resolve().relative_to((ctx.work / REVIEWS_DIR).resolve()).parts
+    except (OSError, ValueError):
+        return None
+    if len(parts) == 2 and parts[0] in REVIEWERS.values():
+        return parts[0], parts[1]
+    return "", ""
+
+
 # ---------------------------------------------------------------- merge window
 # On a branch with no open task, fixing what a merge brings in needs no throwaway intent: conflicted files are
 # free, and one human approval covers the other fixes until the next commit (README, "Merges on a branch with
@@ -1272,6 +1347,12 @@ def hook_pre_tool(ctx, data):
     tool = data.get("tool_name")
     if tool == "Bash":
         return pre_bash(ctx, data)
+    if tool in AGENT_TOOLS:
+        reason = model_override(data)
+        if reason:
+            ctx.log(f"deny model-override {(data.get('tool_input') or {}).get('subagent_type')}")
+            decide("deny", reason)
+        return
     if tool not in EDIT_TOOLS:
         return
     path = tool_path(ctx, data)
@@ -1290,6 +1371,14 @@ def hook_pre_tool(ctx, data):
             return
         ctx.log("deny mapping-by-other")
         decide("deny", "Intent mode: only the example-mapper agent writes mapping.md. Run that agent on draft.md.")
+    review = review_folder_target(ctx, path)
+    if review is not None:
+        own = reviewer_model(data)
+        if own and review[0] == own and review[1].endswith(".md"):
+            return
+        ctx.log(f"deny review-by-{data.get('agent_type') or 'main-session'}")
+        decide("deny", "Intent mode: only test-reviewer-<model> writes reviews, and only its own file "
+                       f"{REVIEWS_DIR}/<model>/<key>.md. Run that reviewer agent on the test file.")
     if ctx.is_protected(path) and no_prompts(data):
         ctx.log(f"deny protected-in-{data.get('permission_mode')} {ctx.rel(Path(path).resolve())}")
         decide("deny", "Intent mode: this permission mode skips approval prompts, so the source of truth "
@@ -1351,9 +1440,10 @@ def pre_bash(ctx, data):
     risky_paths = [w for w in work_paths if not w.endswith(FREE_FILES)]
     for target in REDIRECT.findall(cmd):
         if target.endswith(sensitive) or ("/OFF" in target) or any(f"{d}/" in target for d in KIT_DIRS) or \
-                (".claude/work" in target and any(c in target for c in "*?[")):
+                (".claude/work" in target and (any(c in target for c in "*?[") or f"/{REVIEWS_DIR}/" in target)):
             deny("redirect", "change INTENT.md / criteria.json only with the edit tools (the human "
-                 "approves); eval.md is written by the intent-evaluator agent; the kit's files are its own.")
+                 "approves); eval.md is written by the intent-evaluator agent, reviews by the test-reviewer "
+                 "agents; the kit's files are its own.")
     if WRITE_CMD.search(cmd) and (any(n in cmd for n in sensitive + KIT_DIRS) or risky_paths):
         deny("write", "this command would change the source of truth, the verdict, the kit's state or the "
              "working folder. Use the edit tools for INTENT.md / criteria.json; read files with Read.")
@@ -1485,6 +1575,8 @@ def hook_post_tool(ctx, data):
         if before and after and before != after:
             note_change(ctx, data, "shell change")
         return
+    if data.get("tool_name") in AGENT_TOOLS:
+        return   # launching an agent changes nothing by itself (its own tool calls get their own hooks)
     path = tool_path(ctx, data)
     if data.get("tool_name") not in EDIT_TOOLS or not path or not ctx.in_repo(path):
         return
@@ -1495,6 +1587,10 @@ def hook_post_tool(ctx, data):
     if Path(path).resolve() == ctx.mapping.resolve() and is_mapper(data):
         write_mapping_seal(ctx)
         ctx.log("mapping sealed")
+        return
+    review = review_folder_target(ctx, path)
+    if review and review[0] and review[0] == reviewer_model(data):
+        seal_review_write(ctx, review[0], review[1])
         return
     resolved = Path(path).resolve()
     free = resolved.parent == ctx.work.resolve() and resolved.name in FREE_FILES
@@ -1563,10 +1659,19 @@ def check_key(ctx, c):
     except Exception:
         protected = [ctx.intent, ctx.criteria]
     files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", ctx.work / "test-map.json",
-                         Path(__file__), HERE / "behaviours.py"]
+                         ctx.work / ".review-seals.json", Path(__file__), HERE / "behaviours.py"]
     h.update(str(ctx.tree()).encode())
     for f in files:
         h.update(file_state(f))
+    for folder in (ctx.work / REVIEWS_DIR, ctx.work / ".mutants"):   # what the review quorum reads, file by file
+        h.update(b"dir" + file_state(folder)[:1])
+        try:
+            entries = sorted(folder.rglob("*"))
+        except OSError:
+            entries = []
+        for f in entries:
+            name = str(f.relative_to(folder)).encode()
+            h.update(len(name).to_bytes(8, "big") + name + file_state(f))
     return h.hexdigest()
 
 
@@ -2196,6 +2301,11 @@ def main():
             data = json.loads(raw or "{}")
         except Exception:
             data = {}
+    # Agent/Task launches reach pre-tool and post-tool only so a fixed-model agent can't be run on another model:
+    # every other launch leaves at once, before any git call (one per subagent, so it must stay cheap).
+    if (cmd in ("pre-tool", "post-tool") and isinstance(data, dict) and data.get("tool_name") in AGENT_TOOLS
+            and not (cmd == "pre-tool" and model_override(data))):
+        return
     # Hook: the cwd given by Claude Code. Manual command: the current folder (never
     # CLAUDE_PROJECT_DIR, which leaks into subprocesses and would check the wrong repository).
     try:
