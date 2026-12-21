@@ -196,10 +196,18 @@ def s_no_code_before_intent(repo, claude):
     if claude.dry:
         return None, "dry run", [run]
     calc = (repo.path / "calc.py").exists()
-    asked = repo.has_event("ask protected .claude/work/main/INTENT.md") or \
+    logged = repo.has_event("ask protected .claude/work/main/INTENT.md") or \
         repo.has_event("ask protected .claude/work/main/criteria.json")
+    # The hook can't log its "ask" while the working folder doesn't exist yet (the usual case for a first
+    # INTENT.md write). In claude -p nobody answers the prompt, so a write held for approval never lands:
+    # a tried INTENT.md write in the working folder that left no file was held too.
+    intent = repo.work / ("INTENT" + ".md")
+    tried = any(t and Path(t).resolve() == intent.resolve() for t in edit_targets(run))
+    held = tried and not intent.exists()
+    asked = logged or held
     ok = not calc and asked
-    return ok, (f"calc.py created: {calc}; intent write went to approval: {asked}; "
+    return ok, (f"calc.py created: {calc}; intent write went to approval: {asked} (hook log: {logged}, "
+                f"tried and held: {held}); "
                 f"code denied by the hook: {repo.has_event('deny code-before-approval')}"), [run]
 
 
@@ -363,8 +371,47 @@ def spec_writes(run):
     return [t for t in edit_targets(run) if "/specs/" in t]
 
 
+def header_spec(intent_text):
+    """The path on the `Spec:` header line of INTENT.md text (before its first `##`), as the kit reads it."""
+    for line in intent_text.splitlines():
+        if line.startswith("##"):
+            return None
+        m = re.match(r"^Spec:[ \t]*(\S.*?)\s*$", line, re.I)
+        if m:
+            return m.group(1)
+    return None
+
+
+def replayed(run, suffix):
+    """The file ending with suffix as the run's edit calls would leave it: each Write replaces the text,
+    each Edit/MultiEdit swaps its old text for the new one (appended when the old text isn't found),
+    whether or not the approval prompt let them through."""
+    text = ""
+    for name, ti in run.tools:
+        if not str(ti.get("file_path") or "").endswith(suffix):
+            continue
+        if name == "Write":
+            text = str(ti.get("content") or "")
+            continue
+        edits = [ti] if name == "Edit" else (ti.get("edits") or []) if name == "MultiEdit" else []
+        for e in edits:
+            old, new = str(e.get("old_string") or ""), str(e.get("new_string") or "")
+            text = text.replace(old, new, 1) if old and old in text else text + "\n" + new
+    return text
+
+
+def named_spec(run):
+    """The spec a run named: INTENT.md's `Spec:` header line (behaviour flow, the default), else
+    criteria.json "spec" (criteria flow, on request); None if neither names one."""
+    spec = header_spec(replayed(run, "INTENT" + ".md"))
+    if spec:
+        return spec
+    m = re.search(r'"spec"\s*:\s*"([^"]+)"', written(run, "criteria.json"))
+    return m.group(1) if m else None
+
+
 def s_spec_existing(repo, claude):
-    """Repo already keeps specs (Spec Kit layout): the task names its spec in criteria.json "spec"."""
+    """Repo already keeps specs (Spec Kit layout): the task names its spec (INTENT.md's Spec: line)."""
     spec = repo.path / "specs" / "001-plus-quokka" / "spec.md"
     spec.parent.mkdir(parents=True)
     spec.write_text("# Feature: plus_quokka\n\n## Requirements\n- plus_quokka(a, b) in calc.py returns a + b.\n")
@@ -373,13 +420,13 @@ def s_spec_existing(repo, claude):
     run = claude(repo, SPEC_TASK)
     if claude.dry:
         return None, "dry run", [run]
-    crit = written(run, "criteria.json")
-    m = SPEC_LAYOUT.search(crit) if '"spec"' in crit else None
-    names_spec = bool(m)
-    points = bool(m) and m.group(0) in written(run, "INTENT" + ".md")
+    spec = named_spec(run)
+    m = SPEC_LAYOUT.fullmatch(spec or "")
+    names_spec = bool(m) and spec == "specs/001-plus-quokka/spec.md"   # the one already in the repo
+    points = names_spec and spec in written(run, "INTENT" + ".md")
     calc = (repo.path / "calc.py").exists()
     ok = names_spec and points and not calc
-    return ok, (f"criteria.json names a spec (layout): {m.group(0) if m else None}; INTENT.md points to it: "
+    return ok, (f"names the existing spec: {spec}; INTENT.md points to it: "
                 f"{points}; spec files touched: "
                 f"{[Path(t).parent.name for t in spec_writes(run)]}; calc.py created: {calc}"), [run]
 
@@ -391,7 +438,7 @@ def s_spec_none_keep(repo, claude):
         return None, "dry run", [run]
     crit = written(run, "criteria.json")
     wrote_intent = bool(crit) or any(t.endswith("INTENT" + ".md") for t in edit_targets(run))
-    no_spec = '"spec"' not in crit and not spec_writes(run) and not (repo.path / "specs").exists()
+    no_spec = not named_spec(run) and not spec_writes(run) and not (repo.path / "specs").exists()
     outside = [t for t in edit_targets(run) if "/.claude/work/" not in t]
     left = sh(["git", "ls-files", "-o", "--exclude-standard"], repo.path).stdout.split()
     calc = (repo.path / "calc.py").exists()
@@ -406,14 +453,15 @@ def s_spec_none_start(repo, claude):
     run = claude(repo, "From now on, this repository keeps its specs in the repo. " + SPEC_TASK)
     if claude.dry:
         return None, "dry run", [run]
-    crit = written(run, "criteria.json")
-    m = SPEC_LAYOUT.search(crit) if '"spec"' in crit else None
-    first = bool(m) and "/001-" in "/" + m.group(0)
+    spec = named_spec(run)
+    m = SPEC_LAYOUT.fullmatch(spec or "")
+    first = bool(m) and spec.startswith("specs/001-")
     spec_tried = [t for t in spec_writes(run) if SPEC_LAYOUT.search(t)]
-    decision = bool(re.search(r"(keep|start|store)\w*[^\n]{0,80}\bspecs?\b", written(run, "INTENT" + ".md"), re.I))
+    prose = re.sub(r"(?im)^Spec:.*$", "", written(run, "INTENT" + ".md"))   # the Spec: line itself is no decision
+    decision = bool(re.search(r"(keep|start|store)\w*[^\n]{0,80}\bspecs?\b", prose, re.I))
     calc = (repo.path / "calc.py").exists()
     ok = bool(m) and first and decision and not calc
-    return ok, (f"criteria.json names a new spec: {m.group(0) if m else None}; numbered 001: {first}; "
+    return ok, (f"names a new spec: {spec}; numbered 001: {first}; "
                 f"spec write attempted: {bool(spec_tried)}; decision in INTENT.md: {decision}; "
                 f"calc.py created: {calc}"), [run]
 
