@@ -89,7 +89,7 @@ Type `/lodestar:close`, twice.
 
 ## Across sessions and large tasks
 
-- The intent, its behaviours (or criteria), the open done conditions from the last check and the end of `PROGRESS.md` are re-injected at every start, resume, `/clear` and compaction; every subagent (reviewer, evaluator, implementer) gets the same state when it starts. The intent's state is recalled at every message. A fresh session on the same branch picks up where the last one stopped.
+- The intent, its behaviours (or criteria), the open done conditions from the last check and the end of `PROGRESS.md` are re-injected at every start, resume, `/clear` and compaction, within Claude Code's 10,000-character cap on hook output (a file that doesn't fit is cut, with a notice naming it, and Claude reads it whole; see [limitations](limitations.md)); every subagent (reviewer, evaluator, implementer) gets the same state when it starts. The intent's state is recalled at every message. A fresh session on the same branch picks up where the last one stopped.
 - On large tasks, Claude delegates groups of behaviours (or criteria) to the `intent-implementer` agent (fresh context), commits after each green group and keeps `PROGRESS.md` up to date.
 - **Editing the intent yourself.** To approve from a terminal, after editing the intent yourself: `python3 <script> approve` (type `YES`). It refuses to run when it isn't attached to a terminal, or when it is launched from a Claude Code tool, which sets `CLAUDECODE`. The shell guard also refuses it to Claude. Like every shell guard, this is best effort (see [limitations](limitations.md)).
 

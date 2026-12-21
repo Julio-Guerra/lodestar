@@ -2,7 +2,28 @@
 
 Every task, even a small one, is driven by ONE source of truth: the branch's intent, in `{WORK}/`.
 That folder is a workspace: it is never committed (git ignores it) and it is deleted when the task is closed.
-Two flows: the **behaviour flow** by default (below), and the **criteria flow** only when the human asks for it or the task already has `criteria.json` (see Format).
+Two flows: the **behaviour flow** by default (`INTENT.md` with a `Flow: behaviours` header, approved once), and the **criteria flow** (`Flow: criteria` plus `criteria.json`) only when the human asks for it or the task already has `criteria.json`.
+
+## Core (always in force)
+- **No code without an approved intent.** If the intent is missing, your first action is to write it with the human. A hook blocks every code change until it is approved.
+- **The intent changes only through the edit tools, never the shell, and before the code.** As soon as the human adds, removes or changes a requirement, update `INTENT.md` (and `criteria.json` in the criteria flow) first: its approval prompt is the human's approval. The approved version in force counts, not your memory of the conversation.
+- **"Done" is not your opinion.** It means `{SCRIPT} check` exits with code 0 and prints "EVERYTHING MATCHES THE INTENT.": every done condition met and a PASS from the `intent-evaluator` agent for the current code. A hook holds you until then. Never say "it's done" without quoting its output.
+- **Out of scope:** an idea nobody asked for goes into `BACKLOG.md` with a `[proposed: …]` tag, never into the code.
+- **Ambiguity:** don't make things up. Write the question in `{WORK}/needs-human` and in `PROGRESS.md`, ask it, and stop.
+- Only `intent-evaluator` writes `eval.md`, only `example-mapper` writes `mapping.md`, only `test-reviewer-<model>` writes `reviews/`. The kit's dot-files are never yours to touch. Work in English unless the human asks otherwise.
+
+## The full method: read it when you need it
+The core above is a summary. Every rule is in `{METHOD}` (below its core): open it with the Read tool. In that file, the script placeholder stands for `{SCRIPT}` and the working-folder placeholder for `{WORK}`.
+- Before writing or changing an intent: its "Rules" 2, 11, 12, 14 and 15 (see the rule index below), then "Behaviour flow (default)".
+- For a task in the criteria flow: "Format" (criteria flow).
+- Before writing tests: "Behaviour flow (default)": Tests, Mutants, Reviews.
+- For a large task: rule 6 (orchestration, `PROGRESS.md`).
+- Before running the evaluator: rule 13 (trace.md), then "Closing" (sort `BACKLOG.md`).
+- For a long or unattended run: "Long or unattended runs" (a native `/goal` on the check).
+- When the human closes the task: "Closing".
+When the text below says a file was cut, read that file whole before you act on it.
+
+<!-- core ends: session start prints only the text above this line; read the rest on demand -->
 
 ## Rules
 1. **No code without an approved intent.** If the intent is missing, your first action is to write it with the human. A hook blocks every code change until it is approved.

@@ -52,6 +52,12 @@ NOISE = {".omc", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "
 # run again. Root only, exact path: a docs/ROADMAP.md is ordinary content.
 VERDICT_FREE = frozenset({"ROADMAP.md"})
 HOOKS = {"session-start", "prompt", "pre-tool", "post-tool", "stop", "subagent-start", "notification"}
+# Claude Code caps each string a hook gives Claude (plain stdout, additionalContext, systemMessage) at 10,000
+# characters; above it Claude sees only a 2,000-character preview. Every string the hooks print for Claude stays
+# within this budget, which leaves a margin (the Stop and PreToolUse reasons too, though the docs don't name them).
+CONTEXT_BUDGET = 9000
+# The line that ends METHOD.md's core: session start prints the text above it; Claude reads the rest on demand.
+CORE_END = "<!-- core ends: session start prints only the text above this line; read the rest on demand -->"
 
 
 # ---------------------------------------------------------------- context
@@ -885,7 +891,7 @@ def round_summary(ctx, mod, intent, tmap, rel):
                 continue
             finding = first_finding(read_or_none(mod.review_file(ctx.work, model, rel)) or "")
             lines.append(f"- {model}: {fresh[model] or 'no verdict line'}" + (f" — {finding}" if finding else ""))
-        print(json.dumps({"systemMessage": "\n".join(lines)}))
+        emit_json({"systemMessage": "\n".join(lines)})
     except Exception as e:
         ctx.log(f"review round summary skipped: {type(e).__name__}: {e}")
 
@@ -1202,32 +1208,162 @@ def specs_note(ctx):
             "criteria.json \"spec\".")
 
 
+def cut_notice(where=None):
+    """The line that ends a text cut to fit CONTEXT_BUDGET: it names the file holding the rest, when there is one."""
+    rest = f"read {where} for the rest" if where else "the rest is left out"
+    return f"\n[Lodestar] cut to fit Claude Code's 10,000-character limit on hook output: {rest}."
+
+
+def fit_text(text, budget=CONTEXT_BUDGET, where=None):
+    """`text` as it is when it fits `budget` characters (Python characters, as Claude Code counts them); otherwise
+    its head, cut at a line when that loses little (mid-line otherwise), then cut_notice(where). The notice counts
+    in the budget, so the result always fits."""
+    text = str(text)
+    if len(text) <= budget:
+        return text
+    notice = cut_notice(where)
+    room = budget - len(notice)
+    if room <= 0:
+        return notice.strip()[:budget]
+    head = text[:room]
+    line = head.rfind("\n")
+    if line >= room // 2:
+        head = head[:line]
+    return head.rstrip() + notice
+
+
+def say(text):
+    """Prints a hook's plain-text answer for Claude, fitted to CONTEXT_BUDGET with its final newline."""
+    sys.stdout.write(fit_text(text, CONTEXT_BUDGET - 1) + "\n")
+
+
+def emit_json(out):
+    """Prints a hook's JSON answer with every string Claude Code passes on (systemMessage, reason,
+    additionalContext, permissionDecisionReason) fitted to CONTEXT_BUDGET."""
+    for key in ("systemMessage", "reason"):
+        if isinstance(out.get(key), str):
+            out[key] = fit_text(out[key])
+    specific = out.get("hookSpecificOutput")
+    if isinstance(specific, dict):
+        for key in ("additionalContext", "permissionDecisionReason"):
+            if isinstance(specific.get(key), str):
+                specific[key] = fit_text(specific[key])
+    print(json.dumps(out))
+
+
+def pointer_line(where):
+    """The line that stands for a file left out of a hook text for want of room."""
+    return f"[Lodestar] {where} left out to fit Claude Code's 10,000-character limit: read it."
+
+
+class Fitter:
+    """Builds a hook text block by block within a budget: what must always be there first, then optional blocks
+    in priority order, each whole when it fits, else cut with a notice naming its file, else a one-line pointer."""
+
+    def __init__(self, budget=CONTEXT_BUDGET):
+        self.budget = budget
+        self.parts = []
+
+    def room(self):
+        used = sum(len(p) + 1 for p in self.parts)
+        return self.budget - used
+
+    def must(self, text):
+        self.parts.append(text)
+
+    def add(self, text, where=None, keep=0):
+        """Adds `text` whole and returns True when it fits; otherwise adds its head cut to the room left (less
+        `keep` characters, saved for a later block), or a pointer to `where`, and returns False."""
+        room = self.room() - 1
+        if len(text) <= room - keep:
+            self.parts.append(text)
+            return True
+        room -= min(keep, room // 2)
+        if room >= 400:
+            self.parts.append(fit_text(text, room, where))
+        elif where and len(pointer_line(where)) <= room:
+            self.parts.append(pointer_line(where))
+        return False
+
+    def text(self):
+        return fit_text("\n".join(self.parts), self.budget)   # the safety net: never over the budget
+
+
+def method_core(ctx):
+    """METHOD.md's core (the text above CORE_END) with its placeholders filled; the METHOD placeholder is the
+    file's absolute path, where Claude reads the rest. A copy without the marker gives its head, cut to fit."""
+    path = HERE / "METHOD.md"
+    text = path.read_text()
+    if CORE_END in text:
+        core, rest = text.split(CORE_END, 1)
+        core = core.rstrip() + rule_index(rest)
+    else:
+        core = fit_text(text, CONTEXT_BUDGET // 2, str(path))
+    return core.replace("{WORK}", ctx.rel(ctx.work)).replace("{SCRIPT}", script_cmd()).replace("{METHOD}", str(path))
+
+
+def rule_index(rest):
+    """The numbered rules of METHOD.md (the text after its core) as one line of titles, so the core names every
+    rule as it stands in the file: each rule's bold title, else its first clause, without parentheses."""
+    titles = []
+    for line in rest.split("## Rules", 1)[-1].split("\n## ", 1)[0].splitlines():
+        m = re.match(r"(\d+)\.\s+(?:\*\*(.+?)\*\*|([^:.]+))", line)
+        if m:
+            title = re.sub(r"\s*\([^)]*\)", "", m.group(2) or m.group(3))
+            titles.append(f"{m.group(1)}. {re.split(r'[:.]', title)[0].strip()}")
+    return ("\nRule index (the \"Rules\" of METHOD.md): " + " · ".join(titles) + ".") if titles else ""
+
+
+def one_liners(items, width=120):
+    """The behaviours (or criteria) as one line each, id and the start of the text, each at most `width` long."""
+    out = []
+    for i in items:
+        line = f"- {i.get('id')}{' (critical)' if i.get('critical') else ''}: {i.get('text')}"
+        out.append(line if len(line) <= width else line[:width - 1].rstrip() + "…")
+    return out
+
+
 def hook_session_start(ctx, data):
     ctx.ensure_excluded()   # no mkdir: a hook never creates a working folder without a task
     cleaned = clean_stale_folders(ctx)
     ctx.log(f"session-start source={data.get('source', '?')} session={(session_key(data) or 'unknown')[:8]}")
-    out = [(HERE / "METHOD.md").read_text().replace("{WORK}", ctx.rel(ctx.work)).replace("{SCRIPT}", script_cmd()),
-           f"\n## State for branch \"{ctx.branch}\"",
-           f"Working folder: {ctx.rel(ctx.work)}/",
-           f"Intent: {state_summary(ctx)}"]
-    for f, title in [(ctx.intent, "INTENT.md"), (ctx.criteria, "criteria.json")]:
-        if f.exists():
-            out += [f"\n### {title} (version in force)", f.read_text()]
-    out += ["\n### Specs in this repository", specs_note(ctx)]
-    spec = ctx.spec_file()
-    if spec is not None and spec.exists():
-        out += [f"\n### {ctx.rel(spec)} (spec in force)", spec.read_text()]
-    if ctx.progress.exists():
-        out += ["\n### PROGRESS.md (tail)", "\n".join(ctx.progress.read_text().splitlines()[-30:])]
-    if cleaned:
-        out += ["\n### Other working folders"] + cleaned
+    fit = Fitter()
+    fit.must(method_core(ctx))
+    fit.must("\n".join([f"\n## State for branch \"{ctx.branch}\"",
+                        f"Working folder: {ctx.rel(ctx.work)}/",
+                        f"Intent: {state_summary(ctx)}"]))
+    parts = None
     try:
-        state = task_state(ctx)
-        if state:
-            out += ["\n### Where the task stands"] + state
+        parts = task_parts(ctx)
+        if parts:
+            fit.must("\n".join(["\n### Where the task stands"] + parts["head"][:2] + parts["open"]))
     except Exception as e:   # the state is a courtesy: the session starts with the rest
         ctx.log(f"session-start: task state skipped: {type(e).__name__}: {e}")
-    print("\n".join(out))
+    listing = "\n".join([f"\n### {parts['key'].capitalize()} in one line each (the whole text is in the file above)"]
+                        + one_liners(parts["items"])) if parts else ""
+    later = []   # (text, file) after the intent files, in priority order
+    later.append(("\n### Specs in this repository\n" + specs_note(ctx), None))
+    spec = ctx.spec_file()
+    if spec is not None and spec.exists():
+        later.append((f"\n### {ctx.rel(spec)} (spec in force)\n" + spec.read_text(), ctx.rel(spec)))
+    if ctx.progress.exists():
+        later.append(("\n### PROGRESS.md (tail)\n" + "\n".join(ctx.progress.read_text().splitlines()[-30:]),
+                      ctx.rel(ctx.progress)))
+    if cleaned:
+        later.append(("\n".join(["\n### Other working folders"] + cleaned), None))
+
+    def reserve(blocks):   # room for the pointers of the files that come later, so none is lost unnamed
+        return sum(len(pointer_line(where)) + 1 for _, where in blocks if where)
+    whole = True
+    for f, title in [(ctx.intent, "INTENT.md"), (ctx.criteria, "criteria.json")]:
+        if f.exists():
+            whole = fit.add(f"\n### {title} (version in force)\n" + f.read_text(), ctx.rel(f),
+                            keep=len(listing) + 1 + reserve(later)) and whole
+    if not whole and listing:
+        fit.add(listing, parts["file"], keep=reserve(later))
+    for i, (text, where) in enumerate(later):
+        fit.add(text, where, keep=reserve(later[i + 1:]))
+    say(fit.text())
 
 
 def cached_check(ctx):
@@ -1242,8 +1378,12 @@ def cached_check(ctx):
     return None
 
 
+MAX_OPEN = 15   # open done conditions shown in the task state; the rest are counted, and `check` lists them
+
+
 def open_conditions(ctx):
-    """The open done conditions of the last cached check, one line each: its ✗ lines, then the stages not done."""
+    """The open done conditions of the last cached check, one line each: its ✗ lines, then the stages not done;
+    at most MAX_OPEN, then how many more."""
     cached = cached_check(ctx)
     if cached is None:
         return ["no check has run yet (the Stop hook runs one, or intent.py check)"]
@@ -1252,38 +1392,59 @@ def open_conditions(ctx):
         return ["none: the last check was green"]
     lines = [l.strip() for l in report.splitlines() if l.startswith("✗") or l.startswith("  ✗ ")]
     lines += [l for l in report.splitlines() if l.startswith(("[pending]", "[failing]"))]
+    if len(lines) > MAX_OPEN:
+        lines = lines[:MAX_OPEN] + [f"+{len(lines) - MAX_OPEN} more: run {script_cmd()} check"]
     return lines or ["the last check failed: run intent.py check to see why"]
 
 
-def task_state(ctx):
-    """Where the branch's task stands, as lines for Claude's context (SessionStart, SubagentStart): the flow and
-    size, the approved behaviours (or criteria) with their text, and the open done conditions from the last
-    cached check. None when the branch has no task. Reads files only: never runs a check."""
+def task_parts(ctx):
+    """Where the branch's task stands, for Claude's context (SessionStart, SubagentStart), as a dict: `head` (flow,
+    size, approval and the list's title), `items` (the behaviours or criteria), `open` (the open done conditions
+    from the last cached check), `key` and `file` (where the items' whole text is). None when the branch has no
+    task. Reads files only: never runs a check."""
     flow = ctx.flow()
     if flow not in ("behaviours", "criteria") or not ctx.intent.exists():
         return None
     c = ctx.load_criteria()
     c = c if isinstance(c, dict) else {}
     approved = ctx.lock.exists() and ctx.approved()
-    out = [f"Flow: {flow}", f"Size: {c.get('size') or '?'}", f"Intent: {state_summary(ctx)}"]
     key = "behaviours" if flow == "behaviours" else "criteria"
+    source = ctx.intent if flow == "behaviours" else ctx.criteria
+    head = [f"Flow: {flow}", f"Size: {c.get('size') or '?'}", f"Intent: {state_summary(ctx)}",
+            ("Approved " if approved else "Not yet approved ") + key + f" (whole text in {ctx.rel(source)}):"]
     items = [i for i in (c.get(key) or []) if isinstance(i, dict)]
-    out.append(("Approved " if approved else "Not yet approved ") + key + ":")
-    out += [f"- {i.get('id')}: {i.get('text')}" for i in items] or ["- (none readable)"]
-    out.append("Open done conditions (from the last check; it may be stale, and this never runs one):")
-    out += ["- " + l for l in open_conditions(ctx)]
-    return out
+    return {"head": head, "items": items, "key": key, "file": ctx.rel(source),
+            "open": ["Open done conditions (from the last check; it may be stale, and this never runs one):"]
+            + ["- " + l for l in open_conditions(ctx)]}
+
+
+def task_state(ctx):
+    """task_parts() as lines, the items whole: flow, size, approval, the behaviours (or criteria), then the open
+    done conditions. None when the branch has no task."""
+    parts = task_parts(ctx)
+    if not parts:
+        return None
+    items = [f"- {i.get('id')}: {i.get('text')}" for i in parts["items"]] or ["- (none readable)"]
+    return parts["head"] + items + parts["open"]
 
 
 def hook_subagent_start(ctx, data):
     """Gives a subagent (a reviewer, the evaluator, an implementer) the task's state as additionalContext, so it
-    starts from it instead of re-reading files. Nothing when the branch has no task; never runs a check."""
-    state = task_state(ctx)
-    if not state:
+    starts from it instead of re-reading files. Within the budget: the open conditions first, then the items
+    whole, or one line each, or cut, naming the file that holds them. Nothing when the branch has no task; never
+    runs a check."""
+    parts = task_parts(ctx)
+    if not parts:
         return
-    text = "\n".join([f"[Lodestar] The task on branch \"{ctx.branch}\" (working folder {ctx.rel(ctx.work)}/):"]
-                     + state)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": text}}))
+    fit = Fitter()
+    fit.must("\n".join([f"[Lodestar] The task on branch \"{ctx.branch}\" (working folder {ctx.rel(ctx.work)}/):"]
+                       + parts["head"][:3] + parts["open"]))
+    title = parts["head"][3]
+    items = [f"- {i.get('id')}: {i.get('text')}" for i in parts["items"]] or ["- (none readable)"]
+    full = "\n".join([title] + items)
+    fits = len(full) < fit.room()
+    fit.add(full if fits else "\n".join([title] + one_liners(parts["items"])), parts["file"])
+    emit_json({"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": fit.text()}})
 
 
 def bell_on():
@@ -1388,10 +1549,10 @@ def hook_prompt(ctx, data):
         own.write_text("{}")
     # ...but needs-human stays until the session acts on the answer (its next change, see note_change):
     # a question-and-answer turn must not be blocked by Stop.
-    print(f"[Intent mode] Branch \"{ctx.branch}\", intent: {state_summary(ctx)}. "
-          f"If this message adds, removes or changes a requirement, first update "
-          f"{intent_files(ctx)} (the human will approve) before coding. "
-          f"Otherwise, keep working from the version in force.")
+    say(f"[Intent mode] Branch \"{ctx.branch}\", intent: {state_summary(ctx)}. "
+        f"If this message adds, removes or changes a requirement, first update "
+        f"{intent_files(ctx)} (the human will approve) before coding. "
+        f"Otherwise, keep working from the version in force.")
 
 
 def intent_files(ctx):
@@ -1428,7 +1589,7 @@ def decide(decision, reason):
             out["systemMessage"] = f"[Lodestar] {label}: " + one_line(re.sub(r"^Intent mode:\s*", "", reason))
     except Exception:
         pass   # the summary is a courtesy: the decision goes out without it
-    print(json.dumps(out))
+    emit_json(out)
     sys.exit(0)
 
 
@@ -2145,6 +2306,33 @@ def store_check(ctx, c, key, ok, report):
             pass
 
 
+def fit_report(head, report, tail, budget=CONTEXT_BUDGET):
+    """The Stop hook's reason, head + report + tail, within `budget`. A report too long keeps its ✗ lines first,
+    in order, then its stage lines and its last line (NOT DONE.), as many as fit (a single line too long, with
+    nothing kept before it, is cut mid-line); then it says how many lines it dropped, keeps `tail` (what to do
+    next, such as asking the human) and ends with the command that prints the full report."""
+    full = head + report + tail
+    if len(full) <= budget:
+        return full
+    lines = report.split("\n")
+    failing = [i for i, l in enumerate(lines) if l.lstrip().startswith("✗")]
+    stages = [i for i, l in enumerate(lines) if l.startswith(("[pending]", "[failing]", "[done]"))]
+    tail = "\n" + tail.strip("\n") if tail.strip() else ""
+    pointer = f"\nFull report: run {script_cmd()} check"
+    room = budget - len(head) - len(tail) - len(pointer) - len("\n(+99999 more lines dropped)")
+    kept = []
+    for i in dict.fromkeys(failing + stages + [len(lines) - 1]):
+        line = lines[i]
+        if len(line) + 1 > room:
+            if not kept and room > 40:   # a single line too long: cut mid-line
+                kept.append(line[:room - 2] + "…")
+            break
+        kept.append(line)
+        room -= len(line) + 1
+    dropped = len([l for l in lines if l.strip()]) - len(kept)
+    return head + "\n".join(kept) + f"\n(+{dropped} more lines dropped)" + tail + pointer
+
+
 def first_failing(report):
     """The first failing condition of a check report (its first ✗ line), as one short line."""
     for line in str(report).splitlines():
@@ -2175,8 +2363,8 @@ def hook_stop(ctx, data):
         return
     if not holds(ctx, data):   # e.g. a /btw side chat or a second terminal that only reads
         ctx.log(f"stop allowed: session {session_key(data)[:8]} changed nothing for the task")
-        print(json.dumps({"systemMessage": f"[Intent mode] This session changed nothing for the task on branch "
-                                           f"\"{ctx.branch}\", so it is not held to its done check."}))
+        emit_json({"systemMessage": f"[Intent mode] This session changed nothing for the task on branch "
+                                           f"\"{ctx.branch}\", so it is not held to its done check."})
         metric(ctx, data, "stop", outcome="allowed", reason="session changed nothing for the task")
         return
     if only_subagents(data.get("background_tasks")):
@@ -2216,8 +2404,8 @@ def hook_stop(ctx, data):
         metric(ctx, data, "stop", outcome="handed_back", reason=why, restart=n, total=total)
         try:   # tell the human, in one line and on the desktop; a failure here changes nothing above
             msg = f"[Lodestar] handed back to you after {why}: the question is in {ctx.rel(ctx.needs_human)}"
-            print(json.dumps({"systemMessage": msg,
-                              "terminalSequence": notify_sequence(f"Handed back to you: {first_failing(report)}")}))
+            emit_json({"systemMessage": msg,
+                       "terminalSequence": notify_sequence(f"Handed back to you: {first_failing(report)}")})
         except Exception as e:
             ctx.log(f"hand-back notice skipped: {type(e).__name__}: {e}")
         return
@@ -2231,15 +2419,15 @@ def hook_stop(ctx, data):
         headline = f"[Lodestar] not done: {first_failing(report)}\n"
     except Exception:
         headline = "[Lodestar] not done: see the report\n"
-    reason = (headline + f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n{report}\n\n"
-              "Keep going until everything matches. If you need a decision from the human "
-              "(ambiguity, a criterion that looks wrong), write the question in "
-              f"{ctx.rel(ctx.needs_human)} and in PROGRESS.md, ask it, then stop.\n")
+    reason = fit_report(headline + f"[Intent mode] Not done (restart {n}/{MAX_BLOCKS}):\n", report,
+                        "\n\nKeep going until everything matches. If you need a decision from the human "
+                        "(ambiguity, a criterion that looks wrong), write the question in "
+                        f"{ctx.rel(ctx.needs_human)} and in PROGRESS.md, ask it, then stop.\n")
     # Exit 2 blocks on its own, even if the JSON were lost or ignored. Claude Code still reads JSON on exit 2: the
     # blocking decision's reason is what Claude gets, and systemMessage is the human's one line. stderr keeps the
     # same text, for a client that ignores the JSON.
     try:
-        print(json.dumps({"decision": "block", "reason": reason, "systemMessage": headline.rstrip("\n")}))
+        emit_json({"decision": "block", "reason": reason, "systemMessage": headline.rstrip("\n")})
     except Exception as e:   # the exit code below still holds the session
         ctx.log(f"stop JSON skipped: {type(e).__name__}: {e}")
     sys.stderr.write(reason)
