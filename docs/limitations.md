@@ -71,6 +71,12 @@ These are deliberate trade-offs or platform limits. Lodestar guards against drif
   - Hooks need the folder to be trusted.
   - Claude Code ends a turn after 8 consecutive Stop-hook blocks without a tool call, whatever Lodestar says.
   - The `/goal` evaluator judges only what it reads in the conversation.
+- **Hook output is capped, so session start prints a short core.** Claude Code caps each string a hook gives Claude at 10,000 characters; above that, Claude sees only a 2,000-character preview. So every string Lodestar's hooks print for Claude stays within a 9,000-character budget (`CONTEXT_BUDGET` in `intent.py`). That covers the Stop and PreToolUse reasons too, which the docs don't name.
+  - At session start Claude gets a short core of the method, with the gates and when to read which section. Then come the branch's state and the open done conditions (at most 15). Then `INTENT.md`, `criteria.json`, the spec and the end of `PROGRESS.md`, each whole when it fits.
+  - A file that doesn't fit is cut at a line, with a notice naming it, so Claude reads it whole before acting. A cut intent is followed by its behaviours (or criteria), one line each, when there is room.
+  - The full method stays in the plugin's `intent-mode/METHOD.md`, which Claude reads on demand (session start prints its path). How well that works depends on Claude reading the files the notice names.
+  - A subagent gets the open conditions and the behaviours (or criteria), whole, one line each, or cut with the file's name.
+  - A Stop report too long for the budget keeps its failing lines and stages, says how many lines it dropped, keeps what to do next (ask the human through `needs-human` when stuck), and ends with the command that prints the full report.
 - **The intent quality checks are heuristics.**
   - The lint matches words: a fixed English list of vague words, silenced by a number on the same line (list markers, criterion ids and dates don't count), and upper-case placeholders (`TODO`, `TBD`, `TKTK`, `???`, `<...>`) outside backticks. Words inside backticks are ignored, so a placeholder written in backticks isn't caught.
   - The quality note in the approval prompt is computed for Write, Edit and MultiEdit calls whose text matches the file; otherwise the prompt has no note, and `intent.py lint` still works.

@@ -61,7 +61,7 @@ Launching an agent whose model is fixed with another `model` (a full id or `inhe
 
 | Event | What Lodestar does |
 |---|---|
-| `SessionStart` | injects the method, the intent in force and where the task stands |
+| `SessionStart` | injects the method's short core (the full `METHOD.md` is read on demand), where the task stands and the intent in force, within a 9,000-character budget: a file that doesn't fit is cut with a notice naming it |
 | `UserPromptSubmit` | recalls the intent's state |
 | `PreToolUse` (edit tools, Bash) | refuses code before approval, asks for approval of the source of truth, guards the kit's files |
 | `PreToolUse` (`Agent`, `Task`) | refuses a fixed-model agent launched with another model |
