@@ -34,7 +34,12 @@ This repository is Lodestar, a Claude Code plugin published as open source: hook
 
 - **Every behaviour change comes with a test**, and a bug fix starts with a failing one. Hooks are tested by feeding them the JSON Claude Code would send, in throwaway git repositories (`tests/test_intent.py` has the helpers). Never weaken an existing test to make it pass.
 - Full suite: `python3 tests/run.py` (every `tests/test_*.py`, one test class per worker process, `-j N` to set the workers; `python3 -m unittest -v tests.test_x` still runs one module). Tests run in parallel, so each keeps its own temp folders and env. Keep `.github/workflows/test.yml` running all of it, and the manifests valid (`claude plugin validate .`).
-- **Real-Claude evals cost tokens:** `python3 evals/run.py --dry-run` is free; a real run (`python3 evals/run.py`) only with the maintainer's agreement.
+- **Real-Claude evals measure every change to what Claude reads from the kit.** That text is METHOD.md, the hook messages (session start, stop, deny and ask reasons, prompts), the commands, the agents and the skills. The unit tests check what the hooks print, not what Claude then does, so they are not enough.
+  - Plan the eval run from the start of such a task, as a step of the plan and a done condition of the intent, not as an afterthought.
+  - Run `python3 evals/run.py` at least twice on the branch and twice on its base branch (a detached `git worktree` of `origin/dev`), and compare the reports scenario by scenario: one run per side is noise.
+  - A regression is fixed, or explained and agreed with the maintainer, before the PR is ready. A scenario that fails on both sides is not this change's regression, but say so.
+  - Put the comparison (pass counts per side, the scenarios that differ, cost) in the PR description. The reports stay out of git (`evals/results/` ignores them) unless a doc cites one.
+  - Real runs cost tokens (about 3 USD for a full run): ask the maintainer's agreement once, when you plan the run. `python3 evals/run.py --dry-run` is free.
 - **No promise the code doesn't keep:** when behaviour changes, update the README and the docs in `docs/` (above all `docs/limitations.md`) in the same change. There is no changelog file: say what changed and why in the commit message (and the PR description); release notes are written on GitHub at release time.
 
 ## 5. Git

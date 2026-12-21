@@ -368,6 +368,11 @@ class TestStopBudget(unittest.TestCase):
 class TestSafetyCap(unittest.TestCase):
     """B10: any string over the budget is cut at its end, keeping its head, with a notice; the total fits."""
 
+    def test_budget_is_pinned_under_claude_codes_cap(self):   # B1, B2, B8, B9, B10
+        # Every size check compares with BUDGET, so pin the constant itself: raising it to the cap
+        # (10,000) or past it would let every other test pass while the hooks overflow.
+        self.assertEqual(BUDGET, 9000)
+
     def test_fit_text_keeps_the_head_and_ends_with_a_notice(self):
         mod = kit()
         text = "Intent mode: blocked Write on app.py. " + "x" * 20000
@@ -432,6 +437,30 @@ class TestBudgetDocumented(unittest.TestCase):
         limits = (ROOT / "docs" / "limitations.md").read_text()
         self.assertRegex(limits, r"`INTENT\.md`, `criteria\.json`, the spec and the end of `PROGRESS\.md`, "
                                  r"each whole when it fits")
+
+
+class TestEvalsRule(unittest.TestCase):
+    """B12: a change to text Claude reads from the kit is measured with the real evals, branch against base."""
+
+    def section(self, path):
+        text = (ROOT / path).read_text()
+        # The evals bullet only: from its line to the next top-level bullet or heading.
+        m = re.search(r"(?ims)^- [^\n]*real-claude evals[^\n]*$.*?(?=^- |^#|\Z)", text)
+        self.assertIsNotNone(m, f"{path}: no bullet on the real-Claude evals")
+        return m.group(0)
+
+    def test_agents_and_contributing_require_a_compared_eval_run(self):   # B12
+        for path in ("AGENTS.md", "CONTRIBUTING.md"):
+            text = self.section(path)
+            for kit_text in ("METHOD.md", "hook", "commands", "agents", "skills"):
+                self.assertIn(kit_text, text, f"{path}: which changes need the evals ({kit_text})")
+            self.assertRegex(text, r"python3 evals/run\.py", path)
+            self.assertRegex(text, r"(?i)\bbranch\b[^.]*\bbase branch\b[^.]*\bcompare\b", path)
+            self.assertRegex(text, r"(?i)\bregression\b[^.]*\b(fix|explain)", path)
+            self.assertRegex(text, r"(?i)\bcomparison\b[^.]*\bPR description\b", path)
+
+    def test_agents_md_says_to_plan_the_run_from_the_start(self):   # B12
+        self.assertRegex(self.section("AGENTS.md"), r"(?i)\bplan\b[^.]*\bfrom the start\b")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,9 @@ Keep it short: a trivial PR can answer a section in one line or "n/a". HTML comm
 <!-- The decisions that shape the change, and the alternatives you rejected with why. -->
 
 ### Testing
-<!-- Commands and their results (python3 tests/run.py, claude plugin validate .), and what you tried by hand. -->
+<!-- Commands and their results (python3 tests/run.py, claude plugin validate .), and what you tried by hand.
+If the PR changes what Claude reads from the kit (METHOD.md, hook messages, commands, agents, skills): the real-Claude
+evals (python3 evals/run.py) on this branch and on the base branch, pass counts per side and the scenarios that differ. -->
 
 ### Docs
 <!-- README and docs/ (above all docs/limitations.md) updated, or "no user-visible change". -->
