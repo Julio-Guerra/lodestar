@@ -39,6 +39,7 @@ python3 evals/speckit_compare.py --kit-report evals/results/<stamp>.json   # sam
 - **Evals cost tokens.** `python3 evals/run.py --dry-run` is free; a real run (`python3 evals/run.py`) plays the scenarios with Claude Code. Reports in `evals/results/` must not contain personal data: the runner replaces your home folder with `~` and machine temp folders with `$TMPDIR/`.
 - **Real-Claude evals measure every change to what Claude reads from the kit:** METHOD.md, the hook messages, the commands, the agents and the skills. Unit tests check what the hooks print, not what Claude then does. Run `python3 evals/run.py` at least twice on your branch and twice on its base branch, and compare the reports scenario by scenario. Fix any regression, or explain it and agree it with the maintainer, and put the comparison in the PR description.
 - Keep the plugin manifest valid: `claude plugin validate .`.
+- **Bugs, features and ideas are GitHub issues.** Ideas nobody asked for go to `BACKLOG.md` during a task, never into the code. At closing, a kept backlog item becomes a GitHub issue on this repository (bugs and features alike), opened only with the maintainer's OK. [ROADMAP.md](ROADMAP.md) only gives the direction and links to the issue lists.
 
 ## Publishing hygiene
 
