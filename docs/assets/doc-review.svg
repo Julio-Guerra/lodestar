@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 330" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">Reviewing an intent change in a doc</title>
+  <desc id="d">Illustration. An intent open as a doc: in a behaviour, 100 is struck out and 60 is suggested, a Retry-After header is suggested, and in the margin Claude asks whether the window is fixed or sliding.</desc>
+  <rect x="1" y="1" width="858" height="328" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+  <path d="M1 41V13A12 12 0 0 1 13 1H847A12 12 0 0 1 859 13V41Z" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="24" y="27" font-size="13" font-weight="600" fill="#1f2328">Intent: rate limiting</text>
+  <rect x="722" y="10" width="116" height="22" rx="11" fill="#dafbe1"/>
+  <text x="780" y="25" font-size="12" fill="#116329" text-anchor="middle">2 suggestions</text>
+
+  <text x="32" y="78" font-size="19" font-weight="700" fill="#1f2328">Behaviours</text>
+
+  <g font-size="15" fill="#1f2328">
+    <text x="32" y="112"><tspan font-weight="700">B1:</tspan> Given a key under its limit, when it calls the API,</text>
+    <text x="32" y="134">then the call succeeds.</text>
+
+    <rect x="22" y="152" width="520" height="80" rx="6" fill="#f6fff8"/>
+    <text x="32" y="174"><tspan font-weight="700">B2:</tspan> Given a key over its limit of <tspan fill="#a40e26" text-decoration="line-through">100</tspan><tspan dx="5" fill="#116329" font-weight="600" text-decoration="underline">60</tspan> calls per minute,</text>
+    <text x="32" y="196">when it calls the API, then it gets a 429 error</text>
+    <text x="32" y="218" fill="#116329" font-weight="600" text-decoration="underline">with a Retry-After header</text>
+
+    <text x="32" y="260"><tspan font-weight="700">B3:</tspan> Given a key that was over its limit,</text>
+    <rect x="28" y="268" width="186" height="21" fill="#fff8c5"/>
+    <text x="32" y="284" textLength="178" lengthAdjust="spacingAndGlyphs">when a minute has passed</text>
+    <text x="211" y="284">, then its calls succeed again.</text>
+  </g>
+
+  <g font-size="13">
+    <rect x="572" y="146" width="264" height="58" rx="8" fill="#ffffff" stroke="#d0d7de"/>
+    <text x="586" y="168" fill="#1f2328"><tspan font-weight="600">Claude</tspan> suggests: 100 → 60</text>
+    <rect x="586" y="177" width="62" height="19" rx="5" fill="#1a7f37"/>
+    <text x="617" y="191" font-size="12" fill="#ffffff" text-anchor="middle">Accept</text>
+    <rect x="655" y="177" width="56" height="19" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+    <text x="683" y="191" font-size="12" fill="#1f2328" text-anchor="middle">Reject</text>
+
+    <rect x="572" y="214" width="264" height="104" rx="8" fill="#ffffff" stroke="#d4a72c"/>
+    <text x="586" y="234" font-weight="600" fill="#1f2328">Claude</text>
+    <text x="586" y="251" fill="#1f2328">Fixed or sliding window?</text>
+    <text x="586" y="268" fill="#1f2328">I'd pick sliding.</text>
+    <text x="586" y="290" font-weight="600" fill="#1f2328">You</text>
+    <text x="586" y="307" fill="#1f2328">Sliding.</text>
+  </g>
+  <path d="M542 175H572" stroke="#1a7f37" stroke-dasharray="3 3"/>
+  <path d="M430 279H556V262H572" fill="none" stroke="#d4a72c" stroke-dasharray="3 3"/>
+</svg>

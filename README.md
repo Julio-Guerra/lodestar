@@ -6,7 +6,11 @@
   <img src="docs/assets/logo-on-light.svg" alt="Lodestar" width="120" align="right">
 </picture>
 
-**Keep every Claude Code session on the task you actually approved.**
+**You point the way. Claude stays on course.**
+
+Review what Claude is about to build the way you'd review a colleague's doc: accept a suggestion, reject another, answer a question in the margin. The plan includes behaviour-driven (BDD) scenarios: each line reads Given, When, Then, and tests must prove every one before Claude can call it done. Lodestar then holds every Claude Code session to the version you approved.
+
+<img src="docs/assets/doc-review.svg" alt="Illustration: an intent open as a doc. Claude suggests 60 instead of 100 in a behaviour, with Accept and Reject buttons, and asks a question in the margin, which you answer.">
 
 Long Claude Code sessions drift. You ask for one thing, a few hours (or days) later the work has quietly become something else, and "is it done and tested?" too often gets a confident yes that turns out to be a no.
 
@@ -15,6 +19,7 @@ Lodestar is a Claude Code plugin that makes the task explicit and "done" checkab
 - **No code before you approve a short written intent** for the task: behaviours written as Given/When/Then, in one approval.
 - **No silent change of plan:** when you change your mind, the intent is updated first, with your approval.
 - **No "done" on Claude's word:** it can't finish until every check passes, every behaviour is covered by tests that three reviewer agents accepted, *and* an independent evaluator agent says PASS for the current code. When it's stuck, it stops and asks you instead of looping.
+- **Review it like a doc.** With a docs tool such as Claude Docs, medium and large intents and their changes come to you as suggestions and comments. Without one, the same intent is a Markdown file. Either way, one approval prompt has the last word.
 
 ## What it looks like
 
@@ -30,6 +35,11 @@ you     Per key.
 claude  Example Mapping found 3 open points. (asks them, you pick the answers)
 claude  Here is the intent: 4 behaviours and the checks that must pass.
         → one approval prompt opens: you read it and approve
+
+you     Make the limit lower for free keys, and tell people when to retry.
+claude  I put 3 suggestions and 1 question in the intent's doc.
+you     (accept two, reword one, answer the question)  Done.
+        → the approval prompt opens with the agreed text: you approve
 
 claude  (writes the code and the tests, maps each test file to its behaviours,
          runs mutants on the critical code, then the three test reviewers)
