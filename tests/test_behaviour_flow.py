@@ -125,6 +125,14 @@ class BRepo(Repo):
                     assert self.review(rel, m) != "deny", (rel, m)
 
 
+def drop_snapshot(r):
+    """Removes the test snapshot from the approval record: a task approved before Lodestar took one."""
+    lock = r.work / ".lock.json"
+    data = json.loads(lock.read_text())
+    data.pop("tests_start", None)
+    lock.write_text(json.dumps(data))
+
+
 def critical_ids(intent):
     """The ids marked (critical) in an INTENT.md text."""
     return re.findall(r"^[-*]\s+(B\d+)\s*\(critical\):", intent, re.M)
@@ -747,11 +755,13 @@ class Coverage(unittest.TestCase):
 
 class TestGuard(unittest.TestCase):
     def setup(self):
-        """A compliant behaviour-flow task on main (its covering test committed), evaluated."""
+        """A compliant behaviour-flow task on main (its covering test committed), approved: the test snapshot is
+        taken there, so what a test changes afterwards is the task's work."""
         r = BRepo()
         r.write_behaviours()
         r.write_file("tests/test_old.py", "def test_old(): pass\n")
         r.commit(".")
+        r.approve()
         return r
 
     def finish(self, r, tmap_extra=None):
@@ -775,15 +785,16 @@ class TestGuard(unittest.TestCase):
     def test_committed_change_on_branch_fails(self):
         r = self.setup()
         r.git("checkout", "-q", "-b", "feature")
-        r.write_file("spec/thing.spec.ts", "it('works')\n")
-        r.write_file("src/helper_test.go", "package src\n")
-        r.write_file("web/app.test.js", "test('x')\n")
-        r.commit(".")
         old = r.work
         r.refresh_work()
         r.work.mkdir(parents=True)
         for name in ("INTENT.md", "test-map.json"):
             (r.work / name).write_text((old / name).read_text())
+        r.approve()   # the feature task's own approval: its snapshot
+        r.write_file("spec/thing.spec.ts", "it('works')\n")
+        r.write_file("src/helper_test.go", "package src\n")
+        r.write_file("web/app.test.js", "test('x')\n")
+        r.commit(".")
         res = self.finish(r)
         self.assertEqual(res.returncode, 1, res.stdout)
         for rel in ("spec/thing.spec.ts", "src/helper_test.go", "web/app.test.js"):
@@ -813,10 +824,14 @@ class TestGuard(unittest.TestCase):
                             and "evaluator" in l for l in res.stdout.splitlines()), res.stdout)
 
     def test_no_base_branch_falls_back_and_says_so(self):
+        """A task approved before the snapshot existed keeps the merge-base rule; with no base branch, the root
+        commit."""
         r = self.setup()
         r.git("branch", "-m", "main", "trunk")   # no origin, no main, no master
         r.refresh_work()
         r.write_behaviours()
+        r.approve()
+        drop_snapshot(r)
         r.write_file("tests/test_new.py", "def test_new(): pass\n")
         r.commit(".")
         res = self.finish(r)
@@ -825,6 +840,23 @@ class TestGuard(unittest.TestCase):
         self.assertIn("root commit", res.stdout)
 
     def test_detached_head_guard(self):
+        r = self.setup()
+        r.git("checkout", "-q", "--detach")
+        old = r.work
+        r.refresh_work()
+        self.assertIn("detached", r.work.name)
+        r.work.mkdir(parents=True)
+        for name in ("INTENT.md", "test-map.json"):
+            (r.work / name).write_text((old / name).read_text())
+        r.approve()
+        r.write_file("tests/test_new.py", "def test_new(): pass\n")   # uncommitted: a commit renames the folder
+        res = self.finish(r)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("tests/test_new.py", res.stdout)
+
+    def test_detached_head_guard_without_snapshot(self):
+        """A task approved before snapshots, on a detached HEAD: a test file committed since the base still
+        counts (the merge-base rule), and check says which rule it used."""
         r = self.setup()
         r.git("checkout", "-q", "-b", "tmp")
         r.write_file("tests/test_new.py", "def test_new(): pass\n")
@@ -837,18 +869,22 @@ class TestGuard(unittest.TestCase):
         r.work.mkdir(parents=True)
         for name in ("INTENT.md", "test-map.json"):
             (r.work / name).write_text((old / name).read_text())
+        r.approve()
+        drop_snapshot(r)
         res = self.finish(r)
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("tests/test_new.py", res.stdout)
+        self.assertIn("no test snapshot from the approval", res.stdout)
 
     def test_no_commit_counts_every_test_as_added(self):
         r = BRepo(git=False)
         run(["git", "init", "-q", "-b", "main"], r.path)
         r.write_behaviours(cover=False)
+        r.approve()   # no commit yet: the snapshot lists the test files present (none)
         r.write_file("tests/test_a.py", "# B1\n")
         r.write_file("tests/test_other.py", "x\n")
         r.write_map({"tests/test_a.py": {"behaviours": ["B1"], "command": "true"}})
-        r.approve(); r.eval_pass()
+        r.eval_pass()
         res = r.check()
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("tests/test_other.py", res.stdout)
@@ -1548,8 +1584,8 @@ class DoneAndStop(unittest.TestCase):
         r = BRepo()
         r.write_behaviours(behaviours=(B1, B3), checks=("false",), size="M", extra=LARGE)
         r.write_map({"tests/test_behaviours.py": {"behaviours": ["B1"], "command": "true"}})
-        r.write_file("tests/test_extra.py", "# helper\n")
         r.approve()
+        r.write_file("tests/test_extra.py", "# helper\n")
         res = r.check()
         self.assertEqual(res.returncode, 1, res.stdout)
         lines = x_lines(res.stdout)
@@ -1633,9 +1669,11 @@ class DoneAndStop(unittest.TestCase):
         self.assertEqual(r.hook("stop").returncode, 2)
 
     def test_stop_not_reused_after_base_moves(self):
-        """The guard compares with `git merge-base HEAD <base>`, which the tree fingerprint doesn't see: an
-        unmapped test file that was part of the base is fine, the same file once the base moves back is not."""
+        """A task without a snapshot compares with `git merge-base HEAD <base>`, which the tree fingerprint doesn't
+        see: an unmapped test file that was part of the base is fine, the same file once the base moves back is
+        not."""
         r = self.green()
+        drop_snapshot(r)
         r.write_file("tests/test_extra.py", "# helper\n")
         r.commit("tests/test_extra.py")
         r.eval_pass()

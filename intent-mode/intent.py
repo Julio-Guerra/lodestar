@@ -394,7 +394,9 @@ class Ctx:
         so changes made elsewhere through the shell stay flagged. Files newly listed in
         protected_tests start at their current content; files no longer listed are dropped."""
         current = self.hashes()
-        lock = self.read_lock() if only else None
+        existed = self.lock.exists() or self.lock.is_symlink()
+        prior = self.read_lock() if existed else None
+        lock = prior if only else None
         if lock is None:
             hashes = current
         else:
@@ -405,10 +407,19 @@ class Ctx:
             key = self.rel(Path(only).resolve()) if self.in_repo(only) else None
             if key in hashes:
                 hashes[key] = current[key]
-        self.lock.write_text(json.dumps({"approved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                         "hashes": hashes,
-                                         "requirements": self.hashes(requirements_only=True)},
-                                        indent=2) + "\n")
+        record = {"approved_at": time.strftime("%Y-%m-%d %H:%M:%S"), "hashes": hashes,
+                  "requirements": self.hashes(requirements_only=True)}
+        # The test guard's start: taken at the first approval only (no code is allowed before it, so the tree
+        # then holds none of the task's work), kept as is by every later one. A record written before snapshots
+        # existed never gains one; an unreadable record loses its snapshot, which then blocks the guard.
+        if not existed:
+            record[SNAPSHOT_KEY] = tests_snapshot(self)
+        elif prior is None:
+            record[SNAPSHOT_KEY] = {"error": "the approval record was unreadable when the intent was approved "
+                                             "again, so the test snapshot taken at the first approval is lost"}
+        elif SNAPSHOT_KEY in prior:
+            record[SNAPSHOT_KEY] = prior[SNAPSHOT_KEY]
+        self.lock.write_text(json.dumps(record, indent=2) + "\n")
 
     def eval_hash(self):
         return hashlib.sha256(self.eval.read_bytes()).hexdigest() if self.eval.exists() else None
@@ -1045,7 +1056,7 @@ def behaviour_problems(ctx, c, results=None):
             results["tests"] = [why]
             return [why], []
         problems, notes = mod.coverage_report(ctx.root, c, tmap)
-        more, more_notes = mod.guard_problems(ctx.root, base_branch(ctx), tmap)
+        more, more_notes = guard_report(ctx, mod, tmap)
         results["tests"] = problems + more
         reviews = mod.review_problems(ctx.root, ctx.work, c, tmap)
         present = [rel for rel in sorted(tmap) if (ctx.root / rel).is_file()]
@@ -2315,20 +2326,256 @@ def check_key(ctx, c):
 
 
 def guard_start(ctx):
-    """What the behaviour flow's test guard compares the tree with, for check_key: `git merge-base HEAD <base>`, or
-    HEAD when there is no base branch or no merge-base. A moved base (or HEAD) changes which test files count as
-    changed without changing any file, so a cached result must not be reused then. "" outside the behaviour flow
-    (its check doesn't look at history: no extra git call); "?" when it can't be told."""
+    """What the behaviour flow's test guard reads beyond the files, for check_key: HEAD (a merge or rebase moves it
+    and changes what the snapshot rule leaves out, with no file changed), the `Guard base:` line, and for a task
+    without a snapshot `git merge-base HEAD <base>` (a moved base changes which test files count). The snapshot
+    itself is in the approval record, which check_key reads. "" outside the behaviour flow (its check doesn't look
+    at history: no extra git call); "?" when it can't be told."""
     try:
         if ctx.flow() != "behaviours":
             return ""
-        base = base_branch(ctx)
-        start = git("merge-base", "HEAD", base, cwd=ctx.root) if base else None
-        if not start:
-            start = git("rev-parse", "-q", "--verify", "HEAD^{commit}", cwd=ctx.root)
-        return f"{base or ''}:{(start or '?').strip()}"
+        head = git("rev-parse", "-q", "--verify", "HEAD^{commit}", cwd=ctx.root)
+        line = guard_base_line(ctx)
+        lock = ctx.read_lock()
+        old = ""
+        if line is None and lock is not None and SNAPSHOT_KEY not in lock:
+            base = base_branch(ctx)
+            start = git("merge-base", "HEAD", base, cwd=ctx.root) if base else None
+            old = f"{base or ''}:{(start or '').strip()}"
+        return f"{head or '?'}\0{line if line is not None else ''}\0{old}"
     except Exception:
         return "?"
+
+
+# ---------------------------------------------------------------- test guard: what the task changed
+# The guard counts the test files the task itself changed: their content against a snapshot taken at the first
+# approval (before it no code is allowed), minus what a merge, pull or rebase of another branch brought in since.
+# No branch name decides it, so a branch cut from dev, or stacked on another task, only answers for its own work.
+SNAPSHOT_KEY = "tests_start"
+GUARD_WAY_OUT = ("If the task's start can't be recovered, the human can add a `Guard base: <commit or branch the "
+                 "task started from>` line to INTENT.md's header (approved like the rest): the guard then compares "
+                 "with its merge-base")
+GUARD_BASE_LINE = re.compile(r"^Guard base:[ \t]*(.*?)\s*$", re.I)
+
+
+class GuardBlock(Exception):
+    """The guard can't tell what the task changed: check fails with this reason and the way out."""
+
+
+def tests_snapshot(ctx):
+    """The approval's test snapshot: the time, HEAD and the blob id of every test-looking file. On any failure, an
+    {"error": why} record, which blocks the guard later (never an empty snapshot, which would let it pass)."""
+    try:
+        mod, why = behaviours_module()
+        if mod is None:
+            return {"error": f"no test snapshot was taken at the approval: {why}"}
+        head = git("rev-parse", "-q", "--verify", "HEAD^{commit}", cwd=ctx.root)
+        return {"at": int(time.time()), "head": head, "files": mod.test_blobs(ctx.root)}
+    except Exception as e:
+        return {"error": f"no test snapshot was taken at the approval: {type(e).__name__}: {e}"}
+
+
+def guard_base_line(ctx):
+    """The value of INTENT.md's `Guard base:` header line (before the first `##`), "" when it names nothing, None
+    when there is no such line or INTENT.md can't be read (its own checks fail then)."""
+    text = read_or_none(ctx.intent)
+    if text is None:
+        return None
+    for line in text.splitlines():
+        if line.startswith("##"):
+            break
+        m = GUARD_BASE_LINE.match(line)
+        if m:
+            return m.group(1).strip("`").strip()
+    return None
+
+
+def valid_snapshot(snap):
+    """The snapshot when it has the expected shape, else raises GuardBlock naming what's wrong."""
+    if isinstance(snap, dict) and "error" in snap:
+        raise GuardBlock(str(snap["error"]))
+    files = snap.get("files") if isinstance(snap, dict) else None
+    at = snap.get("at") if isinstance(snap, dict) else None
+    head = snap.get("head") if isinstance(snap, dict) else None
+    if not (isinstance(files, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in files.items())
+            and isinstance(at, int) and not isinstance(at, bool) and (head is None or isinstance(head, str))):
+        raise GuardBlock("the test snapshot in the approval record is malformed")
+    return snap
+
+
+def reflog_entries(ctx):
+    """HEAD's reflog as (old, new, time, subject), oldest first, read from its file (git's own listing doesn't
+    give the old value). [] when there is none; raises GuardBlock when it exists but can't be read."""
+    rel = git("rev-parse", "--git-path", "logs/HEAD", cwd=ctx.root)
+    if not rel:
+        raise GuardBlock("git can't say where HEAD's reflog is")
+    path = Path(rel) if Path(rel).is_absolute() else ctx.root / rel
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise GuardBlock(f"HEAD's reflog can't be read ({type(e).__name__})")
+    out = []
+    for line in lines:
+        meta, _, subject = line.partition("\t")
+        parts = meta.split()
+        if len(parts) >= 4:
+            try:
+                out.append((parts[0], parts[1], int(parts[-2]), subject))
+            except ValueError:
+                continue
+    return out
+
+
+def incoming_of(ctx, new, subject):
+    """(name, commits) that a reflog entry brought in from elsewhere: a merge's other parents or a fast-forward's
+    target, a rebase's onto. name is the branch the entry names (None: unnamed); commits is [] for an entry that
+    integrates nothing (a commit, a checkout, a rebase's picks)."""
+    head, sep, rest = subject.partition(": ")
+    if not sep:
+        return None, []
+
+    def parents():
+        out = git("rev-list", "--parents", "-n", "1", new, cwd=ctx.root)
+        if out is None:
+            raise GuardBlock(f"git can't read the merge {new[:7]} in HEAD's reflog")
+        return out.split()[2:]
+
+    words = head.split()
+    if head.endswith(" (start)") and rest.startswith("checkout "):   # a rebase or pull --rebase: its onto
+        if words[0] == "pull":
+            args = [w for w in words[1:-1] if not w.startswith("-")]
+            return (args[-1].split(":")[0] if len(args) >= 2 else None), [new]
+        return rest[len("checkout "):].strip(), [new]
+    if words and words[0] == "merge" and len(words) >= 2:
+        return words[1], ([new] if rest.startswith("Fast-forward") else parents())
+    if head == "commit (merge)":
+        return None, parents()
+    if words and words[0] == "pull" and "(" not in head:
+        args = [w for w in words[1:] if not w.startswith("-")]
+        return (args[-1].split(":")[0] if len(args) >= 2 else None), \
+            ([new] if rest.startswith("Fast-forward") else parents())
+    return None, []
+
+
+def own_branch(ctx, name):
+    """True when a reflog entry names the task's own branch (locally or on a remote)."""
+    for prefix in ("refs/heads/", "refs/remotes/"):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+    return name == ctx.branch or name.endswith("/" + ctx.branch)
+
+
+def is_ancestor(ctx, commit, ref):
+    """Whether `commit` is in `ref`'s history. git answers yes with 0 and no with 1; any other exit (an unknown
+    commit, a damaged repository) is git failing, which raises GuardBlock rather than read as "no"."""
+    code = subprocess.run(["git", "merge-base", "--is-ancestor", commit, ref], cwd=ctx.root,
+                          capture_output=True).returncode
+    if code not in (0, 1):
+        raise GuardBlock(f"git can't tell whether {commit[:7]} is in {ref[:40]} (exit {code})")
+    return code == 0
+
+
+def integrations(ctx, snap):
+    """The commits that merges, pulls and rebases of other branches brought in since the snapshot. An entry naming
+    another branch (a stacked parent included) counts; an unnamed one (a plain pull, a merge committed after a
+    conflict) counts unless its commit is in a remote-tracking copy of the task's branch (pulling the task's own
+    branch brings the task's work). Raises GuardBlock when HEAD moved and its reflog doesn't reach back to the
+    snapshot: what came in can't be told apart then."""
+    head = git("rev-parse", "-q", "--verify", "HEAD^{commit}", cwd=ctx.root)
+    if head == snap["head"]:
+        return []   # HEAD hasn't moved: whatever differs was edited in this tree
+    entries = reflog_entries(ctx)
+    start = snap["head"]
+    # The entry that put HEAD on the snapshot's commit (the last one no later than the snapshot, as the reflog
+    # counts whole seconds); without one, the entries from the snapshot's second on.
+    last = [i for i, e in enumerate(entries) if e[2] <= snap["at"] and e[1] == start]
+    if last:
+        since, covered = entries[last[-1] + 1:], True
+    else:
+        since = [e for e in entries if e[2] >= snap["at"]]
+        covered = any(e[2] < snap["at"] for e in entries) or bool(
+            since and (since[0][0] == start or (start is None and set(since[0][0]) == {"0"})))
+    if not covered:
+        raise GuardBlock("HEAD's reflog doesn't reach back to the approval, so what merges or rebases brought in "
+                         "since then can't be told apart from the task's work")
+    out, copies = [], None
+    # The task's own past (the snapshot's commit and every HEAD it had since, on its branch): a commit it already
+    # held brings nothing in, whatever the entry names (a rebase onto its own commits, picks that fast-forward, a
+    # reset undone). A trip to another branch (checkout away and back) adds nothing to it.
+    moves = [re.match(r"checkout: moving from .* to (\S+)$", e[3]) for e in entries[:len(entries) - len(since)]]
+    moves = [m for m in moves if m]
+    past, on_task = ([start] if start else []), (not moves or own_branch(ctx, moves[-1].group(1)))
+
+    def held(c):
+        return any(is_ancestor(ctx, c, h) for h in past)
+
+    for old, new, _, subject in since:
+        if on_task and set(old) != {"0"} and old not in past:
+            past.append(old)
+        moved = re.match(r"checkout: moving from .* to (\S+)$", subject)
+        if moved:
+            on_task = own_branch(ctx, moved.group(1))
+        name, commits = incoming_of(ctx, new, subject)
+        commits = [c for c in commits if not held(c)]
+        if not commits:
+            continue
+        if name and not re.fullmatch(r"[0-9a-f]{7,64}", name):
+            if not own_branch(ctx, name):
+                out += commits
+            continue
+        if copies is None:   # unnamed: the task's own work only when a remote copy of its branch holds it
+            listed = git("for-each-ref", "--format=%(refname)", "refs/remotes", cwd=ctx.root)
+            if listed is None:
+                raise GuardBlock("git can't list the remote-tracking branches")
+            copies = [ref for ref in listed.splitlines() if ref.endswith("/" + ctx.branch)]
+        for c in commits:
+            if not any(is_ancestor(ctx, c, ref) for ref in copies):
+                out.append(c)
+    return out
+
+
+def guard_found(ctx, mod):
+    """(changed, deleted, note) for the test guard; raises GuardBlock when it can't be told."""
+    line = guard_base_line(ctx)
+    if line is not None:   # the human's way out: compare with the merge-base with a named start
+        if not line or line.startswith("-"):
+            raise GuardBlock(f"the `Guard base:` line names no commit or branch ({line!r})")
+        commit = git("rev-parse", "-q", "--verify", line + "^{commit}", cwd=ctx.root)
+        if not commit:
+            raise GuardBlock(f"`Guard base: {line}` is not a commit or branch in this repository")
+        if not git("merge-base", "HEAD", commit, cwd=ctx.root):
+            raise GuardBlock(f"HEAD has no common commit with `Guard base: {line}`")
+        changed, deleted, _ = mod.changed_tests(ctx.root, commit)
+        return changed, deleted, f"test files compared with the merge-base with `Guard base: {line}`"
+    lock = ctx.read_lock()
+    if lock is None:
+        raise GuardBlock("the approval record (.lock.json) can't be read")
+    if SNAPSHOT_KEY not in lock:   # approved before snapshots existed: today's rule, and said
+        base = base_branch(ctx)
+        if getattr(ctx, "base_branch_error", None):
+            raise GuardBlock(ctx.base_branch_error)
+        changed, deleted, note = mod.changed_tests(ctx.root, base)
+        return changed, deleted, ("no test snapshot from the approval (the task was approved before Lodestar "
+                                  "took one): " + (note or f"test files compared with the merge-base with {base}"))
+    snap = valid_snapshot(lock[SNAPSHOT_KEY])
+    changed, deleted = mod.snapshot_changes(ctx.root, snap["files"], mod.test_blobs(ctx.root),
+                                            integrations(ctx, snap))
+    return changed, deleted, None
+
+
+def guard_report(ctx, mod, tmap):
+    """(problems, notes) of the test guard. Anything that keeps it from telling what the task changed is a problem
+    naming the cause and the `Guard base:` way out: never a pass."""
+    try:
+        found = guard_found(ctx, mod)
+    except GuardBlock as e:
+        return [f"test guard can't tell which test files the task changed: {e}. {GUARD_WAY_OUT}"], []
+    except Exception as e:
+        return [f"test guard can't tell which test files the task changed: {type(e).__name__}: {e}. "
+                f"{GUARD_WAY_OUT}"], []
+    return mod.guard_problems(ctx.root, None, tmap, found=found)
 
 
 def file_state(f):
@@ -2625,13 +2872,28 @@ def ref_exists(ctx, ref):
 
 
 def base_branch(ctx):
-    """The branch a task is merged into: origin's default branch, else main, else master (None: none found)."""
-    head = git("symbolic-ref", "-q", "refs/remotes/origin/HEAD", cwd=ctx.root) or ""
-    names = ([head[len("refs/remotes/origin/"):]] if head.startswith("refs/remotes/origin/") else []) + ["main", "master"]
+    """The branch a task is merged into: origin's default branch, else main, else master (None: none found).
+    Asked of git once per hook call (forget() drops it): close and, for tasks without a test snapshot, the test
+    guard and check_key all use this one answer."""
+    memo = getattr(ctx, "_memo", None)
+    if memo is not None and "base_branch" in memo:
+        return memo["base_branch"]
+    r = subprocess.run(["git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD"], cwd=ctx.root,
+                       capture_output=True, text=True)
+    # exit 1: origin has no default branch recorded; anything else is git failing (an unreadable ref), which
+    # close tolerates (it falls back to main/master) but the test guard must not: it reads base_branch_error.
+    ctx.base_branch_error = (None if r.returncode in (0, 1) else
+                             f"git can't read origin's default branch (symbolic-ref exit {r.returncode})")
+    head = r.stdout.strip() if r.returncode == 0 else ""
+    names =([head[len("refs/remotes/origin/"):]] if head.startswith("refs/remotes/origin/") else []) + ["main", "master"]
+    found = None
     for name in names:
         if ref_exists(ctx, f"refs/heads/{name}") or ref_exists(ctx, f"refs/remotes/origin/{name}"):
-            return name
-    return None
+            found = name
+            break
+    if memo is not None:
+        memo["base_branch"] = found
+    return found
 
 
 def merge_state(ctx, base):
