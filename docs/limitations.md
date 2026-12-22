@@ -77,6 +77,12 @@ These are deliberate trade-offs or platform limits. Lodestar guards against drif
   - The full method stays in the plugin's `intent-mode/METHOD.md`, which Claude reads on demand (session start prints its path). How well that works depends on Claude reading the files the notice names.
   - A subagent gets the open conditions and the behaviours (or criteria), whole, one line each, or cut with the file's name.
   - A Stop report too long for the budget keeps its failing lines and stages, says how many lines it dropped, keeps what to do next (ask the human through `needs-human` when stuck), and ends with the command that prints the full report.
+- **One sentence per line in `INTENT.md` is best effort.**
+  - The formatter knows a short list of abbreviations and doesn't split when unsure: after a number, an initial or an ellipsis, inside parentheses or code, or before a word without a capital. It leaves alone a paragraph with a list or a heading directly under it, and a text with Windows line endings. Where it can't tell whether a code fence, a comment or an HTML block opens or closes (an odd indent, or one right under an HTML tag), it leaves the rest of the file alone.
+  - A behaviour stays on one line because Lodestar reads only the first line of each item, so changing a word in it marks the whole behaviour in the diff.
+  - A change is sent back at most once. If Claude resends it unformatted, or the formatter fails, you get the usual prompt with the text as it is.
+  - The hook doesn't rewrite the call itself: in auto mode, Claude Code 2.1.352 refused a call rewritten by a hook for a file under `.claude/`.
+  - Only the working folder's `INTENT.md` is concerned, not `draft.md`, `criteria.json` or a repository spec.
 - **The intent quality checks are heuristics.**
   - The lint matches words: a fixed English list of vague words, silenced by a number on the same line (list markers, criterion ids and dates don't count), and upper-case placeholders (`TODO`, `TBD`, `TKTK`, `???`, `<...>`) outside backticks. Words inside backticks are ignored, so a placeholder written in backticks isn't caught.
   - The quality note in the approval prompt is computed for Write, Edit and MultiEdit calls whose text matches the file; otherwise the prompt has no note, and `intent.py lint` still works.
