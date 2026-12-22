@@ -588,11 +588,93 @@ class Ctx:
         return Path(path).name in KIT_FILES or any(p in KIT_DIRS for p in parts[:-1])
 
     def log(self, event):
+        """Appends `event` to the hook log; never raises (logging must not break a hook)."""
         try:
-            with self.log_file.open("a") as f:
-                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {event}\n")
+            append_log(self.work, self.log_file, f"{time.strftime('%Y-%m-%d %H:%M:%S')} {event}\n")
+        except Exception:
+            pass
+
+
+PENDING_LOGS = "lodestar-pending-logs"   # folder in the system temp folder
+PENDING_MAX_AGE = 86400                  # seconds: older waiting lines are dropped, never moved into a log
+PENDING_MAX_BYTES = 256 * 1024           # a waiting file stays under this: its oldest lines go first
+
+
+def pending_log_file(work):
+    """Where log lines wait while `work` (a working folder) doesn't exist: one file per working folder, in a
+    folder of the system temp folder. Never in the repository."""
+    return Path(tempfile.gettempdir()) / PENDING_LOGS / (hashlib.sha256(str(work).encode()).hexdigest()[:32] + ".log")
+
+
+def append_log(work, log_file, line):
+    """Writes one log line. Hooks never create a working folder, so while it doesn't exist (a branch with no
+    task yet: the "ask" on Claude's first INTENT.md write) the line waits in pending_log_file(); the first line
+    logged once the folder exists moves the waiting ones into the log ahead of it. Raises OSError."""
+    pending = pending_log_file(work)
+    if work.is_dir():
+        waiting = take_pending(pending)
+        with log_file.open("a") as f:
+            f.write(waiting + line)
+        return
+    folder = pending.parent
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.is_symlink() or not owner_ok(folder):
+        return   # another user's folder (a shared /tmp): nothing is written there
+    now = time.time()
+    for old in folder.iterdir():   # waiting lines nobody will move in
+        try:
+            if now - old.stat().st_mtime > PENDING_MAX_AGE:
+                old.unlink()
         except OSError:
             pass
+    try:
+        if pending.stat().st_size + len(line.encode()) > PENDING_MAX_BYTES:   # drop the oldest, never the new
+            data = pending.read_bytes()[-(PENDING_MAX_BYTES // 2):]
+            pending.write_bytes(data[data.find(b"\n") + 1:])                  # whole lines only
+    except FileNotFoundError:
+        pass
+    with pending.open("a") as f:
+        f.write(line)
+
+
+def take_pending(pending):
+    """The lines waiting in `pending`, removed from the temp folder ("" when there are none). The file is claimed
+    by a rename first, so two hooks logging at once never both move the same lines. A folder that is a symlink or
+    another user's is never read or touched; lines from a file another user owns, or older than PENDING_MAX_AGE,
+    are dropped."""
+    folder = pending.parent
+    if folder.is_symlink() or not owner_ok(folder):
+        return ""   # also when the folder doesn't exist (the usual case)
+    claimed = pending.with_name(f"{pending.name}.{os.getpid()}")
+    try:
+        os.rename(str(pending), str(claimed))
+    except OSError:
+        return ""   # none waiting
+    try:
+        if not owner_ok(claimed):
+            return ""
+        return fresh_lines(claimed.read_text(errors="replace"), time.time())
+    except OSError:
+        return ""
+    finally:
+        try:
+            claimed.unlink()
+        except OSError:
+            pass
+
+
+def fresh_lines(text, now):
+    """The lines of `text` logged no more than PENDING_MAX_AGE before `now`, by each line's own timestamp (a file
+    refreshed every day says nothing about its oldest lines). A line without a timestamp goes with the one above."""
+    out, keep = [], False
+    for line in text.splitlines(keepends=True):
+        try:
+            keep = now - time.mktime(time.strptime(line[:19], "%Y-%m-%d %H:%M:%S")) <= PENDING_MAX_AGE
+        except (ValueError, OverflowError):
+            pass
+        if keep:
+            out.append(line)
+    return "".join(out)
 
 
 def script_cmd():
@@ -1195,17 +1277,20 @@ def state_summary(ctx):
 
 # ---------------------------------------------------------------- hooks
 def specs_note(ctx):
+    """The session start's "Specs in this repository" note. It names where the task's flow records the spec:
+    criteria.json "spec" in the criteria flow only; INTENT.md's Spec: line otherwise (a branch with no intent yet
+    is in the default behaviour flow, which refuses a criteria.json)."""
+    where = "in criteria.json \"spec\"" if ctx.flow() == "criteria" else "on INTENT.md's `Spec:` line"
     specs = ctx.repo_specs()
     if specs:
         shown = ", ".join(ctx.rel(f) for f in specs[:10]) + (" …" if len(specs) > 10 else "")
-        return (f"This repository keeps specs (Spec Kit layout): {shown}. Name the task's spec in criteria.json "
-                "\"spec\" (an existing one, or a new specs/<NNN>-<short-name>/spec.md with the next number). "
+        return (f"This repository keeps specs (Spec Kit layout): {shown}. Name the task's spec {where} "
+                "(an existing one, or a new specs/<NNN>-<short-name>/spec.md with the next number). "
                 "That spec holds the prose requirements and is approved like INTENT.md; INTENT.md points to it "
                 "and keeps Clarifications and Decisions. It stays in the repository at close.")
     return ("This repository keeps no specs: keep the requirements in the working folder only, and write nothing "
             "else to the repository for them. Only if the human decides to start keeping specs here: record that "
-            "decision in INTENT.md, write the spec to specs/001-<short-name>/spec.md, and name it in "
-            "criteria.json \"spec\".")
+            f"decision in INTENT.md, write the spec to specs/001-<short-name>/spec.md, and name it {where}.")
 
 
 def cut_notice(where=None):
@@ -2345,6 +2430,12 @@ def unreadable_report(ctx):
     """Why the task's state can't be read, for the Stop hook (load_criteria() gave None)."""
     if ctx.flow() == "behaviours":
         return "✗ " + (getattr(ctx, "flow_error", None) or ctx.rel(ctx.intent) + " can't be read")
+    # A deleted INTENT.md leaves flow() at "none": the approval record still tells the behaviour flow (no
+    # criteria.json was approved). An unreadable record tells nothing, so the criteria.json message stays.
+    lock = ctx.read_lock()
+    if (not (ctx.intent.exists() or ctx.intent.is_symlink()) and lock is not None
+            and lock["hashes"].get(ctx.rel(ctx.criteria)) is None):
+        return f"✗ {ctx.rel(ctx.intent)} is missing: restore the approved version (approval needed)."
     return f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed)."
 
 

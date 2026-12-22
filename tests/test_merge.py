@@ -596,7 +596,8 @@ class TestAdversarial(unittest.TestCase):
 
     def test_marker_folder_is_private(self):
         r = self.approved_window()
-        folders = [p for p in Path(r.tmpdir.name).iterdir() if p.is_dir()]
+        # The markers folder, and nothing else but the hook log's waiting lines (tested in test_wording_and_log)
+        folders = [p for p in Path(r.tmpdir.name).iterdir() if p.is_dir() and p.name != "lodestar-pending-logs"]
         self.assertEqual(len(folders), 1)
         self.assertEqual(folders[0].stat().st_mode & 0o077, 0)
 
