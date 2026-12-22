@@ -1965,6 +1965,20 @@ def note_window_approval(ctx, data, path):
         pass
 
 
+def format_refusal(ctx, path, data):
+    """Why this change of the branch's INTENT.md is sent back once, to be laid out one sentence per line
+    (sentences.py), or None: the human is asked. Any failure is None: the prompt opens with the text as it is."""
+    try:
+        if Path(path).resolve() != ctx.intent.resolve():
+            return None
+        sentences, behaviours = kit_module("sentences")[0], behaviours_module()[0]
+        old = ctx.intent.read_bytes().decode() if ctx.intent.exists() else ""   # bytes: line endings kept
+        return sentences.refusal(ctx.work, data, prospective(path, data), old,
+                                 behaviours.parse_intent, owner_ok, CONTEXT_BUDGET)
+    except Exception:
+        return None
+
+
 def hook_pre_tool(ctx, data):
     tool = data.get("tool_name")
     if tool == "Bash":
@@ -2007,6 +2021,10 @@ def hook_pre_tool(ctx, data):
                        "can't be changed now. Ask the human to switch to a mode with prompts (or to edit "
                        "it themselves and run intent.py approve).")
     if ctx.is_protected(path):
+        unformatted = format_refusal(ctx, path, data)
+        if unformatted:
+            ctx.log("deny intent-format")
+            decide("deny", unformatted)
         ctx.log(f"ask protected {ctx.rel(Path(path).resolve())}")
         warn = ("WARNING: this file ALREADY contains changes made outside an approved edit (e.g. through "
                 "the shell); approving now approves them too: read the whole file first. "
