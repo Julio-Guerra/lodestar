@@ -114,7 +114,7 @@ Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done cond
 | `eval.md` | the `intent-evaluator` agent only |
 | `mapping.md` | the `example-mapper` agent only |
 | `reviews/<model>/<key>.md` | the matching `test-reviewer-<model>` agent only |
-| `.lock.json` (approved fingerprints), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (each review's fingerprints), `.mutants/` (mutation reports), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check and the inputs it saw), `.hooks.log` (what the hooks decided) | Lodestar only |
+| `.lock.json` (approved fingerprints), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (each review's fingerprints), `.mutants/` (mutation reports), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check and the inputs it saw), `.hooks.log` (what the hooks decided; a line logged before the working folder exists, such as the "ask" on the first `INTENT.md` write, waits in the system temp folder and is moved in once the folder exists, or dropped after a day) | Lodestar only |
 
 ## `INTENT.md` format (behaviour flow)
 
