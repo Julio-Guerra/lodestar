@@ -170,6 +170,17 @@ class Merges(unittest.TestCase):
         res = finish(r)
         self.assertEqual(res.returncode, 0, res.stdout)
 
+    def test_merge_right_after_the_approval_not_counted(self):   # B3: the first entry since the snapshot is read
+        r = repo_with_dev()
+        on_branch(r, "task")
+        advance(r, "dev", {"tests/test_dev2.py": "# dev, before the approval\n"})
+        r.write_behaviours()
+        r.approve()
+        self.assertEqual(r.git("merge", "-q", "--ff-only", "dev").returncode, 0)   # HEAD's first move since
+        self.assertTrue((r.path / "tests" / "test_dev2.py").is_file())
+        res = finish(r)
+        self.assertEqual(res.returncode, 0, res.stdout)
+
     def test_file_both_sides_changed_still_counted(self):   # B3
         r = task(repo_with_dev())
         r.write_file("tests/test_shared.py", "line 1 (task)\nline 2\nline 3\nline 4\nline 5\n")
@@ -503,6 +514,54 @@ class GitFailing(Blocked, unittest.TestCase):
         f.chmod(0)   # git can't read it to hash it
         self.assert_blocked(r, "can't hash")
 
+    def test_git_error_on_an_ancestry_question_blocks(self):   # B8: exit 128 isn't "not an ancestor"
+        """A reflog entry whose old commit git doesn't know (a damaged reflog): asking whether dev's merged commit
+        is in it makes git fail, which must block, not count the commit as incoming."""
+        r = task(repo_with_dev())
+        r.write_file("tests/test_task.py", "# the task's\n")
+        r.commit(".")
+        advance(r, "dev", {"tests/test_dev2.py": "# dev, later\n"})
+        r.git("merge", "-q", "--no-edit", "dev")
+        logs = Path(r.git("rev-parse", "--absolute-git-dir").stdout.strip()) / "logs" / "HEAD"
+        lines = logs.read_text().splitlines(True)
+        i = max(n for n, l in enumerate(lines) if "\tmerge dev: " in l)
+        lines[i] = "1" * 40 + lines[i][40:]   # the merge now starts from a commit git doesn't know
+        logs.write_text("".join(lines))
+        self.assert_blocked(r, "can't tell whether")
+
+    def test_unknown_commit_in_a_fast_forward_blocks(self):   # B8: git can't read what came in
+        r = task(repo_with_dev())
+        r.write_file("src.py", "x = 1\n")
+        r.commit(".")   # HEAD moved since the approval: its reflog is read
+        logs = Path(r.git("rev-parse", "--absolute-git-dir").stdout.strip()) / "logs" / "HEAD"
+        head = r.git("rev-parse", "HEAD").stdout.strip()
+        with logs.open("a") as f:
+            f.write(f"{head} {'2' * 40} t <t@example.com> {int(time.time()) + 5} +0000\tmerge dev: Fast-forward\n")
+        self.assert_blocked(r, "can't tell whether")
+
+    def test_unreadable_origin_default_blocks_the_old_rule(self):   # B8 on a record without a snapshot
+        """git exits 128 on an unreadable origin/HEAD: the old rule's base lookup must block, not fall back to main."""
+        r = task(repo_with_dev())
+        drop_snapshot(r)
+        r.git("update-ref", "refs/remotes/origin/main", "main")
+        r.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        gitdir = Path(r.git("rev-parse", "--absolute-git-dir").stdout.strip())
+        (gitdir / "refs" / "remotes" / "origin" / "HEAD").chmod(0)
+        self.assert_blocked(r, "can't read origin's default branch")
+
+    def test_merge_base_failure_raises_not_falls_back(self):   # B8: the old rule's merge-base, real git
+        """git exits 128 on a base it can't read; only its exit 1 means "no common commit" (root-commit fallback)."""
+        r = repo_with_dev()
+        mod = kit().behaviours_module()[0]
+        with self.assertRaisesRegex(RuntimeError, "can't find the merge-base with nowhere"):
+            mod.changed_tests(r.path, "nowhere")
+        r.git("checkout", "-q", "--orphan", "alone")
+        r.commit(".")
+        r.write_file("tests/test_alone.py", "# alone\n")
+        changed, _, note = mod.changed_tests(r.path, "dev")   # unrelated histories: exit 1, the fallback
+        self.assertIn("no merge-base with dev", note)
+        self.assertIn("tests/test_alone.py", changed)
+
 
 class SnapshotFailed(Blocked, unittest.TestCase):
     def test_snapshot_failure_at_approval_blocks(self):   # B8
@@ -526,6 +585,17 @@ class BadGuardBase(Blocked, unittest.TestCase):
             (r.work / "INTENT.md").write_text(text)
             r.approve()
             self.assert_blocked(r, cause)
+
+    def test_guard_base_without_common_history_blocks(self):   # B8: not a silent root-commit comparison
+        r = repo_with_dev()
+        r.git("checkout", "-q", "--orphan", "elsewhere")
+        r.commit(".")   # a history of its own: no commit in common with dev
+        r = task(r, start="dev")
+        r.write_behaviours(cover=False, extra="")
+        text = (r.work / "INTENT.md").read_text().replace("Status: active", "Status: active\nGuard base: elsewhere")
+        (r.work / "INTENT.md").write_text(text)
+        r.approve()
+        self.assert_blocked(r, "no common commit")
 
 
 class GuardBase(unittest.TestCase):

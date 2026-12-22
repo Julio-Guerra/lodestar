@@ -320,12 +320,17 @@ def changed_tests(root, base):
     if untracked is None:
         raise RuntimeError("git can't list the untracked files")
     if _git(root, "rev-parse", "-q", "--verify", "HEAD^{commit}") is None:
-        tracked = _git(root, "ls-files", "-c", "-z") or ""
+        tracked = _git(root, "ls-files", "-c", "-z")
+        if tracked is None:
+            raise RuntimeError("git can't list the tracked files")
         files = sorted({p for p in _z(tracked) + _z(untracked) if _guarded(p)})
         return files, [], "no commit yet: every test file counts as added"
     start, note = None, None
-    if base:
-        start = (_git(root, "merge-base", "HEAD", base) or "").strip() or None
+    if base:   # git answers 1 for "no common commit"; any other failure is git failing, not a "no"
+        r = subprocess.run(["git", "merge-base", "HEAD", base], cwd=str(root), capture_output=True, text=True)
+        if r.returncode not in (0, 1):
+            raise RuntimeError(f"git can't find the merge-base with {base} (exit {r.returncode})")
+        start = r.stdout.strip() or None
     if start is None:
         roots = (_git(root, "rev-list", "--max-parents=0", "HEAD") or "").split()
         if not roots:

@@ -2467,6 +2467,16 @@ def own_branch(ctx, name):
     return name == ctx.branch or name.endswith("/" + ctx.branch)
 
 
+def is_ancestor(ctx, commit, ref):
+    """Whether `commit` is in `ref`'s history. git answers yes with 0 and no with 1; any other exit (an unknown
+    commit, a damaged repository) is git failing, which raises GuardBlock rather than read as "no"."""
+    code = subprocess.run(["git", "merge-base", "--is-ancestor", commit, ref], cwd=ctx.root,
+                          capture_output=True).returncode
+    if code not in (0, 1):
+        raise GuardBlock(f"git can't tell whether {commit[:7]} is in {ref[:40]} (exit {code})")
+    return code == 0
+
+
 def integrations(ctx, snap):
     """The commits that merges, pulls and rebases of other branches brought in since the snapshot. An entry naming
     another branch (a stacked parent included) counts; an unnamed one (a plain pull, a merge committed after a
@@ -2499,8 +2509,7 @@ def integrations(ctx, snap):
     past, on_task = ([start] if start else []), (not moves or own_branch(ctx, moves[-1].group(1)))
 
     def held(c):
-        return any(subprocess.run(["git", "merge-base", "--is-ancestor", c, h], cwd=ctx.root,
-                                  capture_output=True).returncode == 0 for h in past)
+        return any(is_ancestor(ctx, c, h) for h in past)
 
     for old, new, _, subject in since:
         if on_task and set(old) != {"0"} and old not in past:
@@ -2522,8 +2531,7 @@ def integrations(ctx, snap):
                 raise GuardBlock("git can't list the remote-tracking branches")
             copies = [ref for ref in listed.splitlines() if ref.endswith("/" + ctx.branch)]
         for c in commits:
-            if not any(subprocess.run(["git", "merge-base", "--is-ancestor", c, ref], cwd=ctx.root,
-                                      capture_output=True).returncode == 0 for ref in copies):
+            if not any(is_ancestor(ctx, c, ref) for ref in copies):
                 out.append(c)
     return out
 
@@ -2546,6 +2554,8 @@ def guard_found(ctx, mod):
         raise GuardBlock("the approval record (.lock.json) can't be read")
     if SNAPSHOT_KEY not in lock:   # approved before snapshots existed: today's rule, and said
         base = base_branch(ctx)
+        if getattr(ctx, "base_branch_error", None):
+            raise GuardBlock(ctx.base_branch_error)
         changed, deleted, note = mod.changed_tests(ctx.root, base)
         return changed, deleted, ("no test snapshot from the approval (the task was approved before Lodestar "
                                   "took one): " + (note or f"test files compared with the merge-base with {base}"))
@@ -2868,8 +2878,14 @@ def base_branch(ctx):
     memo = getattr(ctx, "_memo", None)
     if memo is not None and "base_branch" in memo:
         return memo["base_branch"]
-    head = git("symbolic-ref", "-q", "refs/remotes/origin/HEAD", cwd=ctx.root) or ""
-    names = ([head[len("refs/remotes/origin/"):]] if head.startswith("refs/remotes/origin/") else []) + ["main", "master"]
+    r = subprocess.run(["git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD"], cwd=ctx.root,
+                       capture_output=True, text=True)
+    # exit 1: origin has no default branch recorded; anything else is git failing (an unreadable ref), which
+    # close tolerates (it falls back to main/master) but the test guard must not: it reads base_branch_error.
+    ctx.base_branch_error = (None if r.returncode in (0, 1) else
+                             f"git can't read origin's default branch (symbolic-ref exit {r.returncode})")
+    head = r.stdout.strip() if r.returncode == 0 else ""
+    names =([head[len("refs/remotes/origin/"):]] if head.startswith("refs/remotes/origin/") else []) + ["main", "master"]
     found = None
     for name in names:
         if ref_exists(ctx, f"refs/heads/{name}") or ref_exists(ctx, f"refs/remotes/origin/{name}"):
