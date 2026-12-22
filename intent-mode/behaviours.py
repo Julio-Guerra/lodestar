@@ -10,8 +10,8 @@ from pathlib import Path, PurePosixPath
 SIZES = ("S", "M", "L")
 STATUSES = ("active", "done")
 FLOWS = ("behaviours", "criteria")
-HEADERS = ("flow", "size", "status", "spec")
-HEADER = re.compile(r"^(Flow|Size|Status|Spec):[ \t]*(.*?)\s*$", re.I)
+HEADERS = ("flow", "size", "status", "spec", "guard base")
+HEADER = re.compile(r"^(Flow|Size|Status|Spec|Guard base):[ \t]*(.*?)\s*$", re.I)
 SECTION = re.compile(r"^##[ \t]+(.+?)\s*$")
 ITEM = re.compile(r"^[-*]\s+")
 BEHAVIOUR = re.compile(r"^[-*]\s+(B\d+)(\s*\(critical\))?:\s*(.+)$")
@@ -79,6 +79,7 @@ def parse_intent(text):
     if status not in STATUSES:
         errors.append(f"unknown Status {head['status']!r} (use active or done)")
     spec = head.get("spec") or None
+    guard_base = head.get("guard base")   # None: no line; "": a line naming nothing (the guard blocks on it)
 
     sections = _sections(lines)
     behaviours = []
@@ -111,7 +112,8 @@ def parse_intent(text):
             checks += [c.strip() for c in COMMAND.findall(line) if c.strip()]
     if not checks:
         errors.append("## Checks names no command: list the commands the task needs, e.g. the full test suite")
-    return {"flow": flow, "size": size, "status": status, "spec": spec, "behaviours": behaviours,
+    return {"flow": flow, "size": size, "status": status, "spec": spec, "guard_base": guard_base,
+            "behaviours": behaviours,
             "checks": checks, "errors": errors, "warnings": warnings}
 
 
@@ -343,12 +345,69 @@ def changed_tests(root, base):
     return sorted(changed), sorted(deleted - changed), note
 
 
-def guard_problems(root, base, tmap):
+def test_blobs(root):
+    """{path: git blob id} of the test-looking files present now, tracked and untracked (git-ignored ones left
+    out), from their current content: what the approval snapshot records and what it is compared with. Writes
+    nothing to git. Raises RuntimeError when git can't answer: the caller fails safe."""
+    listed = _git(root, "ls-files", "-c", "-o", "--exclude-standard", "-z")
+    if listed is None:
+        raise RuntimeError("git can't list the files")
+    paths = sorted({p for p in _z(listed) if _guarded(p) and (Path(root) / p).is_file()})
+    plain = [p for p in paths if "\n" not in p]
+    out = {}
+    if plain:
+        r = subprocess.run(["git", "hash-object", "--stdin-paths"], cwd=str(root), input="\n".join(plain) + "\n",
+                           capture_output=True, text=True)
+        ids = r.stdout.split()
+        if r.returncode != 0 or len(ids) != len(plain):
+            raise RuntimeError("git can't hash the test files")
+        out.update(zip(plain, ids))
+    for p in paths:   # a newline in the name: git reads one path per line, so hash it here (it then never
+        if p not in out:   # matches an incoming commit's blob: counted as changed, the safe side)
+            data = (Path(root) / p).read_bytes()
+            out[p] = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return out
+
+
+def blobs_at(root, commit, paths):
+    """{path: blob id} of these paths in a commit (a path it lacks is absent). Raises RuntimeError when git
+    can't answer."""
+    out = {}
+    paths = list(paths)
+    for i in range(0, len(paths), 200):   # keep each command line short
+        listed = _git(root, "--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit, "--",
+                      *paths[i:i + 200])
+        if listed is None:
+            raise RuntimeError(f"git can't list the files of {commit[:7]}")
+        for entry in _z(listed):
+            meta, _, path = entry.partition("\t")
+            parts = meta.split()
+            if len(parts) == 3 and parts[1] == "blob":
+                out[path] = parts[2]
+    return out
+
+
+def snapshot_changes(root, start, now, incoming):
+    """(changed, deleted): the test files whose content differs from the approval snapshot `start` ({path: blob}),
+    minus what an integration brought in: a file whose current content equals its content in one of the
+    `incoming` commits (or that both lack) is that commit's, not the task's. `now` is test_blobs(root)."""
+    differ = sorted(p for p in set(start) | set(now) if start.get(p) != now.get(p))
+    for commit in incoming:
+        if not differ:
+            break
+        theirs = blobs_at(root, commit, differ)
+        differ = [p for p in differ if theirs.get(p) != now.get(p)]
+    return [p for p in differ if p in now], [p for p in differ if p not in now]
+
+
+def guard_problems(root, base, tmap, found=None):
     """(problems, notes) of the test guard: every added or changed test file must be in the map (helpers as
-    "supporting"); each deleted test file is named for the evaluator to judge. Fails safe: when git can't say
-    what changed, that is a problem, never a pass."""
+    "supporting"); each deleted test file is named for the evaluator to judge. `found` is (changed, deleted,
+    note) already worked out by the caller (the approval snapshot); without it, the files are compared with the
+    merge-base with `base` (changed_tests). Fails safe: when git can't say what changed, that is a problem,
+    never a pass."""
     try:
-        changed, deleted, note = changed_tests(root, base)
+        changed, deleted, note = found if found is not None else changed_tests(root, base)
     except Exception as e:
         return [f"test guard can't tell which test files changed: {type(e).__name__}: {e}"], []
     problems = [f"changed test file not in {MAP_NAME}: {rel} (map the behaviours it covers, or mark it "
