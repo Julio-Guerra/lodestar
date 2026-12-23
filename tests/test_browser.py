@@ -1,7 +1,7 @@
 """Plays the page in a real Chrome (B1 to B16, B18, B20, B21). Tests run side by side, each in its own process with its own Chrome.
 
 Usage: python3 tests/test_browser.py [class or class.test ...]"""
-import base64, concurrent.futures, io, os, pathlib, sys, threading, time, unittest
+import base64, concurrent.futures, io, json, os, pathlib, sys, threading, time, unittest
 
 sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(pathlib.Path(__file__).resolve().parent.parent)]
 import chrome, preview
@@ -1023,7 +1023,7 @@ class Contrast(Case):
         self.crossing(((600, 360), (640, 360), (667, 375), (740, 360), (800, 360), (800, 480), (844, 390), (600, 560), (700, 540), (901, 561), (1440, 700), (1440, 900)), 10, reduced=True)
 
     # The two places where words move in front of something, the star and the dark land, walked four pixels at a time: a fault may last for a few pixels only.
-    # The night in between is left out: with reduced motion its words stay in place and its sky only changes from one moment to the next, which `check` measures.
+    # In the night between them, with reduced motion, the words stay in place and the sky only changes from one moment to the next: each moment is measured once.
     def walk(self, *sizes):
         for size in sizes:
             page = self.page(*size, before=FAST, reduced=True)
@@ -1042,6 +1042,11 @@ class Contrast(Case):
                 })(%s)""" % y)
                 faint += found
                 seen.update(texts)
+            for i, moment in enumerate(TIMES):
+                page.scroll(page.js(f"look.middle({i})"))
+                now = page.js("look.legible()")
+                self.assertIn(moment, now["measured"], size)
+                faint += now["faint"]
             self.assertEqual(faint, [], size)
             self.assertGreater(len(seen), 15, (size, "hardly anything was measured"))
 
@@ -1111,13 +1116,20 @@ class Preview(Case):
       for (let y = 0; y < i.height; y += 30) for (let x = 0; x < i.width; x += 30) { const d = g.getImageData(x, y, 30, 30).data, sum = [0, 0, 0]; for (let n = 0; n < d.length; n++) if (n % 4 < 3) sum[n % 4] += d[n] / 900; out.push(sum); }
       return out; })"""
 
-    # How much of a picture's star is the logo in the page's header, at that scale and place: what both cover, divided by what either covers.
-    LOGO = """(async (source, scale, left, top) => { const i = new Image(); i.src = source; await i.decode(); const c = document.createElement("canvas"), g = c.getContext("2d"), logo = document.querySelector("#head svg path");
-      c.width = i.width; c.height = i.height; g.drawImage(i, 0, 0); const d = g.getImageData(left - 100, top - 250, 330, 340).data; let both = 0, either = 0;
-      for (let y = 0; y < 340; y++) for (let x = 0; x < 330; x++) {
-        const n = 4 * (y * 330 + x), star = d[n] > 225 && d[n + 1] > 85 && d[n + 1] < 205 && d[n + 2] < 110, inside = logo.isPointInFill({ x: 92 + (x - 99.5) / scale, y: 178 + (y - 249.5) / scale });
-        both += star && inside; either += star || inside; }
+    # How much of the orange shape in a part of an image is the logo of the page's header: what both cover, divided by what either covers.
+    # The logo is laid where it should be, [scale, left, top], or else fitted to the shape: the icon draws it a little bolder.
+    LOGO = """(async (source, [left, top, width, height], place) => { const i = new Image(); i.src = source; await i.decode(); const c = document.createElement("canvas"), g = c.getContext("2d"), logo = document.querySelector("#head svg path");
+      c.width = i.width; c.height = i.height; g.drawImage(i, 0, 0); const d = g.getImageData(left, top, width, height).data, star = [], own = logo.getBBox();
+      for (let n = 0; n < width * height; n++) if (d[4 * n] > 225 && d[4 * n + 1] > 85 && d[4 * n + 1] < 205 && d[4 * n + 2] < 110) star.push([n % width, Math.floor(n / width)]);
+      if (!star.length) return 0;
+      const [l, r, t, b] = [0, 1].flatMap(k => [Math.min(...star.map(p => p[k])), Math.max(...star.map(p => p[k])) + 1]), orange = new Set(star.map(([x, y]) => y * width + x));
+      const at = place ? (x, y) => ({ x: 92 + (left + x - place[1]) / place[0], y: 178 + (top + y - place[2]) / place[0] }) : (x, y) => ({ x: own.x + (x - l) / (r - l) * own.width, y: own.y + (y - t) / (b - t) * own.height });
+      let both = 0, either = 0;
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { const inside = logo.isPointInFill(at(x + 0.5, y + 0.5)), painted = orange.has(y * width + x); both += inside && painted; either += inside || painted; }
       return both / either; })"""
+
+    def logo(self, page, kind, data, part, place=None):
+        return page.js(f"{self.LOGO}('data:image/{kind};base64,{base64.b64encode(data).decode()}', {part}, {json.dumps(place)})")
 
     def squares(self, page, kind, data):
         return page.js(f"{self.SQUARES}('data:image/{kind};base64,{base64.b64encode(data).decode()}')")
@@ -1132,7 +1144,7 @@ class Preview(Case):
         page, kept = self.page(), (chrome.DOCS / "preview.jpg").read_bytes()
         self.assertEqual(self.changed(page, kept, preview.picture(self.browser)), [], "the page changed: run python3 preview.py")
         # Its star is the page's logo: site.js draws the one, the header holds the other.
-        shape = page.js(f"{self.LOGO}('data:image/jpeg;base64,{base64.b64encode(kept).decode()}', {preview.SIZE}, {preview.LEFT}, {preview.TOP})")
+        shape = self.logo(page, "jpeg", kept, [preview.LEFT - 100, preview.TOP - 250, 330, 340], [preview.SIZE, preview.LEFT, preview.TOP])
         self.assertGreater(shape, 0.9, "the star of the sky isn't the header's logo: change it in site.js too")
         # Its comment holds the words that were drawn: they are the page's.
         self.assertIn(("Lodestar\n" + page.js("document.querySelector('h1').innerText.replace(/\\s+/g, ' ').trim()")).encode(), kept[:300])
@@ -1145,6 +1157,7 @@ class Preview(Case):
 
     def test_the_icon_is_the_logo(self):                                                               # B21
         page, kept = self.page(), (chrome.DOCS / "icon.png").read_bytes()
+        self.assertGreater(self.logo(page, "png", kept, [0, 0, 180, 180]), 0.85, "the icon isn't the header's logo: change icon.svg too")
         kept, drawn = self.squares(page, "png", kept), self.squares(page, "png", preview.icon(self.browser))
         self.assertLess(max(abs(x - y) for a, b in zip(kept, drawn) for x, y in zip(a, b)), 6, "the logo changed: run python3 preview.py")
         self.assertGreater(max(red - blue for red, _, blue in kept), 120, "no orange star")
