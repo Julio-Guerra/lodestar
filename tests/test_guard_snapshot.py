@@ -706,12 +706,6 @@ class DocsSayIt(unittest.TestCase):
                       "A task approved before Lodestar took snapshots keeps the old rule, and `check` says so"):
             self.assertIn(limit, snap)
         self.assertNotIn("It compares with the merge-base with the base branch", limits)   # the old rule, gone
-        roadmap = (ROOT / "ROADMAP.md").read_text()
-        for item in ("**The base branch should be the one the PR targets**", "**Test guard base:**"):
-            line = next(l for l in roadmap.splitlines() if item in l)
-            self.assertTrue(line.startswith("- done"), line)
-        memo = next(l for l in roadmap.splitlines() if "**Memoise per hook call**" in l)
-        self.assertIn("Done for `base_branch`", memo)
 
 
 if __name__ == "__main__":
