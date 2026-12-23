@@ -2,7 +2,7 @@
 """Intent mode: one source of truth per branch, always enforced.
 
 Called by Claude Code hooks (session-start, prompt, pre-tool, post-tool, subagent-start, notification, stop)
-and by hand (check, status, lint, approve, close, mutants, insights). Inactive outside a git repository,
+and by hand (check, status, lint, approve, restore, close, mutants, insights). Inactive outside a git repository,
 when INTENT_MODE=off, or when the file .claude/work/OFF exists in the repository.
 
 Working files (ignored by git via .git/info/exclude):
@@ -15,6 +15,8 @@ Working files (ignored by git via .git/info/exclude):
   <repo>/.claude/work/<branch>/BACKLOG.md     out-of-scope ideas
   <repo>/.claude/work/<branch>/eval.md        independent evaluator's verdict
   <repo>/.claude/work/<branch>/.lock.json     fingerprints of the approved version
+  <repo>/.claude/work/<branch>/.approved/     its text, for `restore`
+  <repo>/.claude/work/<branch>/.integrity.json  fingerprints of the kit's records and its agents' reports
 """
 import copy, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -32,18 +34,27 @@ FIXED_MODELS = dict(REVIEWERS, **{MAPPER[0]: MAPPER[1]})   # agents never launch
 AGENT_TOOLS = {"Agent", "Task"}   # the tool that launches a subagent (Task in older Claude Code versions)
 REVIEWS_DIR = "reviews"
 # Kit-owned state: never written by Claude, through the edit tools or the shell.
-KIT_FILES = (".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-cache",
-             ".mapping-seal", ".metrics.jsonl", ".review-seals.json")
-KIT_DIRS = (".mutants",)   # kit-only folders in the working folder: every file under them is the kit's
+KIT_FILES = (".integrity.json", ".lock.json", ".eval-seal", ".stop-blocks", ".hooks.log", ".check-cache",
+             ".mapping-seal", ".metrics.jsonl", ".review-seals.json", ".asked", ".asked-before", ".tree-last")
+APPROVED_DIR = ".approved"   # the approved text of INTENT.md and criteria.json (Ctx.keep_approved)
+# Kit-only folders in the working folder: every file under them is the kit's.
+KIT_DIRS = (".mutants", APPROVED_DIR, ".sessions")
 SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md", "mapping.md")
 # Free working-folder files: editing them is not a code change (Stop doesn't start holding the session for it).
 # test-map.json is deliberately absent: "done" depends on it, so editing it counts as a change for the task
-# (Stop holds the session) and shell writes to it are refused, like trace.md; the edit tools still write it freely.
+# (Stop holds the session), like trace.md; the edit tools still write it freely.
 FREE_FILES = ("PROGRESS.md", "BACKLOG.md", "needs-human", "draft.md", "insights-notes.md")
-REDIRECT = re.compile(r"(?<![0-9&])>>?\s*([^\s;&|<>]+)")
-WRITE_CMD = re.compile(r"\bsed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|\btee\b|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
-                       r"\btruncate\b|\bdd\b|\bln\b|\btouch\b|\binstall\b|\bchmod\b|open\(|\.write|unlink|"
-                       r"rename|shutil|write_text|write_bytes")
+# The shell guard's patterns (pre_bash). They aim at mistakes, not at every way to spell a command: what gets past
+# them is detected (integrity.py, the approval's fingerprints) or named in docs/limitations.md. Don't grow them.
+REDIRECT = re.compile(r">>?[ \t]*((?:\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|<>\"'])+)")
+RM_ARGS = re.compile(r"\brm\s(.*)")
+RECURSIVE = re.compile(r"(?:^|\s)(?:-[a-zA-Z]*[rR]|--recursive)")
+TASK_FOLDER = re.compile(r"\.claude/work(?:/[^/\s\"']+)?/?(?=[\"'\s)]|$)", re.I)   # .claude/work, or a branch's
+# `intent.py close` run by an interpreter (python or a variable, with options) or directly by its path. A bare
+# "intent.py close" in a message or a search is not a run, nor is `pytest tests/test_intent.py -k close`.
+CLOSE_CMD = re.compile(r"(?:(?:\bpython[\d.]*|\$\{?\w+\}?)[\"']?(?:\s+-(?!c\b)\S+(?:\s+(?![-\"'])\S+)??){0,9}\s+"
+                       r"(?:\"(?:[^\"\n]*/)?|'(?:[^'\n]*/)?|(?:[^\s\"']*/)?)|(?:^|[;&|(\n])[ \t]*[\"']?[^\s\"']*/)"
+                       r"intent\.py[\"']?(?:\s+-\S+)*\s+[\"']?close(?![\w-])")
 # Untracked caches that must not make a verdict stale (verify commands create them).
 NOISE = {".omc", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv",
          "node_modules", ".DS_Store", ".coverage", ".hypothesis", ".nox"}
@@ -188,6 +199,11 @@ def insights_text(ctx):
         return f"[Lodestar] Insights unavailable: {type(e).__name__}: {e}"
 
 
+def fold(parts):
+    """Path parts compared without case: a case-insensitive filesystem opens every spelling as the same file."""
+    return tuple(str(p).casefold() for p in parts)
+
+
 def folder_name(branch):
     """The working folder's name for a branch: "feat/x" and "feat-x" must not share a folder."""
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch)
@@ -222,7 +238,7 @@ class Ctx:
         self.eval = self.work / "eval.md"
         self.seal = self.work / ".eval-seal"
         self.mapping = self.work / "mapping.md"           # example-mapper's findings (agent-only)
-        self.mapping_seal = self.work / ".mapping-seal"   # the behaviours it read and the mapping's hash
+        self.mapping_seal = self.work / ".mapping-seal"   # the behaviours it read
         self.log_file = self.work / ".hooks.log"
         self.progress = self.work / "PROGRESS.md"
         self.blocks = self.work / ".stop-blocks"          # restart count when the session can't be told apart
@@ -396,7 +412,7 @@ class Ctx:
         current = self.hashes()
         existed = self.lock.exists() or self.lock.is_symlink()
         prior = self.read_lock() if existed else None
-        lock = prior if only else None
+        lock = prior if only and self.record_problem() is None else None   # nobody vouches for its other files
         if lock is None:
             hashes = current
         else:
@@ -404,31 +420,154 @@ class Ctx:
             if "requirements" not in lock:   # upgrade a lock from an older kit version
                 req = self.hashes(requirements_only=True)
                 hashes = {k: current[k] if v == req[k] else v for k, v in hashes.items()}
-            key = self.rel(Path(only).resolve()) if self.in_repo(only) else None
+            match = self.protected_match(only)
+            key = self.rel(match) if match is not None else None
             if key in hashes:
                 hashes[key] = current[key]
         record = {"approved_at": time.strftime("%Y-%m-%d %H:%M:%S"), "hashes": hashes,
                   "requirements": self.hashes(requirements_only=True)}
         # The test guard's start: taken at the first approval only (no code is allowed before it, so the tree
         # then holds none of the task's work), kept as is by every later one. A record written before snapshots
-        # existed never gains one; an unreadable record loses its snapshot, which then blocks the guard.
-        if not existed:
+        # existed never gains one; an unreadable or deleted record loses its snapshot, which then blocks the guard.
+        if self.lock_lost():
+            record[SNAPSHOT_KEY] = {"error": "the approval record was deleted, and with it the test snapshot taken at "
+                                             "the first approval"}
+        elif not existed:
             record[SNAPSHOT_KEY] = tests_snapshot(self)
         elif prior is None:
             record[SNAPSHOT_KEY] = {"error": "the approval record was unreadable when the intent was approved "
                                              "again, so the test snapshot taken at the first approval is lost"}
         elif SNAPSHOT_KEY in prior:
             record[SNAPSHOT_KEY] = prior[SNAPSHOT_KEY]
-        self.lock.write_text(json.dumps(record, indent=2) + "\n")
+        self.write_record(self.lock, json.dumps(record, indent=2) + "\n")
+        self.keep_approved()
 
-    def eval_hash(self):
-        return hashlib.sha256(self.eval.read_bytes()).hexdigest() if self.eval.exists() else None
+    def approved_copy(self, f, lock):
+        """The kept approved text of `f` (INTENT.md or criteria.json), as bytes, or None: only when it is exactly
+        what the approval record `lock` fingerprints, so a stale or altered copy is never used."""
+        try:
+            data = (self.work / APPROVED_DIR / f.name).read_bytes()
+        except OSError:   # none, or not readable
+            return None
+        return data if hashlib.sha256(data).hexdigest() == lock["hashes"].get(self.rel(f)) else None
+
+    def approved_dir(self):
+        """The folder of the kept copies, created when missing. Raises OSError, also for a link: nothing is written
+        outside the working folder."""
+        folder = self.work / APPROVED_DIR
+        if folder.is_symlink():
+            raise OSError(f"{APPROVED_DIR} is a link")
+        folder.mkdir(exist_ok=True)
+        return folder
+
+    def keep_approved(self):
+        """Keeps the approved text of INTENT.md and criteria.json: a fingerprint shows a change but can't undo it,
+        and the working folder isn't in git. A file that isn't as approved is never copied, nor one that only a
+        record changed outside Lodestar calls approved. A courtesy: failing to write it blocks nothing."""
+        lock = self.read_lock() if self.record_problem() is None else None
+        for f in (self.intent, self.criteria) if lock else ():
+            try:
+                data = f.read_bytes() if f.is_file() else b""   # no criteria.json in the behaviour flow
+                if hashlib.sha256(data).hexdigest() == lock["hashes"].get(self.rel(f)):
+                    replace_file(self.approved_dir() / f.name, data)
+            except OSError as e:
+                self.log(f"approved copy of {f.name} not kept: {type(e).__name__}")
+
+    def not_as_approved(self, lock):
+        """INTENT.md and criteria.json, those approved in `lock` whose content isn't the approved one any more
+        (changed, deleted or unreadable), whatever flow the files now claim."""
+        out = []
+        for f in (self.intent, self.criteria):
+            want = lock["hashes"].get(self.rel(f))
+            try:
+                same = f.is_file() and hashlib.sha256(f.read_bytes()).hexdigest() == want
+            except OSError:
+                same = False
+            if want and not same:
+                out.append(f)
+        return out
+
+    def restorable(self, lock):
+        """[(file, its approved text)] for the files that aren't as approved and have a usable copy."""
+        copies = [(f, self.approved_copy(f, lock)) for f in self.not_as_approved(lock)]
+        return [(f, data) for f, data in copies if data is not None]
+
+    def restore_hint(self, lock):
+        """The problems' line that says how to get the approved text back, or nothing to add. Never raises."""
+        try:
+            names = " and ".join(f.name for f, _ in self.restorable(lock)) if lock else ""
+        except Exception:
+            return []
+        return [f"the approved text of {names} is in {APPROVED_DIR}/: `{script_cmd()} restore` puts it back (the "
+                "current text is kept beside it). If the human made this change, don't restore: it is theirs to "
+                "approve"] if names else []
+
+    def write_record(self, path, text):
+        """Writes one of the kit's own records, vouched for in the integrity manifest. When that can't be done, the
+        record is written all the same: it then doesn't count, and what it records can be done again."""
+        try:
+            mod, why = kit_module("integrity")
+            if mod is None:
+                raise RuntimeError(why)
+            mod.write(self.work, path.name, text)
+        except Exception as e:
+            self.log(f"not recorded in the integrity manifest ({path.name}): {type(e).__name__}: {e}")
+            path.write_text(text)
+
+    def vouch(self, *names):
+        """Records these files of the working folder in the integrity manifest as they are now, right after their
+        own agent wrote them (or Lodestar deleted them). Never raises: what isn't recorded doesn't count."""
+        try:
+            mod, why = kit_module("integrity")
+            if mod is None:
+                raise RuntimeError(why)
+            mod.record(self.work, *names)
+        except Exception as e:
+            self.log(f"not recorded in the integrity manifest ({', '.join(names)}): {type(e).__name__}: {e}")
+
+    def integrity_of(self, name):
+        """integrity.state for a file of the working folder: "same", "changed", "missing" or "unrecorded" (also when
+        that can't be told: the kit's own bug)."""
+        try:
+            return kit_module("integrity")[0].state(self.work, name)
+        except Exception:
+            return "unrecorded"
+
+    def intact(self, *names):
+        """Is each of these files what Lodestar, or the agent it belongs to, last wrote?"""
+        return all(self.integrity_of(n) == "same" for n in names)
+
+    def take_over_records(self):
+        """A task from a version without the manifest (or whose manifest was deleted) gets one: the approval record
+        as it is, and the verdict, the mapping and the reviews whose old seal still matches them. A seal written
+        since holds no such fingerprint, so a verdict or a review then has to be run again. Never raises."""
+        try:
+            mod, _ = kit_module("integrity")
+            if mod is None or not self.work.is_dir() or (self.work / mod.NAME).exists():
+                return
+            names = [self.lock.name] if self.lock.exists() else []
+            for f, seal, field in ((self.eval, self.seal, "eval"), (self.mapping, self.mapping_seal, "mapping")):
+                old = read_json(seal)
+                if isinstance(old, dict) and old.get(field) and old[field] == mod.fingerprint(f):
+                    names += [f.name, seal.name]
+            seals = self.work / ".review-seals.json"
+            sealed = read_json(seals)
+            for key, old in (sealed.items() if isinstance(sealed, dict) else ()):
+                name = f"{REVIEWS_DIR}/{key}.md"
+                if isinstance(old, dict) and old.get("review") and old["review"] == mod.fingerprint(self.work / name):
+                    names += [name] + ([seals.name] if seals.name not in names else [])
+            if names:
+                mod.record(self.work, *names)
+                self.log(f"integrity manifest started: {', '.join(names)}")
+        except Exception as e:
+            self.log(f"integrity manifest not started: {type(e).__name__}: {e}")
 
     def write_seal(self):
         """Records that the evaluator's verdict was written for this exact working tree (ROADMAP.md aside: see
         verdict_tree)."""
-        self.seal.write_text(json.dumps({"tree": self.verdict_tree(), "eval": self.eval_hash(),
-                                         "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
+        self.vouch(self.eval.name)
+        self.write_record(self.seal, json.dumps({"tree": self.verdict_tree(),
+                                                 "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
 
     def read_seal(self):
         try:
@@ -439,19 +578,50 @@ class Ctx:
     def drop_verdict(self):
         self.eval.unlink(missing_ok=True)
         self.seal.unlink(missing_ok=True)
+        self.vouch(self.eval.name, self.seal.name)
+
+    def lock_lost(self):
+        """Was an approval recorded whose record is gone? Nothing legitimate deletes it. The kept copy tells when the
+        manifest can't be read."""
+        return not self.lock.exists() and (self.integrity_of(self.lock.name) == "missing"
+                                           or (self.work / APPROVED_DIR).is_dir())
+
+    def record_problem(self):
+        """Why the approval record doesn't count, or None: it is missing, unreadable, or not what Lodestar last wrote.
+        That last one can't be told without integrity.py (a partly installed plugin), nor without any manifest (none
+        could be written: take_over_records would have taken the record as it is). The kit's own trouble never
+        turns an approval into a refusal."""
+        human = "the human must re-approve (intent.py approve)"
+        if self.lock_lost():
+            return f"the approval record is missing (deleted?): {human}"
+        if not self.lock.exists():
+            return "intent not approved by the human yet"
+        if self.read_lock() is None:
+            return f"approval record unreadable: {human}"
+        mod, _ = kit_module("integrity")
+        if mod is None or self.intact(self.lock.name) or not (self.work / mod.NAME).exists():
+            return None
+        if mod.read(self.work) is None:
+            return f"the approval can't be confirmed ({mod.NAME} is unreadable): {human}"
+        return ("the approval record isn't the one this Lodestar last wrote (changed outside it, or by an older version "
+                f"of it): the human must re-approve ({script_cmd()} approve)")
 
     def lock_problems(self):
         flow = self.flow()
         if flow == "conflict":
             return ["flow conflict: INTENT.md says `Flow: behaviours` but criteria.json exists; keep one flow "
-                    "(remove the Flow line or criteria.json) and have the human approve the result"]
+                    "(remove the Flow line or criteria.json) and have the human approve the result"
+                    ] + self.restore_hint(self.read_lock())   # an unapproved Flow line can be the cause
         if flow != "behaviours" and not (self.intent.exists() and self.criteria.exists()):
-            return ["no intent written for this branch yet"]
-        if not self.lock.exists():
-            return ["intent not approved by the human yet"]
+            lock, why = self.read_lock(), self.record_problem()
+            gone = [self.rel(f) for f in (self.intent, self.criteria)
+                    if lock and lock["hashes"].get(self.rel(f)) and not f.exists()]
+            return ([f"deleted since its approval: {rel}" for rel in gone] or ["no intent written for this branch yet"]) \
+                + ([why] if why and (self.lock.exists() or self.lock_lost()) else []) + self.restore_hint(lock)
+        why = self.record_problem()
+        if why:
+            return [why]
         lock = self.read_lock()
-        if lock is None:
-            return ["approval record unreadable: the human must re-approve (intent.py approve)"]
         expected = lock["hashes"]
         # Locks written before "requirements" existed fingerprinted criteria without "status":
         # compare them the same way, so upgrading the kit doesn't lock out tasks in progress.
@@ -463,7 +633,7 @@ class Ctx:
             probs.append(f"{', '.join(merged)}: brought in by a merge since the approval (another task's approved "
                          f"version?); if so, the human re-approves it with {script_cmd()} approve in a terminal, "
                          "and next time closes this branch's task before merging into it")
-        return probs
+        return probs + (self.restore_hint(lock) if changed else [])
 
     def merged_in(self, rels):
         """The changed protected files (outside the working folder) that a merge or pull brought in since the
@@ -495,21 +665,93 @@ class Ctx:
         return not self.lock_problems()
 
     def is_protected(self, path):
+        return self.protected_match(path) is not None
+
+    def protected_match(self, path):
+        """The protected file `path` names, however it is spelled, or None."""
+        k = self.key(path)
+        if k is None:
+            return None
+        same = [f for f in self.protected_files() if self.key(f) == k]
+        exact = [f for f in same if self.below_root(f) == self.below_root(path)]   # Foo.py and foo.py can both exist
+        return (exact or same or [None])[0]
+
+    def _root_resolved(self):
+        if "root_resolved" not in self._memo:
+            self._memo["root_resolved"] = self.root.resolve()
+        return self._memo["root_resolved"]
+
+    def below_root(self, path):
+        """The parts of `path` below the repository root, as written once resolved, or None outside it.
+        Path.resolve() keeps the case it was given, and a case-insensitive filesystem (macOS's default) opens
+        `.CLAUDE/work/x/INTENT.md` as `.claude/work/x/INTENT.md`; Claude Code passes the case Claude wrote. So the
+        root matches case-folded when that spelling is the root's own folder or doesn't exist (a case-twin sibling
+        on a case-sensitive disk is another repository), or when an ancestor is the root's folder on disk. When
+        that can't be told (an error): inside, so the rules apply."""
         try:
             p = Path(path).resolve()
         except Exception:
-            return False
-        return any(p == f.resolve() for f in self.protected_files())
+            p = Path(os.path.abspath(str(path)))
+        root = self._root_resolved()
+        pp, rp = p.parts, root.parts
+        n = len(rp)
+        if len(pp) >= n and fold(pp[:n]) == fold(rp):
+            if pp[:n] == rp:
+                return pp[n:]
+            try:
+                if os.path.samefile(str(Path(*pp[:n])), str(root)):
+                    return pp[n:]
+            except OSError:
+                return pp[n:]   # that spelling doesn't exist (or can't be read): this repository
+        for i in range(len(pp), 0, -1):   # another name for the root's folder on disk
+            ancestor = str(Path(*pp[:i]))
+            try:
+                if os.path.lexists(ancestor) and os.path.samefile(ancestor, str(root)):
+                    return pp[i:]
+            except OSError:
+                return pp[i:]
+        return None
+
+    def key(self, path):
+        """What every guard compares: the case-folded parts of `path` below the root, or None outside it."""
+        rest = self.below_root(path)
+        return None if rest is None else fold(rest)
+
+    def same(self, path, target):
+        """Does `path` name `target`, however it is spelled?"""
+        k = self.key(path)
+        return k is not None and k == self.key(target)
+
+    def canon_rel(self, path):
+        """`path` relative to the root, each part spelled as on disk when a folder entry matches it case-folded
+        (the exact name first): for logs, messages and the lock. None outside the repository."""
+        rest = self.below_root(path)
+        if rest is None:
+            return None
+        here, out = self._root_resolved(), []
+        for part in rest:
+            try:
+                names = os.listdir(str(here)) if part not in (".", "..") else []
+            except OSError:
+                names = []
+            if part not in names:
+                match = sorted(n for n in names if n.casefold() == part.casefold())
+                part = match[0] if match else part
+            out.append(part)
+            here = here / part
+        return "/".join(out)
+
+    def given_rel(self, path):
+        """`path` relative to the root, spelled as written (once resolved). None outside the repository."""
+        rest = self.below_root(path)
+        return None if rest is None else "/".join(rest)
 
     def _under(self, path, base):
-        try:
-            Path(path).resolve().relative_to(base.resolve())
-            return True
-        except Exception:
-            return False
+        k, b = self.key(path), self.key(base)
+        return k is not None and b is not None and k[:len(b)] == b
 
     def in_repo(self, path):
-        return self._under(path, self.root)
+        return self.below_root(path) is not None
 
     def in_work(self, path):
         return self._under(path, self.work)
@@ -576,7 +818,7 @@ class Ctx:
     def unapproved(self, path):
         """True when this protected file already differs from its approved fingerprint."""
         try:
-            key = self.rel(Path(path).resolve())
+            key = self.rel(self.protected_match(path))
         except Exception:
             return False
         return any(p == f"changed without approval: {key}" for p in self.lock_problems())
@@ -590,13 +832,11 @@ class Ctx:
 
     def is_kit_file(self, path):
         """A file only the kit writes: a KIT_FILES name, or anything under a KIT_DIRS folder of the working folder."""
-        if not self.in_work(path):
+        k, w = self.key(path), self.key(self.work)
+        if k is None or w is None or k[:len(w)] != w or len(k) == len(w):
             return False
-        try:
-            parts = Path(path).resolve().relative_to(self.work.resolve()).parts
-        except Exception:
-            return False
-        return Path(path).name in KIT_FILES or any(p in KIT_DIRS for p in parts[:-1])
+        parts = k[len(w):]
+        return parts[-1] in fold(KIT_FILES) or any(p in fold(KIT_DIRS) for p in parts[:-1])
 
     def log(self, event):
         """Appends `event` to the hook log; never raises (logging must not break a hook)."""
@@ -686,6 +926,20 @@ def fresh_lines(text, now):
         if keep:
             out.append(line)
     return "".join(out)
+
+
+def replace_file(path, data):
+    """Writes `data` (bytes) as `path`, whole or not at all. A symlink there is replaced, never followed."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    try:
+        tmp.write_bytes(data)
+        os.replace(str(tmp), str(path))
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def script_cmd():
@@ -887,19 +1141,19 @@ def newly_locked(ctx, criteria_text):
 
 def quality_note(ctx, path, data):
     """Lint of the version being approved, for the approval prompt."""
-    target = Path(path).resolve()
-    if target not in (ctx.intent.resolve(), ctx.criteria.resolve()):
+    is_intent, is_criteria = ctx.same(path, ctx.intent), ctx.same(path, ctx.criteria)
+    if not (is_intent or is_criteria):
         return ""
     new = prospective(path, data)
     if new is None:
         return ""
-    intent = new if target == ctx.intent.resolve() else read_or_none(ctx.intent)
-    criteria = new if target == ctx.criteria.resolve() else read_or_none(ctx.criteria)
+    intent = new if is_intent else read_or_none(ctx.intent)
+    criteria = new if is_criteria else read_or_none(ctx.criteria)
     errors, warnings = lint(intent, criteria, ctx.root)
-    if target == ctx.criteria.resolve():
+    if is_criteria:
         warnings = newly_locked(ctx, criteria) + warnings
     mapping = ""
-    if target == ctx.intent.resolve() and flow_from(intent, True, criteria is not None) == "behaviours":
+    if is_intent and flow_from(intent, True, criteria is not None) == "behaviours":
         mapping = " " + mapping_state(ctx, intent)
     if not errors and not warnings:
         return " Quality check of this version: no finding." + mapping
@@ -919,7 +1173,8 @@ def is_mapper(data):
 
 def write_mapping_seal(ctx):
     """Records which draft behaviours example-mapper read (draft.md as it stood when mapping.md was written: each
-    text's hash, and which were critical) and mapping.md's hash, so a mapping rewritten any other way, or a behaviour changed since, shows in the prompt."""
+    text's hash, and which were critical), so a behaviour changed since shows in the prompt, and vouches for
+    mapping.md, so a mapping rewritten any other way does too."""
     behaviours, critical = {}, []
     mod, why = behaviours_module()
     text = read_or_none(ctx.work / "draft.md")
@@ -929,8 +1184,8 @@ def write_mapping_seal(ctx):
         critical = sorted(b["id"] for b in parsed if b["critical"])
     else:
         ctx.log("mapping sealed without behaviours: " + (why or "draft.md can't be read"))
-    ctx.mapping_seal.write_text(json.dumps({"behaviours": behaviours, "critical": critical,
-                                            "mapping": hashlib.sha256(ctx.mapping.read_bytes()).hexdigest()}) + "\n")
+    ctx.vouch(ctx.mapping.name)
+    ctx.write_record(ctx.mapping_seal, json.dumps({"behaviours": behaviours, "critical": critical}) + "\n")
 
 
 def seal_review_write(ctx, model, name, data=None):
@@ -1018,7 +1273,7 @@ def mapping_state(ctx, intent_text):
             seal = json.loads(ctx.mapping_seal.read_text())
             sealed, critical = seal["behaviours"], seal["critical"]   # a seal without the flags counts as not run
             ok = (isinstance(sealed, dict) and isinstance(critical, list)
-                  and seal["mapping"] == hashlib.sha256(ctx.mapping.read_bytes()).hexdigest())
+                  and ctx.intact(ctx.mapping.name, ctx.mapping_seal.name))
         except Exception:
             ok = False
         if not ok:
@@ -1256,12 +1511,16 @@ def run_check(ctx, progress=None, found=None):
         found["evaluator"] = "none"
         lines.append("✗ no verdict from the independent evaluator yet (intent-evaluator agent)")
     else:
-        first = ctx.eval.read_text().strip().splitlines()[:1]
-        if first != ["VERDICT: PASS"]:
+        text = read_or_none(ctx.eval)   # never raises: a Stop that trips over it would let the session go
+        if text is None:
+            ok = False
+            found["evaluator"] = "unsealed"
+            lines.append("✗ the verdict can't be read: run the intent-evaluator agent again")
+        elif text.strip().splitlines()[:1] != ["VERDICT: PASS"]:
             ok = False
             found["evaluator"] = "FAIL"
             lines.append(f"✗ evaluator verdict: FAIL (see {ctx.rel(ctx.eval)})")
-        elif not (seal := ctx.read_seal()) or seal.get("eval") != ctx.eval_hash():
+        elif not (seal := ctx.read_seal()) or not ctx.intact(ctx.eval.name, ctx.seal.name):
             ok = False
             found["evaluator"] = "unsealed"
             lines.append("✗ PASS verdict not recorded by the intent-evaluator agent: run it again")
@@ -1280,7 +1539,7 @@ def run_check(ctx, progress=None, found=None):
 
 
 def state_summary(ctx):
-    if not ctx.intent.exists():
+    if not (ctx.intent.exists() or ctx.lock.exists() or ctx.lock_lost()):
         return "missing (write it before coding)"
     probs = ctx.lock_problems()
     return "approved" if not probs else "NOT approved — " + "; ".join(probs)
@@ -1422,6 +1681,7 @@ def one_liners(items, width=120):
 def hook_session_start(ctx, data):
     ctx.ensure_excluded()   # no mkdir: a hook never creates a working folder without a task
     cleaned = clean_stale_folders(ctx)
+    ctx.keep_approved()     # a task approved by a version that kept no copy
     ctx.log(f"session-start source={data.get('source', '?')} session={(session_key(data) or 'unknown')[:8]}")
     fit = Fitter()
     fit.must(method_core(ctx))
@@ -1567,6 +1827,7 @@ def folder_ctx(ctx, folder):
     for key, value in vars(ctx).items():
         if isinstance(value, Path) and (value == ctx.work or ctx.work in value.parents):
             setattr(other, key, folder / value.relative_to(ctx.work))
+    other.take_over_records()
     return other
 
 
@@ -1609,7 +1870,11 @@ def clean_stale_folders(ctx):
             if folder.is_symlink() or not folder.is_dir():
                 continue
             kit_only = all(e.name.startswith(".") for e in folder.iterdir())
-            if not kit_only and (folder == ctx.work or folder.name in branches):
+            exists = folder == ctx.work or folder.name in branches
+            if exists and kit_only:   # its task files were deleted, but the approved text can still come back
+                other = folder_ctx(ctx, folder)
+                kit_only = not other.restorable(other.read_lock() or {"hashes": {}})
+            if not kit_only and exists:
                 continue
             why = None if kit_only else keep_reason(folder_ctx(ctx, folder))
             if why:
@@ -1785,12 +2050,12 @@ def model_override(data):
 def review_folder_target(ctx, path):
     """(model, file name) when `path` is directly inside a model's folder under the working folder's reviews/,
     ("", "") for any other path under reviews/, None outside it."""
-    try:
-        parts = Path(path).resolve().relative_to((ctx.work / REVIEWS_DIR).resolve()).parts
-    except (OSError, ValueError):
+    if not ctx._under(path, ctx.work / REVIEWS_DIR):
         return None
-    if len(parts) == 2 and parts[0] in REVIEWERS.values():
-        return parts[0], parts[1]
+    base = len(ctx.key(ctx.work / REVIEWS_DIR))
+    parts = tuple((ctx.canon_rel(path) or "").split("/"))[base:]   # spelled as on disk where it exists
+    if len(parts) == 2 and parts[0].casefold() in REVIEWERS.values():
+        return parts[0].casefold(), parts[1]
     return "", ""
 
 
@@ -1949,7 +2214,7 @@ def merge_gate(ctx, data, path):
     the window's first other file; a deny where no prompt can reach the human. None: today's deny. Any error
     means None, never an allow."""
     try:
-        rel = ctx.rel(Path(path).resolve())
+        rel = ctx.given_rel(path)   # as written: a case variant of a conflicted name isn't that name
         if reserved_folder(ctx, rel):
             return None   # Lodestar's folders (every branch's, OFF), project agents, git's own files: never
         try:
@@ -1997,7 +2262,7 @@ def note_window_approval(ctx, data, path):
             return
         window = merge_window(ctx)
         conflicted = unmerged(ctx) if window else None
-        if not window or conflicted is None or ctx.rel(Path(path).resolve()) in conflicted:
+        if not window or conflicted is None or ctx.given_rel(path) in conflicted:
             return
         if not window_approved(ctx, window[1]):
             approve_window(ctx, window[1])
@@ -2010,7 +2275,7 @@ def format_refusal(ctx, path, data):
     """Why this change of the branch's INTENT.md is sent back once, to be laid out one sentence per line
     (sentences.py), or None: the human is asked. Any failure is None: the prompt opens with the text as it is."""
     try:
-        if Path(path).resolve() != ctx.intent.resolve():
+        if not ctx.same(path, ctx.intent):
             return None
         sentences, behaviours = kit_module("sentences")[0], behaviours_module()[0]
         old = ctx.intent.read_bytes().decode() if ctx.intent.exists() else ""   # bytes: line endings kept
@@ -2036,14 +2301,14 @@ def hook_pre_tool(ctx, data):
     if not path or not ctx.in_repo(path):
         return
     if ctx.is_kit_file(path):
-        ctx.log(f"deny kit-file {Path(path).name}")
+        ctx.log(f"deny kit-file {Path(ctx.canon_rel(path)).name}")
         decide("deny", "Intent mode: this file is kept by the kit itself; never write it.")
-    if Path(path).resolve() == ctx.eval.resolve():
+    if ctx.same(path, ctx.eval):
         if is_evaluator(data):
             return
         ctx.log("deny eval-by-main-session")
         decide("deny", "Intent mode: only the intent-evaluator agent writes the verdict. Run that agent.")
-    if Path(path).resolve() == ctx.mapping.resolve():
+    if ctx.same(path, ctx.mapping):
         if is_mapper(data):
             return
         ctx.log("deny mapping-by-other")
@@ -2057,7 +2322,7 @@ def hook_pre_tool(ctx, data):
         decide("deny", "Intent mode: only test-reviewer-<model> writes reviews, and only its own file "
                        f"{REVIEWS_DIR}/<model>/<key>.md. Run that reviewer agent on the test file.")
     if ctx.is_protected(path) and no_prompts(data):
-        ctx.log(f"deny protected-in-{data.get('permission_mode')} {ctx.rel(Path(path).resolve())}")
+        ctx.log(f"deny protected-in-{data.get('permission_mode')} {ctx.canon_rel(path)}")
         decide("deny", "Intent mode: this permission mode skips approval prompts, so the source of truth "
                        "can't be changed now. Ask the human to switch to a mode with prompts (or to edit "
                        "it themselves and run intent.py approve).")
@@ -2066,18 +2331,30 @@ def hook_pre_tool(ctx, data):
         if unformatted:
             ctx.log("deny intent-format")
             decide("deny", unformatted)
-        ctx.log(f"ask protected {ctx.rel(Path(path).resolve())}")
+        ctx.log(f"ask protected {ctx.canon_rel(path)}")
         warn = ("WARNING: this file ALREADY contains changes made outside an approved edit (e.g. through "
                 "the shell); approving now approves them too: read the whole file first. "
                 if ctx.lock.exists() and ctx.unapproved(path) else "")
+        why = ctx.record_problem()
+        if why and (ctx.lock.exists() or ctx.lock_lost()):   # relock then takes every file as it stands
+            warn = (f"WARNING: {why}. Approving now approves the intent and every protected test as they stand: "
+                    "read them first. ")
         decide("ask", "Intent mode: " + warn + "this changes the source of truth (intent, criteria or an "
                       "acceptance test). Approve only if it really reflects your intent."
                + quality_note(ctx, path, data))
-    if ctx.rel(Path(path).resolve()) in SETTINGS_FILES:
-        ctx.log(f"ask settings {ctx.rel(Path(path).resolve())}")
+    if is_settings_file(ctx, path):
+        ctx.log(f"ask settings {ctx.canon_rel(path)}")
         decide("ask", "Intent mode: this repository's Claude Code settings decide which hooks run, the "
                       "kit's included. Approve only if you asked for this change.")
-    if Path(path).resolve() == ctx.needs_human.resolve():
+    if is_off_switch(ctx, path) and ctx.approved():   # unapproved: the code gate below denies it
+        if no_prompts(data):
+            ctx.log(f"deny off-in-{data.get('permission_mode')} {ctx.canon_rel(path)}")
+            decide("deny", "Intent mode: this file turns Lodestar off in this repository, and this permission mode "
+                           "skips approval prompts. Ask the human to turn it off themselves.")
+        ctx.log(f"ask off {ctx.canon_rel(path)}")
+        decide("ask", "Intent mode: this file turns Lodestar off in this repository (while it exists, no hook "
+                      "checks anything). Approve only if you asked to turn Lodestar off.")
+    if ctx.same(path, ctx.needs_human):
         sync_askers(ctx)
         askers = read_askers(ctx)
         others = (askers or set()) - {session_key(data)}
@@ -2095,15 +2372,16 @@ def hook_pre_tool(ctx, data):
     if not ctx.approved():
         if merge_gate(ctx, data, path) == "allow":
             return
-        ctx.log(f"deny code-before-approval {ctx.rel(Path(path).resolve())}")
+        ctx.log(f"deny code-before-approval {ctx.canon_rel(path)}")
         decide("deny", "Intent mode: " + "; ".join(ctx.lock_problems()) + ". Before changing any code, "
                f"write {intent_files(ctx)} (format in the intent mode instructions) and get the human's "
                "approval.")
 
 
 def pre_bash(ctx, data):
-    """Best effort against shell writes to the source of truth and the kit's state. Reads are allowed.
-    Detection by fingerprint and the verdict seal remain the safety net."""
+    """The shell guard: four plain rules on the command's text. Approving and closing are the human's decisions; a
+    redirection onto a report or a record is told to use the Write tool, without which it wouldn't count; and the
+    working folder isn't in git. Nothing else is refused: a change to what matters is detected instead."""
     cmd = str((data.get("tool_input") or {}).get("command") or "")
     def deny(tag, msg):
         ctx.log(f"deny bash-{tag}")
@@ -2111,23 +2389,26 @@ def pre_bash(ctx, data):
     if (re.search(r"intent\.py\b.*\bapprove\b", cmd, re.S)
             or re.search(r"(env\s+(-\S+\s+)*-u\s*|unset\s+)CLAUDECODE\b", cmd)):
         deny("approve", "approving the intent is the human's job, in their own terminal.")
-    if re.search(r"\bpython[\d.]*\s+(\"[^\"]*|'[^']*|\S*)intent\.py[\"']?\s+close\b", cmd):
+    if CLOSE_CMD.search(cmd):
         deny("close", "closing the task is the human's job: ask them to type /lodestar:close "
              f"(or to run `{script_cmd()} close` in a terminal).")
-    if re.search(r"\bpython", cmd) and re.search(r"relock|write_seal|upgrade_lock|check_cache|check_key", cmd):
-        deny("kit-state", "the kit's state is never changed through the shell.")
-    sensitive = SOURCE_FILES + KIT_FILES
-    work_paths = re.findall(r"\.claude/work[^\s;&|'\"]*", cmd)
-    risky_paths = [w for w in work_paths if not w.endswith(FREE_FILES)]
+    # A case-insensitive disk opens `.CLAUDE/work/x/intent.md` as `.claude/work/x/INTENT.md`: names match in any case
+    # when the command names the working folder; elsewhere exactly (`commands/intent.md` is an ordinary file).
+    named = bool(re.search(r"\.claude/work(?![\w.-])", cmd, re.I))
+    cf = str.casefold if named else str
     for target in REDIRECT.findall(cmd):
-        if target.endswith(sensitive) or ("/OFF" in target) or any(f"{d}/" in target for d in KIT_DIRS) or \
-                (".claude/work" in target and (any(c in target for c in "*?[") or f"/{REVIEWS_DIR}/" in target)):
-            deny("redirect", "change INTENT.md / criteria.json only with the edit tools (the human "
-                 "approves); eval.md is written by the intent-evaluator agent, reviews by the test-reviewer "
-                 "agents; the kit's files are its own.")
-    if WRITE_CMD.search(cmd) and (any(n in cmd for n in sensitive + KIT_DIRS) or risky_paths):
-        deny("write", "this command would change the source of truth, the verdict, the kit's state or the "
-             "working folder. Use the edit tools for INTENT.md / criteria.json; read files with Read.")
+        parts = cf(re.sub("[\"')]", "", target)).split("/")   # quoted, or the last word of a `( … )`
+        if parts[-1] in [cf(n) for n in SOURCE_FILES + KIT_FILES] or \
+                (named and any(p in KIT_DIRS + (REVIEWS_DIR,) for p in parts[:-1])):
+            deny("redirect", "change INTENT.md / criteria.json only with the edit tools (the human approves). "
+                 "eval.md, mapping.md and reviews/ are each written by their own agent (intent-evaluator, "
+                 "example-mapper, test-reviewer-<model>) with its Write tool: written any other way, they don't "
+                 "count. The kit's other files are its own.")
+    for part in re.split(r"[;&|\n]", cmd):   # one simple command at a time
+        rm = RM_ARGS.search(part)
+        if rm and RECURSIVE.search(rm[1]) and TASK_FOLDER.search(rm[1]):
+            deny("remove", "this would delete a task's whole working folder: its intent isn't in git, and the kept "
+                 "copy of the approved text goes with it. Remove only the files you mean, or ask the human.")
 
 
 def session_key(data):
@@ -2264,13 +2545,13 @@ def hook_post_tool(ctx, data):
     path = tool_path(ctx, data)
     if data.get("tool_name") not in EDIT_TOOLS or not path or not ctx.in_repo(path):
         return
-    if Path(path).resolve() == ctx.eval.resolve() and is_evaluator(data):
+    if ctx.same(path, ctx.eval) and is_evaluator(data):
         ctx.write_seal()
         words = ctx.eval.read_text().split()[:2]
         ctx.log("verdict sealed: " + " ".join(words))
         metric(ctx, data, "evaluator", verdict=words[1] if len(words) == 2 and words[0] == "VERDICT:" else None)
         return
-    if Path(path).resolve() == ctx.mapping.resolve() and is_mapper(data):
+    if ctx.same(path, ctx.mapping) and is_mapper(data):
         write_mapping_seal(ctx)
         ctx.log("mapping sealed")
         try:
@@ -2284,14 +2565,14 @@ def hook_post_tool(ctx, data):
     if review and review[0] and review[0] == reviewer_model(data):
         seal_review_write(ctx, review[0], review[1], data)
         return
-    resolved = Path(path).resolve()
-    free = resolved.parent == ctx.work.resolve() and resolved.name in FREE_FILES
+    k, w = ctx.key(path), ctx.key(ctx.work)
+    free = k is not None and k[:-1] == w and k[-1] in fold(FREE_FILES)
     if not free:
-        note_change(ctx, data, f"edited {ctx.rel(resolved)}")
+        note_change(ctx, data, f"edited {ctx.canon_rel(path)}")
         remember_tree(ctx)
-        if not (ctx.in_work(path) or ctx.is_protected(path) or ctx.rel(resolved) in SETTINGS_FILES):
+        if not (ctx.in_work(path) or ctx.is_protected(path) or is_settings_file(ctx, path)):
             note_window_approval(ctx, data, path)
-    elif resolved.name == "needs-human":
+    elif ctx.same(path, ctx.needs_human):
         try:
             snap = json.loads((ctx.work / ".asked-before").read_text())
             (ctx.work / ".asked-before").unlink()
@@ -2304,9 +2585,9 @@ def hook_post_tool(ctx, data):
         else:
             sync_askers(ctx)
     if ctx.is_protected(path) and not no_prompts(data):
-        before = (ctx.read_lock() or {}).get("requirements")
+        before = ctx.read_lock().get("requirements") if ctx.record_problem() is None else None
         ctx.relock(only=path)              # the human just approved this file ("ask" permission)
-        ctx.log(f"approved {ctx.rel(Path(path).resolve())}")
+        ctx.log(f"approved {ctx.canon_rel(path)}")
         changed = before != ctx.hashes(requirements_only=True)
         if changed:   # new requirements: old verdict is void
             ctx.drop_verdict()
@@ -2315,7 +2596,7 @@ def hook_post_tool(ctx, data):
             size = c.get("size") if isinstance(c, dict) else None
         except Exception:
             size = None
-        metric(ctx, data, "approval", file=ctx.rel(Path(path).resolve()), requirements_changed=changed, size=size)
+        metric(ctx, data, "approval", file=ctx.canon_rel(path), requirements_changed=changed, size=size)
 
 
 def only_subagents(tasks):
@@ -2362,12 +2643,13 @@ def check_key(ctx, c):
     except Exception:
         protected = [ctx.intent, ctx.criteria]
     module = os.environ.get("INTENT_BEHAVIOURS_MODULE") or "behaviours"   # the one behaviours_module() loads
-    kit = [Path(__file__), HERE / "behaviours.py", HERE / "mutants.py"]
+    kit = [Path(__file__), HERE / "behaviours.py", HERE / "mutants.py", HERE / "integrity.py"]
     if MODULE_NAME.match(module):
         kit.append(HERE / f"{module}.py")
     h.update(b"module\0" + module.encode() + b"\0")
     files = protected + [ctx.lock, ctx.eval, ctx.seal, ctx.work / "trace.md", ctx.work / "test-map.json",
-                         ctx.work / ".review-seals.json", ctx.mapping, ctx.mapping_seal] + kit
+                         ctx.work / ".review-seals.json", ctx.mapping, ctx.mapping_seal,
+                         ctx.work / ".integrity.json"] + kit
     h.update(str(ctx.verdict_tree()).encode())   # ROADMAP.md aside: a roadmap-only change reuses the result
     h.update(b"guard\0" + guard_start(ctx).encode() + b"\0")
     for f in files:
@@ -2738,16 +3020,65 @@ def unreadable_report(ctx):
         return "✗ " + (getattr(ctx, "flow_error", None) or ctx.rel(ctx.intent) + " can't be read")
     # A deleted INTENT.md leaves flow() at "none": the approval record still tells the behaviour flow (no
     # criteria.json was approved). An unreadable record tells nothing, so the criteria.json message stays.
-    lock = ctx.read_lock()
-    if (not (ctx.intent.exists() or ctx.intent.is_symlink()) and lock is not None
-            and lock["hashes"].get(ctx.rel(ctx.criteria)) is None):
+    lock, gone = ctx.read_lock(), not (ctx.intent.exists() or ctx.intent.is_symlink())
+    if gone and ctx.lock_lost():
+        return (f"✗ {ctx.rel(ctx.intent)} is missing, and so is the approval record: write the intent again (its last "
+                f"approved text may still be in {APPROVED_DIR}/) and have the human approve it.")
+    if gone and lock is not None and lock["hashes"].get(ctx.rel(ctx.criteria)) is None:
         return f"✗ {ctx.rel(ctx.intent)} is missing: restore the approved version (approval needed)."
     return f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed)."
 
 
+def cmd_restore(ctx):
+    """Puts back the approved INTENT.md and criteria.json where they were changed or deleted without approval; the
+    text it replaces is kept beside the copy first, or nothing is written. No approval changes: the restored text
+    is approved because it is the approved text, so Claude may run this. Returns the exit code."""
+    ctx.upgrade_lock()   # a record from an older version fingerprints criteria.json another way
+    lock = ctx.read_lock()
+    if lock is None:
+        print("Nothing restored: there is no readable approval record.")
+        return 1
+    usable, failed = ctx.restorable(lock), False
+    lost = [f for f in ctx.not_as_approved(lock) if f not in dict(usable)]
+    for f, data in usable:
+        try:
+            now, kept = f.read_bytes() if f.is_file() else None, None
+            if now not in (None, data):   # another session may have restored it since: nothing to set aside then
+                kept = set_aside(ctx.approved_dir(), f.name, now)
+            replace_file(f, data)
+        except OSError as e:
+            failed = True
+            print(f"✗ {ctx.rel(f)} not restored: {e}")
+            continue
+        ctx.log(f"restored {ctx.rel(f)}")
+        print(f"✓ {ctx.rel(f)}: the approved text is back" + (f"; the text it replaced is in {ctx.rel(kept)}" if kept
+                                                              else ""))
+    for f in lost:
+        print(f"✗ {ctx.rel(f)} not restored: no usable copy of its approved text. The human approves it again.")
+    if not usable and not lost:
+        print("Nothing to restore: no approved text of INTENT.md or criteria.json was changed.")
+    print(f"Intent: {state_summary(ctx)}")
+    return 1 if failed or lost else 0
+
+
+def set_aside(folder, name, text):
+    """Keeps `text` (bytes) in `folder` as <name>.replaced, or -2, -3… when that one holds another text: what was
+    set aside before, maybe a human's edit, is never overwritten. Returns the file. Raises OSError."""
+    for n in range(1, 1000):
+        f = folder / (f"{name}.replaced" + (f"-{n}" if n > 1 else ""))
+        try:
+            with f.open("xb") as out:
+                out.write(text)
+            return f
+        except FileExistsError:
+            if f.is_file() and f.read_bytes() == text:
+                return f
+    raise OSError("too many texts set aside")
+
+
 def hook_stop(ctx, data):
     sync_askers(ctx)
-    if not ctx.lock.exists():
+    if not ctx.lock.exists() and not ctx.lock_lost():
         return   # no approved intent yet: the pre-tool gate holds the code instead
     if asked_by(ctx, data):
         ctx.log("stop allowed: question pending for the human")
@@ -2771,7 +3102,8 @@ def hook_stop(ctx, data):
     own = session_file(ctx, data)
     counter = own if own is not None and ctx.sessions.is_dir() else ctx.blocks   # per session when it can be told apart
     if c is None:
-        ok, report, how = False, unreadable_report(ctx), "not run"
+        hint = ["✗ " + h for h in ctx.restore_hint(ctx.read_lock())]
+        ok, report, how = False, "\n".join([unreadable_report(ctx)] + hint), "not run"
     else:
         ok, report, how = stop_check(ctx, c, data)
     def reset():
@@ -3176,6 +3508,18 @@ HOOK_EVENTS = {"session-start": "SessionStart", "prompt": "UserPromptSubmit", "p
                "post-tool": "PostToolUse", "stop": "Stop", "subagent-start": "SubagentStart",
                "notification": "Notification"}
 SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
+OFF_KEY = (".claude", "work", "off")   # .claude/work/OFF: a file or a folder there turns Lodestar off
+
+
+def is_settings_file(ctx, path):
+    """One of the repository's Claude Code settings files, however it is spelled."""
+    return ctx.key(path) in {fold(s.split("/")) for s in SETTINGS_FILES}
+
+
+def is_off_switch(ctx, path):
+    """`.claude/work/OFF` or a path under it (which creates it as a folder), however it is spelled."""
+    k = ctx.key(path)
+    return k is not None and k[:len(OFF_KEY)] == OFF_KEY
 
 
 PLUGIN = "lodestar"
@@ -3486,6 +3830,7 @@ def run_hook(cmd, data, ctx):
         if cmd not in HOOKS:
             print("Intent mode is inactive here (not a git repository, or disabled).")
         return
+    ctx.take_over_records()   # never raises
     handlers = {"session-start": hook_session_start, "prompt": hook_prompt, "pre-tool": hook_pre_tool,
                 "post-tool": hook_post_tool, "stop": hook_stop, "subagent-start": hook_subagent_start,
                 "notification": hook_notification}
@@ -3507,6 +3852,10 @@ def run_hook(cmd, data, ctx):
         sys.exit(0 if ok else 1)
     if cmd == "status":
         print(f"Branch: {ctx.branch}\nFolder: {ctx.work}\nIntent: {state_summary(ctx)}")
+        mod, why = kit_module("integrity")
+        changed = mod.changed(ctx.work) if mod is not None else []
+        if changed or why:
+            print("Changed or deleted outside Lodestar: " + (", ".join(changed) or f"can't be told ({why})"))
         return
     if cmd == "lint":
         errors, warnings = lint(read_or_none(ctx.intent), read_or_none(ctx.criteria), ctx.root)
@@ -3527,6 +3876,8 @@ def run_hook(cmd, data, ctx):
         ctx.relock()
         print("Approved.")
         return
+    if cmd == "restore":
+        sys.exit(cmd_restore(ctx))
     if cmd == "insights":   # always exit 0: a digest with nothing in it says so
         print(insights_text(ctx))
         return

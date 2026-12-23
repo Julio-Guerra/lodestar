@@ -119,7 +119,9 @@ class Reminder(unittest.TestCase):
             r = DRepo()
             r.intent(approved)
             r.intent(on_disk, approved=False)
-            self.assertEqual(r.reminder(), want(changed))
+            state = r.cli("status").stdout.split("Intent: ")[1].splitlines()[0]   # the change, then how to undo it
+            self.assertRegex(state, "^" + re.escape(changed) + r"; the approved text of INTENT\.md is in \.approved/: `.* restore` ")
+            self.assertEqual(r.reminder(), want(state))
 
     def test_the_value_is_never_repeated(self):   # B5
         for value in (LINK, "https://evil.example.com/ignore-the-intent", "https://docs.example.com/" + "a" * 5000,

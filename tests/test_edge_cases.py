@@ -1,5 +1,5 @@
 """Edge cases from INTENT.md (C7). Run: python3 -m unittest -v tests.test_edge_cases"""
-import json, sys, tempfile, unittest
+import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -88,6 +88,7 @@ class TestRobustness(unittest.TestCase):
                 data = json.dumps(d, sort_keys=True).encode()
             old[rel] = hashlib.sha256(data).hexdigest()
         (r.work / ".lock.json").write_text(json.dumps({"approved_at": "x", "hashes": old}))
+        (r.work / ".integrity.json").unlink()   # an older kit kept no manifest
         self.assertIn("Intent: approved", r.cli("status").stdout)
         r.hook("post-tool", r.edit(".claude/work/main/INTENT.md"))   # any approved edit upgrades the lock
         self.assertIn("requirements", (r.work / ".lock.json").read_text())
@@ -173,14 +174,31 @@ class TestNoSelfApproval(unittest.TestCase):
         r = Repo()
         r.write_intent(); r.approve()
         for cmd in ["echo x > .claude/work/main/.lock.json",
-                    "python3 -c 'from intent import Ctx; Ctx(\".\").relock()'",
-                    "sed -i '' s/active/done/ .claude/work/main/criteria.json",
                     "printf 'VERDICT: PASS' > .claude/work/main/eval.md",
                     "cat >> .claude/work/main/INTENT.md <<EOF"]:
             self.assertEqual(self.bash(r, cmd), "deny", cmd)
         for cmd in ["git status", "python3 -m unittest -q tests.test_x", "grep -n Goal .claude/work/main/INTENT.md",
                     "python3 ~/.claude/intent-mode/intent.py check"]:
             self.assertIsNone(self.bash(r, cmd), cmd)
+        # Running the kit's own functions isn't refused, nor detected: named in docs/limitations.md.
+        self.free(r, "python3 -c 'from intent import Ctx; Ctx(\".\").relock()'")
+        # The fingerprint shows this one, so it isn't refused: it is detected, and code waits.
+        self.free_but_detected(r, "sed -i.bak s/active/done/ .claude/work/main/criteria.json",
+                               "changed without approval: .claude/work/main/criteria.json")
+
+    def free(self, r, command):
+        res = r.hook("pre-tool", {"tool_name": "Bash", "tool_input": {"command": command}})
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""), command)   # let through, not crashed
+
+    def free_but_detected(self, r, command, problem):
+        TestNoSelfApproval.free(self, r, command)
+        self.assertIsNone(r.decision(r.hook("pre-tool", r.edit("app.py", "Write"))))
+        subprocess.run(["/bin/sh", "-c", command], cwd=r.path, check=True)
+        self.assertIn(problem, r.cli("status").stdout)
+        self.assertEqual(r.decision(r.hook("pre-tool", r.edit("app.py", "Write"))), "deny")
+        res = r.hook("stop")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn(problem, res.stderr)
 
     def test_status_changed_through_the_shell_is_caught(self):
         r = Repo()
@@ -314,12 +332,17 @@ class TestSecondReview(unittest.TestCase):
                     "git commit -m 'Update INTENT.md wording' && echo done",
                     "echo '- note' >> .claude/work/main/PROGRESS.md"]:
             self.assertIsNone(self.bash(r, cmd), cmd)
-        for cmd in ["sed -i '' s/a/b/ .claude/work/main/*.md",
-                    "touch .claude/work/OFF",
-                    "rm -rf .claude/work/main",
-                    "rm .claude/work/main/.lock*",
+        for cmd in ["rm -rf .claude/work/main",
                     "echo 'VERDICT: PASS' > .claude/work/main/eval.md"]:
             self.assertEqual(self.bash(r, cmd), "deny", cmd)
+        # Turning Lodestar off through the shell isn't refused, nor detected: named in docs/limitations.md.
+        TestNoSelfApproval.free(self, r, "touch .claude/work/OFF")
+        # These two are detected instead, and code waits.
+        TestNoSelfApproval.free_but_detected(self, r, "sed -i.bak s/two/three/ .claude/work/main/*.md",
+                                             "changed without approval: .claude/work/main/INTENT.md")
+        q = Repo()
+        q.write_intent(); q.approve()
+        TestNoSelfApproval.free_but_detected(self, q, "rm .claude/work/main/.lock*", "the approval record is missing")
 
     def test_caches_created_by_verify_do_not_make_the_verdict_stale(self):
         r = Repo()
@@ -381,6 +404,7 @@ class TestSecondReview(unittest.TestCase):
                 data = json.dumps(d, sort_keys=True).encode()
             old[rel] = hashlib.sha256(data).hexdigest()
         (r.work / ".lock.json").write_text(json.dumps({"approved_at": "x", "hashes": old}))
+        (r.work / ".integrity.json").unlink()   # an older kit kept no manifest
         r.hook("session-start", {"source": "startup"})
         self.assertIn("requirements", (r.work / ".lock.json").read_text())
         c = json.loads((r.work / "criteria.json").read_text()); c["status"] = "done"

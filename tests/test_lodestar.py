@@ -412,12 +412,17 @@ class TestStopReuse(unittest.TestCase):
         self.assertEqual(q.hook("stop", A).returncode, 0)
         self.assertIn("stop allowed: question pending for the human", self.log(q))
 
-    def test_the_shell_guard_refuses_writing_the_cache_through_the_kit(self):
+    def test_a_cache_overwritten_through_the_kit_is_not_reused(self):
+        """The shell guard doesn't refuse it: a cached result that isn't the kit's own is worth nothing."""
         r = self.held()
+        self.assertEqual(r.hook("stop", A).returncode, 0)
         for cmd in ('python3 -c "import intent; c=intent.Ctx(\'.\'); c.check_cache.write_text(\'x\')"',
                     'python3 -c "import intent; print(intent.check_key)"'):
             res = r.hook("pre-tool", dict({"tool_name": "Bash", "tool_input": {"command": cmd}}, **A))
-            self.assertEqual(r.decision(res), "deny", cmd)
+            self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""), cmd)   # let through, not crashed
+        (r.work / ".check-cache").write_text("x")
+        self.assertEqual(r.hook("stop", A).returncode, 0)
+        self.assertRegex(self.log(r).splitlines()[-1], r"ran in \d+(\.\d+)? s")
 
 
 def load_kit():
@@ -460,7 +465,7 @@ class TestStopReuseHardening(unittest.TestCase):
         (r.work / ".lock.json").write_text(json.dumps(lock))
         res = r.hook("stop", A)
         self.assertEqual(res.returncode, 2, "a changed approval record reused the last green result")
-        self.assertIn("without approval", res.stderr)
+        self.assertIn("the approval record isn't the one this Lodestar last wrote", res.stderr)
         self.assertRegex(self.log(r).splitlines()[-1], r"check ran in \d+(\.\d+)? s")
 
     def test_an_input_changed_during_the_run_is_not_reused(self):

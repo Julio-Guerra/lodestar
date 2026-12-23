@@ -4,7 +4,7 @@ Lodestar runs hooks on your machine with your user's permissions, inside Claude 
 
 ## What Lodestar is not
 
-Lodestar is a guardrail against drift, not a security boundary. Its shell guard is best effort: a determined agent can get around it, and Claude Code settings such as `disableAllHooks` can turn hooks off. What it guarantees is that "done" can't be reached without a verdict sealed to the current code (see [Known limitations](docs/limitations.md)).
+Lodestar is a guardrail against drift, not a security boundary. Its shell guard is best effort: a determined agent can get around it, and Claude Code settings such as `disableAllHooks` can turn hooks off. It notices changes to the intent and to its own records rather than preventing them: short of an agent forging those records, "done" isn't reached without a verdict sealed to the current code (see [Known limitations](docs/limitations.md)).
 
 ## Reporting a vulnerability
 

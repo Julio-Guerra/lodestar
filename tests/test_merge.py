@@ -677,14 +677,22 @@ class TestAdversarial(unittest.TestCase):
         self.assertFalse((r.path / ".claude" / "work" / "OFF").exists())
 
     def test_other_spellings_of_lodestar_and_git_folders(self):
-        """macOS ignores case by default: `.CLAUDE/work/OFF` is `.claude/work/OFF` there. Denied everywhere."""
+        """macOS ignores case by default: `.CLAUDE/work/OFF` is `.claude/work/OFF` there. Denied on every
+        disk; this branch's own criteria.json gets what its exact spelling gets."""
         r = self.approved_window()
-        for path in (".CLAUDE/work/OFF", ".Claude/work/main/.lock.json", ".CLAUDE/work/main/criteria.json",
+        for path in (".CLAUDE/work/OFF", ".Claude/work/main/.lock.json",
                      ".CLAUDE/work/main/eval.md", ".CLAUDE/work/feature/.lock.json", ".CLAUDE/agents/intent-evaluator.md",
                      "./.Claude/commands/x.md", ".GIT/hooks/pre-commit", ".Git/info/exclude", ".Git/config"):
             with self.subTest(path=path):
                 self.assertEqual(r.decision(r.pre(path, tool="Write")), "deny")
         self.assertFalse((r.path / ".claude" / "work" / "OFF").exists())
+        # This branch's own criteria.json writes a new intent: in any spelling it gets what the exact spelling
+        # gets (an approval prompt), never the merge window's allow.
+        exact = r.decision(r.pre(".claude/work/main/criteria.json", tool="Write"))
+        self.assertEqual(exact, "ask")
+        for path in (".CLAUDE/work/main/criteria.json", ".claude/WORK/main/Criteria.JSON"):
+            self.assertEqual(r.decision(r.pre(path, tool="Write")), exact, path)
+            self.assertEqual(r.decision(r.pre(path, tool="Write", mode="bypassPermissions")), "deny", path)
 
     def test_symlink_into_lodestar_folders(self):
         r = self.approved_window()
