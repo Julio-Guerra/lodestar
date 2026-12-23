@@ -10,6 +10,8 @@ python3 tests/run.py       # the full suite, test classes in parallel (-j N to s
 claude --plugin-dir .      # try your changes in a real session without installing anything
 ```
 
+Python 3.9 is the oldest supported version, and CI runs the suite on it. To catch newer syntax before you open a PR, run the tests with a 3.9 interpreter (on a Mac with Xcode: `xcrun python3 tests/run.py`).
+
 The repository works on itself: its `.claude/settings.json` runs the repository's own copy of the hooks, so a session started here is held to its own intent. It also sets `"enabledPlugins": {"lodestar@lodestar": false}`: project settings override your user settings, so the installed plugin is off in this repository and each hook runs once, from the repository's copy.
 
 - **Which copy runs.** The hooks run `"$CLAUDE_PROJECT_DIR/intent-mode/intent.py"`. In the main checkout, that is the checked-out branch's copy. In a desktop-app worktree (under `.claude/worktrees/`), `$CLAUDE_PROJECT_DIR` is the main checkout, so the hooks run the main checkout's branch of the kit (usually `dev`), not the worktree's changes.
