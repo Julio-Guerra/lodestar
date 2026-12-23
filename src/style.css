@@ -1,0 +1,93 @@
+/* Built into docs/style.css by build.py. Edit this file, never the built one. */
+@import "tailwindcss" source(none);
+@source "../docs/index.html";
+@source "../docs/site.js";
+
+@font-face { font-family: "Mona Sans"; src: url("fonts/mona-sans.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+/* Side by side: a real desktop, or a phone held sideways. site.js draws the sky with the same rule. */
+@custom-variant wide { @media (min-width: 901px), (min-width: 600px) and (max-height: 560px) { @slot; } }
+/* The last screen needs more width than the night to put its session beside the commands. */
+@custom-variant split { @media (min-width: 901px), (min-width: 760px) and (max-height: 560px) { @slot; } }
+@custom-variant short (@media (max-height: 560px));
+/* html.js is set only when the browser can run the page; everything else must read well without it. */
+@custom-variant js (&:where(.js *));
+@custom-variant nojs (&:where(html:not(.js) *));
+
+@theme {
+  --font-sans: "Mona Sans", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --color-ink: #141a27;
+  --color-panel: #1c2436;
+  --color-rule: #2e3850;
+  --color-edge: #5b6b8c;
+  --color-snow: #e9eef7;
+  --color-dim: #a3b1c9;
+  --color-you: #ff9a2e;
+  --color-you-soft: #ffb054;
+  --color-you-text: #ffa53d;
+  --color-pass: #8fe0b0;
+  --color-refuse: #ff9c94;
+  --color-ember: #a83a08;
+  /* The page runs under a phone's notch; its words don't. */
+  --spacing-gutter: max(clamp(20px, 5vw, 72px), env(safe-area-inset-left), env(safe-area-inset-right));
+  --text-hero: clamp(34px, min(6.3vw, 15svh), 104px);
+  --text-hero--line-height: 1.02;
+  --text-clock: clamp(56px, min(10.5vw, 21svh), 168px);
+  --text-clock--line-height: 0.95;
+  --text-moment: clamp(25px, 2.5vw, 38px);
+  --text-moment--line-height: 1.16;
+  --text-morning: clamp(36px, min(5vw, 15svh), 80px);
+  --text-morning--line-height: 1.02;
+  --text-turn: clamp(48px, min(6.6vw, 16svh), 112px);
+  --text-turn--line-height: 0.95;
+  --text-lede: clamp(17px, 1.35vw, 21px);
+  --text-lede--line-height: 1.55;
+  --animate-line: line 0.38s cubic-bezier(0.2, 0.7, 0.2, 1);
+  @keyframes line { from { opacity: 0; transform: translateY(8px); } }
+}
+
+@layer base {
+  html { background: #1b1e47; --ink: #fff; font-variation-settings: "opsz" 24; }
+  :focus-visible { outline: 3px solid var(--color-you); outline-offset: 3px; border-radius: 6px; }
+  #view:focus-visible { outline-offset: -3px; }   /* inside: the window hides what goes past its edges */
+  /* Orange disappears on a sunset and on a light sky: there, the ring takes the colour of the words. */
+  #install .on-sky:focus-visible, #hero :focus-visible, header :focus-visible { outline-color: currentColor; }
+}
+
+@utility on-sky { color: var(--ink); transition: color 0.35s; @media (prefers-reduced-motion: reduce) { transition: none; } }
+@utility display { font-variation-settings: "opsz" 33; font-stretch: 118%; font-weight: 680; letter-spacing: -0.028em; text-wrap: balance; }
+/* One line of the example session. */
+@utility line { margin-top: 13px; overflow-wrap: anywhere; &:first-child { margin-top: 0; } }
+@utility line-tight { margin-top: 3px; }
+@utility act {
+  min-height: 46px; border-radius: 10px; padding: 11px 20px; font-size: 16px; font-weight: 630; line-height: 24px; cursor: pointer;
+  background: var(--color-you); color: var(--color-ink); &:hover { background: var(--color-you-soft); }
+}
+@utility act-quiet {
+  background: transparent; color: var(--color-snow); box-shadow: inset 0 0 0 1.5px var(--color-edge);
+  &:hover { background: transparent; box-shadow: inset 0 0 0 1.5px var(--color-snow); }
+}
+/* One of the six moments of the night: a plain list without the script, one at a time with it. */
+@utility moment {
+  html:not(.js) & { margin-top: 64px; &:first-child { margin-top: 0; } }
+  .js & { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; visibility: hidden; @variant wide { justify-content: center; } }
+}
+@utility clock {
+  font-size: 76px; line-height: 0.95; font-stretch: 112%; font-weight: 300; letter-spacing: -0.05em; font-variant-numeric: tabular-nums;
+  @variant short { font-size: 48px; }
+  @variant wide { font-size: var(--text-clock); }
+}
+@utility moment-title {
+  margin-top: 22px; font-size: var(--text-moment); line-height: 1.16; font-stretch: 106%; font-weight: 640; letter-spacing: -0.018em; text-wrap: balance;
+  @variant short { margin-top: 12px; }
+}
+@utility moment-text { margin-top: 12px; max-width: 29em; @variant short { margin-top: 8px; font-size: 16px; line-height: 1.45; } }
+@utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+/* A stage of the work: a ring while it waits, a full dot while it runs, a tick once done. */
+@utility stage {
+  &::before { content: "○"; display: inline-block; width: 1.25em; }
+  &[data-state="running"] { color: var(--color-you-text); &::before { content: "●"; } }
+  &[data-state="done"] { color: var(--color-pass); &::before { content: "✓"; } }
+}
