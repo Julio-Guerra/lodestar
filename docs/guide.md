@@ -24,7 +24,7 @@ This guide walks through a task from first request to close. New tasks use the *
 Ask as usual. Lodestar is active in every session started in a git repository; outside one it does nothing.
 
 - **Clarifying questions.** For a medium or large task, Claude first asks you up to 5 clarifying questions, one at a time: multiple choice or a few words, each with why it matters and a recommended option. Your answers go under `## Clarifications` in the intent. Small tasks skip this.
-- **Reviewing the intent in a doc.** When the session has a docs connector with comments, such as Claude Docs (connected to your claude.ai account; Claude Code loads it in the CLI and the desktop app when you are logged in with that account), Claude drafts a medium or large task's intent as a doc in your account first: the intent's sections with its behaviours. You comment on it line by line, Claude answers each comment in its thread and revises the doc, and once you say it is agreed, it writes the files below from the doc. Approving those files is still what counts; a comment in the doc approves nothing. Without such a connector, or if you ask to skip it, Claude writes the files directly.
+- **Reviewing the intent in a doc.** When the session has a docs tool with suggestions or comments, such as Claude Docs (connected to your claude.ai account; Claude Code loads it in the CLI and the desktop app when you are logged in with that account), Claude drafts a medium or large task's intent as a doc in your account first: the intent's sections with its behaviours. You comment on it line by line, Claude answers each comment in its thread and revises the doc, and once you say it is agreed, it writes the files below from the doc. Approving those files is still what counts; a comment in the doc approves nothing. Without such a connector, or if you ask to skip it, Claude writes the files directly.
 - **Example Mapping.** For a medium or large task, Claude copies the agreed behaviours to `draft.md` and runs the `example-mapper` agent (Sonnet), which lists ambiguities, edge cases and questions, one per behaviour. Claude asks you those points with Claude Code's question tool, up to 4 at a time, with options drawn from the mapping and room for your own answer, and records your answers under `## Clarifications`.
 - **The intent.** Claude then writes `.claude/work/<branch>/INTENT.md`: header lines `Flow: behaviours`, `Size: S|M|L` and `Status: active`, the prose sections, `## Behaviours` (`- B1: Given …, when …, then …`; `(critical)` after the id asks for mutation evidence) and `## Checks` (the commands that must exit 0, such as the full test suite). The [reference](reference.md#intentmd-format-behaviour-flow) has the full format.
 - **Your approval.** One approval prompt opens, for `INTENT.md`. It ends with a quality check of the version you're approving (placeholders left, vague words with no number, malformed or duplicate behaviours, missing sections for a medium or large task) and says whether Example Mapping ran on these exact behaviours, on an earlier draft (naming what changed since), or not at all. That line informs you; it doesn't stop you approving. Approve only if it says what you want.
@@ -33,7 +33,19 @@ Ask as usual. Lodestar is active in every session started in a git repository; o
 
 ## 2. Change your mind at any time
 
-Claude must update the intent before coding, and the approval prompt opens again. `/lodestar:intent <change>` makes the update explicitly; `/lodestar:intent` alone shows the intent in force. Type plugin commands with their `lodestar:` prefix. Claude Code's docs only promise the namespaced form, and in a check with Claude Code 2.1.346 a plain `/intent` did not reach the plugin's command, even with no other command of that name.
+Claude must update the intent before coding, and the approval prompt opens again.
+
+For a medium or large task, with a docs tool that has suggestions or comments (such as Claude Docs), you review the change in the task's doc first:
+
+1. Claude puts new wording in the doc as suggestions, one per independent change, and questions only you can answer as comments.
+2. You accept, reject or edit each suggestion, answer the comments, and tell Claude in the session that you are done. If something is still open, Claude says which.
+3. Claude copies the agreed text into `INTENT.md` and the approval prompt opens. That prompt is the approval; an accepted suggestion approves nothing.
+
+A change that adds a behaviour, or rewrites what one requires, gets Example Mapping again, and its questions come as comments. The doc's link stays on a `Doc:` line at the top of `INTENT.md`, so a new session finds it, and Lodestar's reminder at each message points to it.
+
+`INTENT.md` is changed directly, with its prompt and no doc, when there is no docs tool or its call fails, for a small task, for a change to `criteria.json` alone, when you give the exact words ("60 instead of 100": Claude then updates the doc to match), when you ask to skip the doc, or when the task is only marked done.
+
+`/lodestar:intent <change>` makes the update explicitly; `/lodestar:intent` alone shows the intent in force. Type plugin commands with their `lodestar:` prefix. Claude Code's docs only promise the namespaced form, and in a check with Claude Code 2.1.346 a plain `/intent` did not reach the plugin's command, even with no other command of that name.
 
 ## 3. Tests and reviews
 
