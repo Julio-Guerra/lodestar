@@ -1104,8 +1104,9 @@ def without_repo_path(text):
 
 
 def without_site_address(text):
-    """Removes the website's address where it is a whole address: another site, a longer name or a path on another host stays."""
-    return re.sub(r"(?:(?<=https://)|(?<=http://)|(?<![A-Za-z0-9_./@-]))" + re.escape(SITE_ADDRESS) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", " ", text,
+    """Removes the website's address where it stands on its own, with or without a path: only what can surround a link in a
+    text may touch it, so a longer name, another site or the address inside another one stays."""
+    return re.sub(r"""(?<![^\s"'`(<\[*>])(?:https?://)?""" + re.escape(SITE_ADDRESS) + r"""(?=[/?#]|[.,;:!]*(?:[\s"'`)<\]*>]|$))""", " ", text,
                   flags=re.I)
 
 
@@ -1225,19 +1226,25 @@ class TestOpenSource(unittest.TestCase):
                      f"{handle}/other", handle, first, surname):
             self.assertIn(surname if text == surname else first, without_repo_path(text), text)
 
-    def test_only_the_site_s_own_address_is_allowed(self):
-        host, project = SITE_ADDRESS.split("/")
-        self.assertTrue(host.endswith(".github.io") and project == REPO_PATH.split("/")[1], SITE_ADDRESS)
-        for text in (SITE_ADDRESS, SITE_ADDRESS.upper(), f"https://{SITE_ADDRESS}/", f"http://{SITE_ADDRESS}", f'"https://{SITE_ADDRESS}/preview.jpg"',
-                     f"https://{SITE_ADDRESS}?v=2", f"https://{SITE_ADDRESS}#top", f"See {SITE_ADDRESS}.", f"(`{SITE_ADDRESS}`)"):
-            self.assertIsNone(name_found(without_site_address(text)), text)
-        letters = [chr(c) for c in range(33, 127) if chr(c).isalnum()] + ["_", "-"]
-        near = [near for c in letters for near in (f"{SITE_ADDRESS}{c}", f"{c}{SITE_ADDRESS}", f"{SITE_ADDRESS}.{c}") if not near.endswith((".-", "._"))]   # a longer address
-        near += [c.join(SITE_ADDRESS.split(".", 1)) for c in letters] + [c.join(SITE_ADDRESS.rsplit(".", 1)) for c in letters]      # one that looks like it
-        near += [f"{start}{SITE_ADDRESS}" for start in ("www.", "a@", "other.example/", "other.example//", "https://other.example//", "https://other.example/x//")]   # part of another
-        near += [host, f"https://{host}/", f"https://{host}/other", f"https://{SITE_ADDRESS}/{AUTHOR.split()[0]}", f"{AUTHOR}, https://{SITE_ADDRESS}/"]
-        for text in near:
-            self.assertIsNotNone(name_found(without_site_address(text)), text)
+    def test_only_the_site_s_own_address_is_allowed(self):   # B22
+        account, host, project = REPO_PATH.split("/")[0].lower(), *SITE_ADDRESS.split("/")
+        self.assertEqual((host, project), (account + ".github.io", REPO_PATH.split("/")[1]))
+        kept = lambda text: name_found(without_site_address(text)) is not None
+        for link in (SITE_ADDRESS, SITE_ADDRESS.upper(), "https://" + SITE_ADDRESS, "http://" + SITE_ADDRESS):
+            for text in (link, link + "/", link + "/preview.jpg", link + "?v=2", link + "#top", f"See {link}.", f"[site]: {link}/\n", f"({link}),"):
+                self.assertFalse(kept(text), text)
+            # Every character of a keyboard, stuck to it: only quotes, brackets and what ends a sentence or starts a path may be.
+            for c in map(chr, range(33, 127)):
+                self.assertEqual(kept(c + link), c not in "\"'`(<[*>", c + link)
+                self.assertEqual(kept(link + c), c not in "\"'`)<]*>/?#.,;:!", link + c)
+                self.assertEqual(kept(link + c + "x"), c not in "\"'`)<]*>/?#", link + c + "x")
+            for around in ("other.example/", "other.example//", "https://other.example//", "https://other.example/?u=", "www.", "a@", "ftp://"):
+                self.assertTrue(kept(around + link), around + link)
+            for name in AUTHOR.split():
+                self.assertTrue(kept(f"{link}/{name}") and kept(f"{name}, {link}"), link)
+        for near in (host, f"https://{host}/", f"https://{host}/other", f"https://{host}/x/{project}", f"{account}x.github.io/{project}",
+                     SITE_ADDRESS.replace(".", "-", 1), "-".join(SITE_ADDRESS.rsplit(".", 1)), f"{account}.example/{project}"):
+            self.assertTrue(kept(near), near)
         for doc in ("AGENTS.md", "CONTRIBUTING.md"):
             self.assertIn(f"`{SITE_ADDRESS}`", (ROOT / doc).read_text(), f"{doc} allows the site's address")
 
