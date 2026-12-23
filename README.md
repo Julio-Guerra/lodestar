@@ -8,6 +8,8 @@
 
 **You point the way. Claude stays on course.**
 
+[See it in action on the website][site]: one night with Lodestar, then a short example session you can play.
+
 Review what Claude is about to build the way you'd review a colleague's doc: accept a suggestion, reject another, answer a question in the margin. The plan includes behaviour-driven (BDD) scenarios: each line reads Given, When, Then, and tests must prove every one before Claude can call it done. Lodestar then holds every Claude Code session to the version you approved.
 
 <img src="docs/assets/doc-review.svg" alt="Illustration: an intent open as a doc. Claude suggests 60 instead of 100 in a behaviour, with Accept and Reject buttons, and asks a question in the margin, which you answer.">
@@ -121,3 +123,5 @@ Issues and pull requests are welcome. Lodestar is deliberately small: Python sta
 
 ## License
 Apache-2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Created by Julio Guerra.
+
+[site]: https://julio-guerra.github.io/lodestar/
