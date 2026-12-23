@@ -1093,13 +1093,20 @@ class TestHookHardening(unittest.TestCase):
 
 APACHE_SHA256 ="cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"   # canonical LICENSE-2.0.txt
 AUTHOR = "Jul" "io Gue" "rra"   # split so this file doesn't count as a mention below
-REPO_PATH = "Jul" "io-Gue" "rra/lodestar"   # the GitHub repository: the one allowed mention outside the credits
+REPO_PATH = "Jul" "io-Gue" "rra/lodestar"   # the GitHub repository: allowed outside the credits
+SITE_ADDRESS = REPO_PATH.lower().replace("/", ".github.io/")   # its website: the only other allowed mention
 
 
 def without_repo_path(text):
     """Removes the repository path where it stands on its own, not inside another handle or repository name."""
     return re.sub(r"(?<![A-Za-z0-9_.-])" + re.escape(REPO_PATH) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", "", text,
                   flags=re.I)   # GitHub paths ignore case
+
+
+def without_site_address(text):
+    """Removes the website's address where it is a whole address: another site, a longer name or a path on another host stays."""
+    return re.sub(r"(?:(?<=//)|(?<![A-Za-z0-9_./@-]))" + re.escape(SITE_ADDRESS) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", " ", text,
+                  flags=re.I)
 
 
 def name_found(text):
@@ -1187,7 +1194,7 @@ class TestOpenSource(unittest.TestCase):
                 outside = json.dumps(data)
             elif f == "NOTICE":
                 outside = ""
-            outside = without_repo_path(outside)                   # the repository's own path is allowed
+            outside = without_site_address(without_repo_path(outside))   # the repository's own path and website are allowed
             self.assertIsNone(name_found(outside), f"maintainer's name in {f}: use neutral wording")
             self.assertNotIn("<" "owner>", text, f"install placeholder left in {f}")   # split: not a mention itself
 
@@ -1217,6 +1224,19 @@ class TestOpenSource(unittest.TestCase):
         for text in (f"x{REPO_PATH}", f"{REPO_PATH}-fork", f"{REPO_PATH}2", f"{handle}-dev/lodestar",
                      f"{handle}/other", handle, first, surname):
             self.assertIn(surname if text == surname else first, without_repo_path(text), text)
+
+    def test_only_the_site_s_own_address_is_allowed(self):
+        host, project = SITE_ADDRESS.split("/")
+        self.assertTrue(host.endswith(".github.io") and project == REPO_PATH.split("/")[1], SITE_ADDRESS)
+        for text in (SITE_ADDRESS, SITE_ADDRESS.upper(), f"https://{SITE_ADDRESS}/", f'"https://{SITE_ADDRESS}/preview.jpg"',
+                     f"https://{SITE_ADDRESS}?v=2", f"https://{SITE_ADDRESS}#top", f"See {SITE_ADDRESS}.", f"(`{SITE_ADDRESS}`)"):
+            self.assertIsNone(name_found(without_site_address(text)), text)
+        for text in (host, f"https://{host}/", f"https://{host}/other", f"{SITE_ADDRESS}-fork", f"{SITE_ADDRESS}2", f"{SITE_ADDRESS}_x",
+                     f"{SITE_ADDRESS}.example", f"x{SITE_ADDRESS}", f"www.{SITE_ADDRESS}", f"a-{SITE_ADDRESS}", f"other.example/{SITE_ADDRESS}",
+                     f"a@{SITE_ADDRESS}", f"https://{SITE_ADDRESS}/{AUTHOR.split()[0]}", f"{AUTHOR}, https://{SITE_ADDRESS}/"):
+            self.assertIsNotNone(name_found(without_site_address(text)), text)
+        for doc in ("AGENTS.md", "CONTRIBUTING.md"):
+            self.assertIn(f"`{SITE_ADDRESS}`", (ROOT / doc).read_text(), f"{doc} allows the site's address")
 
     def test_install_command_names_the_real_repository(self):
         self.assertIn(f"/plugin marketplace add {REPO_PATH}\n", (ROOT / "README.md").read_text())
