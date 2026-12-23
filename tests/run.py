@@ -1,8 +1,9 @@
 """Runs Lodestar's full test suite in parallel, one test class per task. Standard library only.
 
-Usage: python3 tests/run.py [-j N] [name ...]
+Usage: python3 tests/run.py [-j N] [--failfast] [name ...]
   name: a module (tests.test_intent) or a class (tests.test_intent.TestDone); default: every tests/test_*.py.
   -j N: worker processes (default: one per CPU).
+  --failfast: start no other test once one has failed (tests under way in other workers end normally).
 Exit code 0 only when every test passed."""
 import argparse, concurrent.futures, io, multiprocessing, os, sys, threading, time, traceback, unittest
 from multiprocessing.connection import wait
@@ -64,8 +65,29 @@ def iter_tests(suite):
             yield t
 
 
+STOP = None   # in a --failfast worker: the event set by the first failure, shared by all workers
+
+
+def start_worker(stop):
+    """Worker start-up."""
+    global STOP
+    STOP = stop
+    end_with_parent()
+
+
+class StoppableResult(unittest.TextTestResult):
+    """Leaves the rest of its class once a test has failed in any worker (--failfast)."""
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        if not self.wasSuccessful():
+            STOP.set()
+        if STOP.is_set():
+            self.stop()
+
+
 def end_with_parent():
-    """Worker start-up: ends this worker as soon as the runner is gone, even killed with SIGKILL. Otherwise it would
+    """Ends this worker as soon as the runner is gone, even killed with SIGKILL. Otherwise it would
     go on through the queue for nobody (issue #69)."""
     parent = multiprocessing.parent_process()
 
@@ -77,9 +99,15 @@ def end_with_parent():
 
 def run_class(name):
     """Worker: runs one test class and returns plain data (tracebacks as text) the parent can print."""
+    if STOP is not None and STOP.is_set():
+        return None   # a test has failed (--failfast): this class isn't run
     started = time.monotonic()
     stream = io.StringIO()
-    result = unittest.TextTestRunner(stream=stream, verbosity=0).run(unittest.TestLoader().loadTestsFromName(name))
+    result = unittest.TextTestRunner(stream=stream, verbosity=0, failfast=STOP is not None,
+                                     resultclass=None if STOP is None else StoppableResult,
+                                     ).run(unittest.TestLoader().loadTestsFromName(name))
+    if STOP is not None and not result.wasSuccessful():
+        STOP.set()   # also a failure outside a test, such as in setUpClass
     return {"name": name, "run": result.testsRun, "seconds": time.monotonic() - started,
             "failures": [(str(t), tb) for t, tb in result.failures],
             "errors": [(str(t), tb) for t, tb in result.errors],
@@ -90,19 +118,28 @@ def run_class(name):
 def main(argv=None):
     p = argparse.ArgumentParser(description="Run the test suite in parallel, one test class per task.")
     p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="worker processes (default: one per CPU)")
+    p.add_argument("--failfast", action="store_true", help="start no other test once one has failed")
     p.add_argument("names", nargs="*", help="modules or classes to run (default: every tests/test_*.py)")
     args = p.parse_args(argv)
     started = time.monotonic()
     tasks, problems = collect(args.names or all_modules())
     tasks.sort(key=lambda t: -t[1])   # largest classes first, so the last one to finish is a small one
-    results = []
+    results, not_run = [], 0
+    context = multiprocessing.get_context("spawn")
+    stop = context.Event() if args.failfast else None
+    if stop and problems:   # a name that couldn't be loaded is the first failure
+        tasks, not_run = [], len(tasks)
     jobs = max(1, min(args.jobs, len(tasks) or 1))
-    with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn"),
-                                                initializer=end_with_parent) as pool:
+    with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=context,
+                                                initializer=start_worker, initargs=(stop,)) as pool:
         futures = {pool.submit(run_class, name): name for name, _ in tasks}
         for f in concurrent.futures.as_completed(futures):
             try:
-                results.append(f.result())
+                r = f.result()
+                if r is None:
+                    not_run += 1
+                else:
+                    results.append(r)
             except Exception:   # a worker that died (e.g. os._exit) or a result that couldn't come back
                 problems.append((futures[f], traceback.format_exc()))
     ran = sum(r["run"] for r in results)
@@ -120,6 +157,8 @@ def main(argv=None):
     slowest = sorted(results, key=lambda r: -r["seconds"])[:5]
     print("Slowest classes: " + ", ".join(f"{r['name'].split('.', 1)[1]} {r['seconds']:.0f} s" for r in slowest))
     print(f"Ran {ran} tests from {len(results)} classes in {time.monotonic() - started:.1f} s with {jobs} workers")
+    if not_run:
+        print(f"Stopped at the first failing test (--failfast): {not_run} classes not run")
     bad = {"failures": len(failures), "errors": len(errors) + len(problems), "unexpected successes": len(unexpected)}
     if any(bad.values()):
         print("FAILED (" + ", ".join(f"{k}={v}" for k, v in bad.items() if v) + ")")

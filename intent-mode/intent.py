@@ -51,11 +51,13 @@ REDIRECT = re.compile(r">>?[ \t]*((?:\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|<>\"'])+)")
 RM_ARGS = re.compile(r"\brm\s(.*)")
 RECURSIVE = re.compile(r"(?:^|\s)(?:-[a-zA-Z]*[rR]|--recursive)")
 TASK_FOLDER = re.compile(r"\.claude/work(?:/[^/\s\"']+)?/?(?=[\"'\s)]|$)", re.I)   # .claude/work, or a branch's
-# `intent.py close` run by an interpreter (python or a variable, with options) or directly by its path. A bare
-# "intent.py close" in a message or a search is not a run, nor is `pytest tests/test_intent.py -k close`.
-CLOSE_CMD = re.compile(r"(?:(?:\bpython[\d.]*|\$\{?\w+\}?)[\"']?(?:\s+-(?!c\b)\S+(?:\s+(?![-\"'])\S+)??){0,9}\s+"
-                       r"(?:\"(?:[^\"\n]*/)?|'(?:[^'\n]*/)?|(?:[^\s\"']*/)?)|(?:^|[;&|(\n])[ \t]*[\"']?[^\s\"']*/)"
-                       r"intent\.py[\"']?(?:\s+-\S+)*\s+[\"']?close(?![\w-])")
+# `intent.py close` (or `approve`) run by an interpreter (python or a variable, with options) or directly by its path.
+# A bare "intent.py close" in a message or a search is not a run, nor is `pytest tests/test_intent.py -k close`.
+SCRIPT_RUN = (r"(?:(?:\bpython[\d.]*|\$\{?\w+\}?)[\"']?(?:\s+-(?!c\b)\S+(?:\s+(?![-\"'])\S+)??){0,9}\s+"
+              r"(?:\"(?:[^\"\n]*/)?|'(?:[^'\n]*/)?|(?:[^\s\"']*/)?)|(?:^|[;&|(\n])[ \t]*[\"']?[^\s\"']*/)"
+              r"intent\.py[\"']?(?:\s+-\S+)*\s+[\"']?")
+CLOSE_CMD = re.compile(SCRIPT_RUN + r"close(?![\w-])")
+APPROVE_CMD = re.compile(SCRIPT_RUN + r"approve(?![\w-])")
 # Untracked caches that must not make a verdict stale (verify commands create them).
 NOISE = {".omc", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv",
          "node_modules", ".DS_Store", ".coverage", ".hypothesis", ".nox"}
@@ -1092,7 +1094,9 @@ def trace_problems(ctx, crit):
     trace = ctx.work / "trace.md"
     if not trace.exists():
         return [f"no {ctx.rel(trace)}: write the consistency map (criterion → code → proof) before the evaluator"]
-    text = trace.read_text()
+    text = read_or_none(trace)
+    if text is None:   # counts as missing: a crash here would let the held session go
+        return [f"{ctx.rel(trace)} can't be read as text: write it again (criterion → code → proof)"]
     items = crit.get("behaviours" if crit.get("flow") == "behaviours" else "criteria", []) or []
     missing = [str(c.get("id")) for c in items
                if not re.search(r"\b" + re.escape(str(c.get("id"))) + r"\b", text)]
@@ -1995,9 +1999,11 @@ def hook_prompt(ctx, data):
         ctx.log("prompt automated (needs-human kept)")
         return
     sync_askers(ctx)
+    folder_aside(ctx, ctx.blocks)
     ctx.blocks.unlink(missing_ok=True)   # a message from the human resets the restart count...
     own = session_file(ctx, data)
     if own and own.exists():
+        folder_aside(ctx, own)
         own.write_text("{}")
     # ...but needs-human stays until the session acts on the answer (its next change, see note_change):
     # a question-and-answer turn must not be blocked by Stop.
@@ -2477,7 +2483,7 @@ def pre_bash(ctx, data):
     def deny(tag, msg):
         ctx.log(f"deny bash-{tag}")
         decide("deny", "Intent mode: " + msg)
-    if (re.search(r"intent\.py\b.*\bapprove\b", cmd, re.S)
+    if (APPROVE_CMD.search(cmd)
             or re.search(r"(env\s+(-\S+\s+)*-u\s*|unset\s+)CLAUDECODE\b", cmd)):
         deny("approve", "approving the intent is the human's job, in their own terminal.")
     if CLOSE_CMD.search(cmd):
@@ -2570,9 +2576,25 @@ def read_askers(ctx):
     return askers
 
 
+def folder_aside(ctx, path):
+    """One of the kit's own files is about to be used: a folder in its place would crash the hook, and the held session
+    would be let go. It is renamed, never deleted: whatever it holds isn't Lodestar's. An empty record takes its place
+    at once: a session's file is what holds the session, even if this hook is killed before it writes it."""
+    if path is None or not path.is_dir():
+        return
+    n, aside = 1, path.with_name(path.name + ".folder")
+    while aside.exists() or aside.is_symlink():
+        n += 1
+        aside = path.with_name(f"{path.name}.folder-{n}")
+    path.rename(aside)
+    path.write_text("{}")
+    ctx.log(f"a folder stood in the place of {path.name}: renamed {aside.name}")
+
+
 def sync_askers(ctx):
     """Forget askers once the question is gone (deleted or emptied), so a stale entry never hands a
     session back later; fold an unrecorded change of the file into "*"."""
+    folder_aside(ctx, ctx.askers)
     if not ctx.askers.exists():
         return
     if not question_pending(ctx):
@@ -3192,6 +3214,7 @@ def hook_stop(ctx, data):
         return   # e.g. the evaluator is running: Claude Code resumes the session when it finishes
     own = session_file(ctx, data)
     counter = own if own is not None and ctx.sessions.is_dir() else ctx.blocks   # per session when it can be told apart
+    folder_aside(ctx, counter)
     if c is None:
         hint = ["✗ " + h for h in ctx.restore_hint(ctx.read_lock())]
         ok, report, how = False, "\n".join([unreadable_report(ctx)] + hint), "not run"
@@ -3466,7 +3489,7 @@ def cmd_mutants(ctx, args):
     print(f"[Intent mode] mutants for {rel} (each mutant runs in a temporary copy; this can take a while)...",
           file=sys.stderr, flush=True)
     try:
-        report = mod.run_mutants(ctx, rel, bmod, run_shell)
+        report = mod.run_mutants(ctx, rel, bmod, run_shell, progress_to_stderr)
     except mod.MutantsError as e:
         print(f"[Intent mode] mutants: {e}")
         return 1
@@ -3557,6 +3580,35 @@ def archive_hint(ctx):
                 "Every step before stays required, since archiving checks nothing: check green, every backlog item "
                 "tagged, no question pending, status \"done\", and nothing uncommitted (git status --porcelain "
                 "prints nothing)."] + branch_advice(ctx)
+
+
+def app_worktrees_of(ctx):
+    """Does this main checkout have desktop-app worktrees (linked ones, directly in its `.claude/worktrees/`)?"""
+    try:
+        return not linked_worktree(ctx) and any((d / ".git").is_file()
+                                                for d in (ctx.root / ".claude" / "worktrees").iterdir())
+    except OSError:
+        return False
+
+
+def project_ctx(ctx, project):
+    """The checkout `close --dir <project>` acts on, or None when it can't be told. /lodestar:close passes
+    ${CLAUDE_PROJECT_DIR}, because its inline line runs in the shell's current folder, which moves after a `cd`. In a
+    desktop-app worktree session that variable is the main checkout, not the worktree. So the shell's checkout wins
+    while it belongs to the project's repository; elsewhere the project folder does, unless the session may belong to
+    one of its desktop-app worktrees: closing the main checkout's task would then be a guess."""
+    if not project or not Path(project).is_dir():
+        return ctx   # not substituted (an older Claude Code): the shell's folder, as before
+    other = Ctx(project)
+    here, there = (getattr(c, "common_dir", None) for c in (ctx, other))   # known even where Lodestar is switched off
+    if here and there and Path(here).resolve() == Path(there).resolve():
+        return ctx
+    return None if other.active and app_worktrees_of(other) else other   # inactive: nothing to close, and it says so
+
+
+def option(name, args):
+    """The value after `name` on the command line, or None."""
+    return args[args.index(name) + 1] if name in args[:-1] else None
 
 
 def cmd_close_if_finished(ctx, yes):
@@ -3881,6 +3933,16 @@ def main():
             sys.stderr.write(f"[Intent mode] internal error ignored: {e}\n")
             return
         raise
+    if cmd == "close" and "--dir" in sys.argv:
+        project, here = option("--dir", sys.argv), ctx
+        ctx = project_ctx(ctx, project)
+        if ctx is None:
+            print(f"Not closed: the shell is in {os.getcwd()}, outside this session's project, and {project} has "
+                  "desktop-app worktrees, so Lodestar can't tell which checkout this session works in. Nothing was "
+                  "checked or deleted. Go back to the session's own folder (`cd`), then type /lodestar:close again.")
+            sys.exit(0 if "--if-finished" in sys.argv else 1)
+        if ctx is not here and ctx.active:
+            print(f"Project folder: {ctx.root} (the shell is in {os.getcwd()}: `cd` back before the next steps).")
     aside = shadowed(ctx, cmd) if cmd in HOOKS else None
     if aside:   # before claiming the event: a copy that steps aside must leave it to the one that runs
         if cmd == "session-start":
