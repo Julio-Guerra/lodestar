@@ -100,7 +100,7 @@ Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done cond
 | `INTENT_MODE` | on | `off` disables Lodestar |
 | `INTENT_MAX_BLOCKS` | 5 | restarts by the Stop hook, with no code change, before handing back to you |
 | `INTENT_MAX_TOTAL` | 4 × `INTENT_MAX_BLOCKS` | restarts in total since your last message, before handing back to you |
-| `INTENT_TEST_TIMEOUT` | 900 | max seconds per `verify` command |
+| `INTENT_TEST_TIMEOUT` | 900 | max seconds per `verify` command, which is then stopped with everything it started |
 | `INTENT_MUTANT_TIMEOUT` | 60 | max seconds per mutant run (the unmutated baseline gets 5 times as long); a mutant past it counts as killed |
 | `INTENT_MUTANT_MAX` | 30 | max mutants per target function |
 | `INTENT_DEDUPE` | on | `off`: a copy of the kit that isn't the installed plugin answers every delivery, even the same event twice |

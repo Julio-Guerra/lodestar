@@ -18,13 +18,14 @@ Working files (ignored by git via .git/info/exclude):
   <repo>/.claude/work/<branch>/.approved/     its text, for `restore`
   <repo>/.claude/work/<branch>/.integrity.json  fingerprints of the kit's records and its agents' reports
 """
-import copy, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
+import copy, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MAX_BLOCKS = int(os.environ.get("INTENT_MAX_BLOCKS", "5"))
 MAX_TOTAL = int(os.environ.get("INTENT_MAX_TOTAL", str(4 * MAX_BLOCKS)))
 TIMEOUT = int(os.environ.get("INTENT_TEST_TIMEOUT", "900"))
+STOP_GRACE = 2   # seconds a stopped command gets to clean up before SIGKILL
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 EVALUATOR = "intent-evaluator"
 MAPPER = ("example-mapper", "sonnet")   # the only writer of mapping.md, and its model
@@ -1325,6 +1326,96 @@ def behaviour_problems(ctx, c, results=None):
         return [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], []
 
 
+# ---------------------------------------------------------------- shell commands
+class Interrupted(BaseException):
+    """A signal that ends the kit arrived while a command ran (run_shell only)."""
+
+
+def signal_group(proc, signum):
+    """Sends signum to the command and everything it started (its process group); to the command alone where
+    there are no process groups. False when nothing is left to receive it."""
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signum)
+        elif proc.poll() is None:
+            proc.send_signal(signum)
+        else:
+            return False   # already reaped: its pid may belong to another process by now
+        return True
+    except OSError:
+        return False
+
+
+def stop_group(proc, signum):
+    """Stops the command and everything it started: signum first, so they can clean up (a nested check stops its
+    own commands), then SIGKILL after STOP_GRACE. What moved to another session isn't in the group: it isn't
+    stopped, and never waited for, even when it holds the output."""
+    signal_group(proc, signum)
+    end = time.monotonic() + STOP_GRACE
+    while time.monotonic() < end:
+        proc.poll()   # reaps the shell, which would otherwise still count as a member of its group
+        if not signal_group(proc, 0):
+            break
+        time.sleep(0.02)
+    else:
+        signal_group(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
+    try:
+        proc.wait(timeout=STOP_GRACE)
+    except subprocess.TimeoutExpired:
+        pass
+    for stream in (proc.stdout, proc.stderr):
+        if stream:
+            stream.close()
+
+
+def run_shell(cmd, cwd, timeout, quiet=False, **kw):
+    """(exit code, stdout then stderr) of a command run by the shell, with `kw` for Popen. `quiet` drops the output.
+    Raises subprocess.TimeoutExpired past the timeout, once everything the command started is stopped.
+
+    The command runs in its own session, so its whole group can be stopped. The terminal's Ctrl-C and hang-up no
+    longer reach it there: a signal that ends the kit meanwhile stops the group first, then takes its usual effect.
+    SIGKILL can't be caught: the command then goes on."""
+    got, state = [], {"hold": True}   # hold: only note the signal (the command is being started or stopped)
+
+    def on_signal(signum, frame):
+        got.append(signum)
+        if not state["hold"]:
+            state["hold"] = True
+            raise Interrupted()
+
+    previous = {}
+    try:
+        for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"):
+            signum = getattr(signal, name, None)
+            if signum is not None and signal.getsignal(signum) not in (signal.SIG_IGN, None):
+                previous[signum] = signal.signal(signum, on_signal)
+    except ValueError:
+        pass   # not the main thread: no handler can be set, and none is needed there
+    out = subprocess.DEVNULL if quiet else subprocess.PIPE
+    try:
+        proc = subprocess.Popen(cmd, shell=True, cwd=str(cwd), stdout=out, stderr=out, text=True,
+                                start_new_session=hasattr(os, "killpg"), **kw)
+        try:
+            state["hold"] = False
+            if got:
+                raise Interrupted()
+            stdout, stderr = proc.communicate(timeout=timeout)
+            state["hold"] = True
+        except BaseException:
+            state["hold"] = True
+            stop_group(proc, got[0] if got else signal.SIGTERM)
+            raise
+        return proc.returncode, (stdout or "") + (stderr or "")
+    except Interrupted:
+        pass   # handled below, once the handlers are back
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        if got:   # its usual effect: KeyboardInterrupt for Ctrl-C, the end of the process for the others
+            os.kill(os.getpid(), got[0])
+    raise KeyboardInterrupt
+
+
 def check(ctx, progress=None, data=None):
     """Returns (done, report), and records the result (metric "check", how "ran"). `progress` (CLI only, never the
     hooks) is told what runs as it runs; `data` is the hook's input, for the metric's session."""
@@ -1482,8 +1573,8 @@ def run_check(ctx, progress=None, found=None):
             say(f"  {crit['id']} running: {cmd}")
             started = time.monotonic()
             try:
-                r = subprocess.run(cmd, shell=True, cwd=ctx.root, capture_output=True, text=True, timeout=TIMEOUT)
-                passed, out = r.returncode == 0, (r.stdout + r.stderr)
+                code, out = run_shell(cmd, ctx.root, TIMEOUT)
+                passed = code == 0
             except subprocess.TimeoutExpired:
                 passed, out = False, f"timed out ({TIMEOUT} s)"
             results[key] = (crit["id"], passed, out)
@@ -3375,7 +3466,7 @@ def cmd_mutants(ctx, args):
     print(f"[Intent mode] mutants for {rel} (each mutant runs in a temporary copy; this can take a while)...",
           file=sys.stderr, flush=True)
     try:
-        report = mod.run_mutants(ctx, rel, bmod)
+        report = mod.run_mutants(ctx, rel, bmod, run_shell)
     except mod.MutantsError as e:
         print(f"[Intent mode] mutants: {e}")
         return 1

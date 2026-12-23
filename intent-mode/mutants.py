@@ -6,7 +6,7 @@ in the working tree. The report goes to the working folder (`.mutants/<key>.json
 only once complete, so an interrupted, timed-out or crashing run leaves no partial report and an untouched tree.
 The operator set is the research harness's (evals/behaviour_research.py). Standard library only, Python 3.9.
 """
-import ast, copy, hashlib, json, os, shutil, signal, subprocess, tempfile
+import ast, copy, hashlib, json, os, shutil, subprocess, tempfile
 from pathlib import Path
 
 MAX_PER_TARGET = 30
@@ -189,40 +189,18 @@ def _copy_tree(root, files, dest):
         shutil.copy2(str(src), str(target), follow_symlinks=False)
 
 
-def _kill_group(proc):
-    """Kills the command and everything it started (its own process group), then reaps it."""
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (AttributeError, OSError):
-        try:
-            proc.kill()
-        except OSError:
-            pass
-    try:
-        proc.communicate(timeout=10)
-    except Exception:
-        pass
-
-
-def run_command(command, cwd, timeout):
+def run_command(command, cwd, timeout, run_shell):
     """"passed", "failed" or "timeout" for the map's command run by the shell in cwd. A run past the timeout is
-    killed with its whole process group."""
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    kw = {"start_new_session": True} if hasattr(os, "killpg") else {}
-    proc = subprocess.Popen(command, shell=True, cwd=str(cwd), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **kw)
+    stopped with everything it started (run_shell is intent.py's, shared with `check`)."""
     try:
-        code = proc.wait(timeout=timeout)
+        code, _ = run_shell(command, cwd, timeout, quiet=True, stdin=subprocess.DEVNULL,
+                            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
     except subprocess.TimeoutExpired:
-        _kill_group(proc)
         return "timeout"
-    except BaseException:   # interrupted (Ctrl-C): its own session doesn't get the signal, so stop it here
-        _kill_group(proc)
-        raise
     return "passed" if code == 0 else "failed"
 
 
-def _in_copy(root, files, command, timeout, path=None, text=None):
+def _in_copy(root, files, command, timeout, run_shell, path=None, text=None):
     """Runs the command in a fresh temporary copy of the repository, with `path` replaced by `text` when given.
     The copy is removed afterwards, whatever happens."""
     with tempfile.TemporaryDirectory(prefix="lodestar-mutant-") as tmp:
@@ -232,7 +210,7 @@ def _in_copy(root, files, command, timeout, path=None, text=None):
             if f.is_symlink():
                 f.unlink()   # never write through a link into the working tree
             f.write_text(text)
-        return run_command(command, tmp, timeout)
+        return run_command(command, tmp, timeout, run_shell)
 
 
 def _sha(text):
@@ -254,11 +232,12 @@ def write_report(work, key, report):
     return path
 
 
-def run_mutants(ctx, rel_test, b):
+def run_mutants(ctx, rel_test, b, run_shell):
     """Mutation report for one mapped test file, or None when it claims no critical behaviour with a Python target
-    (nothing to mutate, no report written). `b` is the behaviours module. The report is deterministic (no time
-    stamp, the targets' source fingerprints included), so rerunning on unchanged code gives the same bytes and
-    keeps the reviews sealed against it. Raises MutantsError when it can't run."""
+    (nothing to mutate, no report written). `b` is the behaviours module, `run_shell` the function of intent.py that
+    runs a command. The report is deterministic (no time stamp, the targets' source fingerprints included), so
+    rerunning on unchanged code gives the same bytes and keeps the reviews sealed against it. Raises MutantsError
+    when it can't run."""
     tmap, why = b.load_map(ctx.work)
     if tmap is None:
         raise MutantsError(why)
@@ -292,14 +271,14 @@ def run_mutants(ctx, rel_test, b):
               "targets": {t: {"behaviours": bids, "source": sources[t],
                               "mutants": sum(1 for p in planned if p[0] == t)} for t, bids in by_target.items()},
               "mutants": []}
-    baseline = _in_copy(ctx.root, files, command, PER_MUTANT_TIMEOUT * BASELINE_FACTOR)
+    baseline = _in_copy(ctx.root, files, command, PER_MUTANT_TIMEOUT * BASELINE_FACTOR, run_shell)
     report["baseline"] = "ok" if baseline == "passed" else "broken"
     if baseline == "passed":
         crash_after = os.environ.get("INTENT_MUTANT_CRASH_AFTER")   # test-only: proves a crash leaves no report
         for n, (t, path, mid, desc, text) in enumerate(planned):
             if crash_after and n >= int(crash_after):
                 raise RuntimeError(f"simulated crash after {n} mutants (INTENT_MUTANT_CRASH_AFTER)")
-            outcome = _in_copy(ctx.root, files, command, PER_MUTANT_TIMEOUT, path, text)
+            outcome = _in_copy(ctx.root, files, command, PER_MUTANT_TIMEOUT, run_shell, path, text)
             result = {"passed": "survived", "failed": "killed"}.get(outcome, "timeout")
             report["mutants"].append({"id": mid, "target": t, "description": desc, "result": result})
     write_report(ctx.work, b.key_of(rel_test), report)

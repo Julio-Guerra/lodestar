@@ -4,7 +4,8 @@ Usage: python3 tests/run.py [-j N] [name ...]
   name: a module (tests.test_intent) or a class (tests.test_intent.TestDone); default: every tests/test_*.py.
   -j N: worker processes (default: one per CPU).
 Exit code 0 only when every test passed."""
-import argparse, concurrent.futures, io, multiprocessing, os, sys, time, traceback, unittest
+import argparse, concurrent.futures, io, multiprocessing, os, sys, threading, time, traceback, unittest
+from multiprocessing.connection import wait
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -63,6 +64,17 @@ def iter_tests(suite):
             yield t
 
 
+def end_with_parent():
+    """Worker start-up: ends this worker as soon as the runner is gone, even killed with SIGKILL. Otherwise it would
+    go on through the queue for nobody (issue #69)."""
+    parent = multiprocessing.parent_process()
+
+    def watch():
+        wait([parent.sentinel])   # returns when the runner's end of the pipe closes
+        os._exit(1)
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def run_class(name):
     """Worker: runs one test class and returns plain data (tracebacks as text) the parent can print."""
     started = time.monotonic()
@@ -85,7 +97,8 @@ def main(argv=None):
     tasks.sort(key=lambda t: -t[1])   # largest classes first, so the last one to finish is a small one
     results = []
     jobs = max(1, min(args.jobs, len(tasks) or 1))
-    with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn")) as pool:
+    with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn"),
+                                                initializer=end_with_parent) as pool:
         futures = {pool.submit(run_class, name): name for name, _ in tasks}
         for f in concurrent.futures.as_completed(futures):
             try:
