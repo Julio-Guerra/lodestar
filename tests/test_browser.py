@@ -1,10 +1,10 @@
-"""Plays the page in a real Chrome (B1 to B16, B18, B20). Tests run side by side, each in its own process with its own Chrome.
+"""Plays the page in a real Chrome (B1 to B16, B18, B20, B21). Tests run side by side, each in its own process with its own Chrome.
 
 Usage: python3 tests/test_browser.py [class or class.test ...]"""
-import concurrent.futures, io, os, pathlib, sys, threading, time, unittest
+import base64, concurrent.futures, io, json, os, pathlib, sys, threading, time, unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import chrome
+sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(pathlib.Path(__file__).resolve().parent.parent)]
+import chrome, preview
 
 TIMES = ["20:00", "20:20", "21:00", "23:12", "02:12", "06:10"]
 COMMANDS = ["/plugin marketplace add Julio-Guerra/lodestar", "/plugin install lodestar@lodestar"]   # test_static checks them against the README
@@ -223,17 +223,20 @@ class Case(unittest.TestCase):
 
     def push(self, page, place, by, done, look=lambda: None):
         """Scroll as a visitor does, with a finger on a touch screen and a wheel elsewhere, until something shows. A script's scroll would also work on a locked page."""
-        source = "touch" if page.js("navigator.maxTouchPoints > 0") else "mouse"
+        finger = page.js("navigator.maxTouchPoints > 0")
         for _ in range(80):
             if page.js(done):
                 return
             x, y = page.js(place)
             if not page.js(f"{y} > 0 && {y} < innerHeight"):
                 break                            # the page itself moved instead
-            page.call("Input.synthesizeScrollGesture", x=x, y=y, yDistance=by, speed=3000, gestureSourceType=source)
+            if finger:
+                page.finger(x, y, by)
+            else:
+                page.call("Input.synthesizeScrollGesture", x=x, y=y, yDistance=by, speed=3000, gestureSourceType="mouse")
             self.rest(page)
             look()
-        self.fail(f"out of reach with a {source} gesture: {done}")
+        self.fail(f"out of reach with a {'finger' if finger else 'wheel'}: {done}")
 
     # Gestures start at the edge of the screen, not over the session: its transcript has a scroll of its own.
     def push_down(self, page, look=lambda: None, x="4"):
@@ -283,7 +286,10 @@ class Case(unittest.TestCase):
             x, y, inside = page.js(f"(() => {{ const r = {button}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.top >= 0 && r.bottom <= innerHeight]; }})()")
             if inside:
                 break
-        page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="touch" if page.js("navigator.maxTouchPoints > 0") else "mouse")
+        if page.js("navigator.maxTouchPoints > 0"):
+            page.finger(x, y)
+        else:
+            page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="mouse")
 
     def wait_for(self, page, label):
         page.until(f"look.buttons().includes({label!r})")
@@ -562,12 +568,13 @@ class Install(Case):
     REFUSE = "Object.defineProperty(navigator, 'clipboard', {value: {writeText: () => Promise.reject(new Error('refused'))}})"
 
     def test_each_button_copies_its_own_command(self):                                                 # B9
-        page = self.page(where="#install", before=self.KEEP)
-        self.assertEqual(page.js("document.querySelectorAll('[data-copy]').length"), 2)
-        for i, command in enumerate(COMMANDS):
-            self.tap(page, i)
-            page.until(f"document.querySelectorAll('[data-copy]')[{i}].textContent === 'Copied'")
-            self.assertEqual(page.js("window.copied"), command)
+        for options in ({}, {"width": 390, "height": 844, "touch": True}):
+            page = self.page(where="#install", before=self.KEEP, **options)
+            self.assertEqual(page.js("document.querySelectorAll('[data-copy]').length"), 2)
+            for i, command in enumerate(COMMANDS):
+                self.tap(page, i)
+                page.until(f"document.querySelectorAll('[data-copy]')[{i}].textContent === 'Copied'")
+                self.assertEqual(page.js("window.copied"), command)
 
     def test_a_refused_clipboard_selects_the_command(self):                                            # B9
         page = self.page(where="#install", before=self.REFUSE)
@@ -1016,22 +1023,32 @@ class Contrast(Case):
         self.crossing(((600, 360), (640, 360), (667, 375), (740, 360), (800, 360), (800, 480), (844, 390), (600, 560), (700, 540), (901, 561), (1440, 700), (1440, 900)), 10, reduced=True)
 
     # The two places where words move in front of something, the star and the dark land, walked four pixels at a time: a fault may last for a few pixels only.
+    # In the night between them, with reduced motion, the words stay in place and the sky only changes from one moment to the next: each moment is measured once.
     def walk(self, *sizes):
         for size in sizes:
             page = self.page(*size, before=FAST, reduced=True)
-            found = page.js("""(async () => {
-              const found = [], dawn = document.getElementById("dawn").offsetTop, end = document.documentElement.scrollHeight - innerHeight, seen = new Set();
-              for (let y = 0; y <= end; y = y >= innerHeight / 2 && y < dawn ? dawn : y + 4) {
-                scrollTo({ top: y, behavior: "instant" });
-                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                const now = look.legible();
-                now.measured.forEach(t => seen.add(t));
-                if (now.faint.length) found.push([y, ...now.faint]);
-              }
-              return [found, seen.size];
-            })()""")
-            self.assertEqual(found[0], [], size)
-            self.assertGreater(found[1], 15, (size, "hardly anything was measured"))
+            faint, seen, y = [], set(), 0
+            while y is not None:                 # 25 places at a time: on a slow machine, Chrome would take more than a minute to answer for the whole way
+                found, texts, y = page.js("""(async y => {
+                  const found = [], dawn = document.getElementById("dawn").offsetTop, end = document.documentElement.scrollHeight - innerHeight, seen = new Set();
+                  for (let places = 0; places < 25 && y <= end; places++, y = y >= innerHeight / 2 && y < dawn ? dawn : y + 4) {
+                    scrollTo({ top: y, behavior: "instant" });
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    const now = look.legible();
+                    now.measured.forEach(t => seen.add(t));
+                    if (now.faint.length) found.push([y, ...now.faint]);
+                  }
+                  return [found, [...seen], y <= end ? y : null];
+                })(%s)""" % y)
+                faint += found
+                seen.update(texts)
+            for i, moment in enumerate(TIMES):
+                page.scroll(page.js(f"look.middle({i})"))
+                now = page.js("look.legible()")
+                self.assertIn(moment, now["measured"], size)
+                faint += now["faint"]
+            self.assertEqual(faint, [], size)
+            self.assertGreater(len(seen), 15, (size, "hardly anything was measured"))
 
     def test_no_word_gets_faint_for_a_few_pixels_on_a_phone(self):                                     # B12, B15
         self.walk((320, 568), (360, 640), (390, 844))
@@ -1089,6 +1106,62 @@ class Contrast(Case):
 
     def test_on_the_shortest_wide_screen(self):                                                        # B15
         self.check(600, 360, 1)
+
+
+class Preview(Case):
+    """What a chat shows beside a shared link. test_static checks the tags that lead to it."""
+    # The average colour of each square of 30 pixels of a picture, by rows of 40 squares.
+    SQUARES = """(async source => { const i = new Image(); i.src = source; await i.decode(); const c = document.createElement("canvas"), g = c.getContext("2d"), out = [];
+      c.width = i.width; c.height = i.height; g.drawImage(i, 0, 0);
+      for (let y = 0; y < i.height; y += 30) for (let x = 0; x < i.width; x += 30) { const d = g.getImageData(x, y, 30, 30).data, sum = [0, 0, 0]; for (let n = 0; n < d.length; n++) if (n % 4 < 3) sum[n % 4] += d[n] / 900; out.push(sum); }
+      return out; })"""
+
+    # How much of the orange shape in a part of an image is the logo of the page's header: what both cover, divided by what either covers.
+    # The logo is laid where it should be, [scale, left, top], or else fitted to the shape: the icon draws it a little bolder.
+    LOGO = """(async (source, [left, top, width, height], place) => { const i = new Image(); i.src = source; await i.decode(); const c = document.createElement("canvas"), g = c.getContext("2d"), logo = document.querySelector("#head svg path");
+      c.width = i.width; c.height = i.height; g.drawImage(i, 0, 0); const d = g.getImageData(left, top, width, height).data, star = [], own = logo.getBBox();
+      for (let n = 0; n < width * height; n++) if (d[4 * n] > 225 && d[4 * n + 1] > 85 && d[4 * n + 1] < 205 && d[4 * n + 2] < 110) star.push([n % width, Math.floor(n / width)]);
+      if (!star.length) return 0;
+      const [l, r, t, b] = [0, 1].flatMap(k => [Math.min(...star.map(p => p[k])), Math.max(...star.map(p => p[k])) + 1]), orange = new Set(star.map(([x, y]) => y * width + x));
+      const at = place ? (x, y) => ({ x: 92 + (left + x - place[1]) / place[0], y: 178 + (top + y - place[2]) / place[0] }) : (x, y) => ({ x: own.x + (x - l) / (r - l) * own.width, y: own.y + (y - t) / (b - t) * own.height });
+      let both = 0, either = 0;
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { const inside = logo.isPointInFill(at(x + 0.5, y + 0.5)), painted = orange.has(y * width + x); both += inside && painted; either += inside || painted; }
+      return both / either; })"""
+
+    def logo(self, page, kind, data, part, place=None):
+        return page.js(f"{self.LOGO}('data:image/{kind};base64,{base64.b64encode(data).decode()}', {part}, {json.dumps(place)})")
+
+    def squares(self, page, kind, data):
+        return page.js(f"{self.SQUARES}('data:image/{kind};base64,{base64.b64encode(data).decode()}')")
+
+    def changed(self, page, one, other, limit=12):
+        """The squares, as (column, row), where two pictures differ by more than what JPEG and a system's own smoothing of letters explain."""
+        one, other = self.squares(page, "jpeg", one), self.squares(page, "jpeg", other)
+        self.assertEqual((len(one), len(other)), (840, 840))
+        return [(n % 40, n // 40) for n, (a, b) in enumerate(zip(one, other)) if max(abs(x - y) for x, y in zip(a, b)) > limit]
+
+    def test_the_picture_shows_the_page_s_logo_name_and_headline(self):                                # B21
+        page, kept = self.page(), (chrome.DOCS / "preview.jpg").read_bytes()
+        self.assertEqual(self.changed(page, kept, preview.picture(self.browser)), [], "the page changed: run python3 preview.py")
+        # Its star is the page's logo: site.js draws the one, the header holds the other.
+        shape = self.logo(page, "jpeg", kept, [preview.LEFT - 100, preview.TOP - 250, 330, 340], [preview.SIZE, preview.LEFT, preview.TOP])
+        self.assertGreater(shape, 0.9, "the star of the sky isn't the header's logo: change it in site.js too")
+        # Its comment holds the words that were drawn: they are the page's.
+        self.assertIn(("Lodestar\n" + page.js("document.querySelector('h1').innerText.replace(/\\s+/g, ' ').trim()")).encode(), kept[:300])
+        # Taking the logo away changes the picture where the logo is, and nowhere else. So does each line of words, and by enough for large, bright letters.
+        for what, columns, rows, limit, least in (({"logo": 0.01}, range(28, 37), range(2, 12), 60, 10), ({"hide": "p"}, range(2, 10), range(2, 4), 30, 12),
+                                                  ({"hide": "h1 > :first-child"}, range(2, 27), range(5, 12), 60, 45), ({"hide": "h1 > :last-child"}, range(2, 27), range(11, 15), 60, 27)):
+            without = preview.picture(self.browser, **what)
+            self.assertEqual([(x, y) for x, y in self.changed(page, kept, without) if x not in columns or y not in rows], [], what)
+            self.assertGreaterEqual(len(self.changed(page, kept, without, limit)), least, what)
+
+    def test_the_icon_is_the_logo(self):                                                               # B21
+        page, kept = self.page(), (chrome.DOCS / "icon.png").read_bytes()
+        self.assertGreater(self.logo(page, "png", kept, [0, 0, 180, 180]), 0.85, "the icon isn't the header's logo: change icon.svg too")
+        kept, drawn = self.squares(page, "png", kept), self.squares(page, "png", preview.icon(self.browser))
+        self.assertLess(max(abs(x - y) for a, b in zip(kept, drawn) for x, y in zip(a, b)), 6, "the logo changed: run python3 preview.py")
+        self.assertGreater(max(red - blue for red, _, blue in kept), 120, "no orange star")
+        self.assertLess(max(kept[0]), 60, "a corner that isn't filled shows white on a phone")
 
 
 def tests_in(name):

@@ -21,9 +21,9 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def serve():
-    """Serve docs/ on a free local port; returns (url, stop)."""
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(DOCS)))
+def serve(docs=DOCS):
+    """Serve docs/, or a copy of it, on a free local port; returns (url, stop)."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(docs)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{server.server_address[1]}/", server.shutdown
 
@@ -190,6 +190,18 @@ class Page:
             if time.time() > limit:
                 raise AssertionError("the picture never settles")
             time.sleep(0.05)
+
+    def finger(self, x, y, by=0):
+        """Put a finger down there, drag it by that many pixels and lift it; without a drag, it's a tap. Input.synthesizeScrollGesture and
+        synthesizeTapGesture only work on macOS: on Linux, Chrome gives their touches to the page and makes no scroll or tap of them."""
+        self.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        steps = math.ceil(abs(by) / 50)          # 3000 pixels a second, at 60 images a second
+        for step in range(1, steps + 1):
+            self.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{"x": x, "y": y + by * step / steps}])
+            time.sleep(1 / 60)
+        if steps:
+            time.sleep(0.1)                      # it stops before it leaves, so the page isn't thrown further
+        self.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
 
     def press(self, key):
         code = {"Tab": 9, "Enter": 13}[key]
