@@ -1105,7 +1105,7 @@ def without_repo_path(text):
 
 def without_site_address(text):
     """Removes the website's address where it is a whole address: another site, a longer name or a path on another host stays."""
-    return re.sub(r"(?:(?<=//)|(?<![A-Za-z0-9_./@-]))" + re.escape(SITE_ADDRESS) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", " ", text,
+    return re.sub(r"(?:(?<=https://)|(?<=http://)|(?<![A-Za-z0-9_./@-]))" + re.escape(SITE_ADDRESS) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", " ", text,
                   flags=re.I)
 
 
@@ -1228,12 +1228,15 @@ class TestOpenSource(unittest.TestCase):
     def test_only_the_site_s_own_address_is_allowed(self):
         host, project = SITE_ADDRESS.split("/")
         self.assertTrue(host.endswith(".github.io") and project == REPO_PATH.split("/")[1], SITE_ADDRESS)
-        for text in (SITE_ADDRESS, SITE_ADDRESS.upper(), f"https://{SITE_ADDRESS}/", f'"https://{SITE_ADDRESS}/preview.jpg"',
+        for text in (SITE_ADDRESS, SITE_ADDRESS.upper(), f"https://{SITE_ADDRESS}/", f"http://{SITE_ADDRESS}", f'"https://{SITE_ADDRESS}/preview.jpg"',
                      f"https://{SITE_ADDRESS}?v=2", f"https://{SITE_ADDRESS}#top", f"See {SITE_ADDRESS}.", f"(`{SITE_ADDRESS}`)"):
             self.assertIsNone(name_found(without_site_address(text)), text)
-        for text in (host, f"https://{host}/", f"https://{host}/other", f"{SITE_ADDRESS}-fork", f"{SITE_ADDRESS}2", f"{SITE_ADDRESS}_x",
-                     f"{SITE_ADDRESS}.example", f"x{SITE_ADDRESS}", f"www.{SITE_ADDRESS}", f"a-{SITE_ADDRESS}", f"other.example/{SITE_ADDRESS}",
-                     f"a@{SITE_ADDRESS}", f"https://{SITE_ADDRESS}/{AUTHOR.split()[0]}", f"{AUTHOR}, https://{SITE_ADDRESS}/"):
+        letters = [chr(c) for c in range(33, 127) if chr(c).isalnum()] + ["_", "-"]
+        near = [near for c in letters for near in (f"{SITE_ADDRESS}{c}", f"{c}{SITE_ADDRESS}", f"{SITE_ADDRESS}.{c}") if not near.endswith((".-", "._"))]   # a longer address
+        near += [c.join(SITE_ADDRESS.split(".", 1)) for c in letters] + [c.join(SITE_ADDRESS.rsplit(".", 1)) for c in letters]      # one that looks like it
+        near += [f"{start}{SITE_ADDRESS}" for start in ("www.", "a@", "other.example/", "other.example//", "https://other.example//", "https://other.example/x//")]   # part of another
+        near += [host, f"https://{host}/", f"https://{host}/other", f"https://{SITE_ADDRESS}/{AUTHOR.split()[0]}", f"{AUTHOR}, https://{SITE_ADDRESS}/"]
+        for text in near:
             self.assertIsNotNone(name_found(without_site_address(text)), text)
         for doc in ("AGENTS.md", "CONTRIBUTING.md"):
             self.assertIn(f"`{SITE_ADDRESS}`", (ROOT / doc).read_text(), f"{doc} allows the site's address")
