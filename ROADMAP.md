@@ -4,7 +4,7 @@ Where Lodestar is heading. The work itself is tracked in [GitHub issues](https:/
 
 ## Where the work is
 
-- [Next release: 0.2.1](https://github.com/Julio-Guerra/lodestar/milestone/1)
+- [Milestone 0.2.1](https://github.com/Julio-Guerra/lodestar/milestone/1)
 - [Bugs](https://github.com/Julio-Guerra/lodestar/issues?q=is%3Aissue+is%3Aopen+label%3Abug)
 - [Features and improvements](https://github.com/Julio-Guerra/lodestar/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement)
 - [Docs](https://github.com/Julio-Guerra/lodestar/issues?q=is%3Aissue+is%3Aopen+label%3Adocumentation)
@@ -16,11 +16,11 @@ Where Lodestar is heading. The work itself is tracked in [GitHub issues](https:/
 
 ## Enforcement you can trust
 
-Lodestar keeps agents on the intent; it doesn't isolate them. It notices changes to what matters (the intent, its approval, the verdict) rather than trying to prevent every one, so new guards come after what helps an intent be well written, followed through and finished, such as flagging impossible promises before it is approved ([#72](https://github.com/Julio-Guerra/lodestar/issues/72)). See the open [bugs](https://github.com/Julio-Guerra/lodestar/issues?q=is%3Aissue+is%3Aopen+label%3Abug) and the [0.2.1 milestone](https://github.com/Julio-Guerra/lodestar/milestone/1).
+Lodestar keeps agents on the intent and notices changes to what matters (the intent, its approval, the verdict); it doesn't isolate them or try to prevent every change. Work that helps an intent be well written, followed through and finished, such as flagging impossible promises before it is approved ([#72](https://github.com/Julio-Guerra/lodestar/issues/72)), comes before new guards; the known gaps are the open [bugs](https://github.com/Julio-Guerra/lodestar/issues?q=is%3Aissue+is%3Aopen+label%3Abug).
 
 ## Measured behaviour flow
 
-The behaviour-first flow is the default. Its next steps are decided from local metrics and real-Claude evals: when the criteria flow goes ([#38](https://github.com/Julio-Guerra/lodestar/issues/38)), where requirements only a paid run can check fit ([#39](https://github.com/Julio-Guerra/lodestar/issues/39)), and the research harness behind those answers ([#40](https://github.com/Julio-Guerra/lodestar/issues/40)). The decisions waiting on the maintainer are the [open questions](https://github.com/Julio-Guerra/lodestar/issues?q=is%3Aissue+is%3Aopen+label%3Aquestion).
+The behaviour-first flow is the default, and its next steps are decided from local metrics and real-Claude evals: when the criteria flow goes ([#38](https://github.com/Julio-Guerra/lodestar/issues/38)), where requirements only a paid run can check fit ([#39](https://github.com/Julio-Guerra/lodestar/issues/39)), and the research harness behind those answers ([#40](https://github.com/Julio-Guerra/lodestar/issues/40)). The decisions waiting on the maintainer are the [open questions](https://github.com/Julio-Guerra/lodestar/issues?q=is%3Aissue+is%3Aopen+label%3Aquestion).
 
 ## Works with other tools
 
