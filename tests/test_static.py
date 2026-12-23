@@ -1,13 +1,14 @@
-"""Checks the site's files without a browser (B9, B13, B16, B17, B18, B19). Standard library only.
+"""Checks the site's files without a browser (B9, B13, B16, B17, B18, B19, B21). Standard library only.
 
 test_browser.py checks what a visitor gets from them: the clipboard (B9), what shows without JavaScript (B13),
-the requests really made (B16) and where "How it works" lands (B18)."""
-import html.parser, os, pathlib, re, shutil, subprocess, sys, tempfile, unittest
+the requests really made (B16), where "How it works" lands (B18) and what the preview picture shows (B21)."""
+import html.parser, os, pathlib, re, shutil, struct, subprocess, sys, tempfile, unittest
 
 SITE = pathlib.Path(__file__).resolve().parent.parent
 DOCS = SITE / "docs"
 BESIDE = SITE.parent if (SITE.parent / ".claude-plugin").is_dir() else None   # the plugin, while the site is built in its repository
 REPOSITORY = "https://github.com/Julio-Guerra/lodestar"
+ADDRESS = "https://{}.github.io/{}/".format(*REPOSITORY.lower().split("/")[-2:])   # where GitHub Pages publishes that repository
 LOADS = {"src", "srcset", "data", "poster", "background", "action", "formaction"}   # attributes that make a page fetch something
 # Any way a workflow could put something on GitHub Pages: an action, a permission, or a push to the branch.
 PUBLISHES = re.compile(r"gh[-_]pages|github[-_]pages|deploy[-_]pages|upload[-_]pages|configure[-_]pages|pages\s*:\s*write|write-all", re.I)
@@ -42,6 +43,21 @@ class Reader(html.parser.HTMLParser):
             self.shown.append(data)
         for name in {a.get("id") for _, a in self.open} - {None}:
             self.texts[name] = self.texts.get(name, "") + data
+
+
+def jpeg(data):
+    """A JPEG's (width, height, comment), from its header."""
+    size, comment, at = None, None, 2
+    assert data[:2] == b"\xff\xd8", "not a JPEG"
+    while data[at + 1] != 0xDA:                                    # up to the image itself
+        kind, length = struct.unpack(">BH", data[at + 1:at + 4])
+        body = data[at + 4:at + 2 + length]
+        if kind in (0xC0, 0xC1, 0xC2):
+            size = struct.unpack(">HH", body[1:5])[::-1]
+        elif kind == 0xFE:
+            comment = body.decode("utf-8")
+        at += 2 + length
+    return (*size, comment)
 
 
 def git(*command):
@@ -95,7 +111,7 @@ class Files(unittest.TestCase):
                 self.assertIn("nojs:hidden", a["class"].split())
 
     def test_loads_nothing_from_elsewhere(self):                                                       # B16
-        self.assertEqual(sorted(self.loaded()), ["fonts/mona-sans.woff2", "icon.svg", "site.js", "style.css"])
+        self.assertEqual(sorted(self.loaded()), ["fonts/mona-sans.woff2", "icon.png", "icon.png", "icon.svg", "site.js", "style.css"])
         self.assertEqual([a for tag, a, _ in self.read.tags if tag in ("base", "iframe", "object", "embed") or "http-equiv" in a or "style" in a], [])
         for address in re.findall(r"url\(\s*[\"']?([^\"')]+)", self.style):
             self.assertTrue(address.startswith(("fonts/", "data:")), address)
@@ -105,7 +121,8 @@ class Files(unittest.TestCase):
                 self.assertFalse(call in code, f"a script of the page uses {call}")
 
     def test_weighs_at_most_500_kb(self):                                                              # B16
-        weight = sum(f.stat().st_size for f in DOCS.rglob("*") if f.is_file() and not f.name.endswith("-OFL.txt"))
+        # The preview picture is for chats: the page only names it (see the test above), so a visit never downloads it.
+        weight = sum(f.stat().st_size for f in DOCS.rglob("*") if f.is_file() and not f.name.endswith("-OFL.txt") and f != DOCS / "preview.jpg")
         self.assertGreater(weight, 100_000)
         self.assertLessEqual(weight, 500 * 1024)
 
@@ -121,6 +138,27 @@ class Files(unittest.TestCase):
                 self.assertTrue((DOCS / address).is_file(), address)
         for font in ("mona-sans", "geist-mono"):
             self.assertIn("SIL Open Font License", (DOCS / "fonts" / f"{font}-OFL.txt").read_text(encoding="utf-8"))
+
+    def test_a_shared_link_has_a_picture_and_an_icon(self):                                            # B21
+        named = [(a.get("property") or a.get("name"), a["content"]) for tag, a, _ in self.read.tags if tag == "meta" and "content" in a]
+        said = dict(named)
+        self.assertEqual(len(said), len(named), "a service would have to choose between two values")
+        title, headline = re.search(r"<title>(.*?)</title>", self.page)[1], " ".join(re.sub(r"<[^>]+>", "", re.search(r"<h1.*?</h1>", self.page, re.S)[0]).split())
+        self.assertEqual((said["og:title"], said["og:description"]), (title, said["description"]))
+        self.assertEqual((said["og:url"], said["og:type"], said["twitter:card"]), (ADDRESS, "website", "summary_large_image"))
+        self.assertEqual(said["og:image"], ADDRESS + "preview.jpg")
+        picture = (DOCS / "preview.jpg").read_bytes()
+        self.assertLessEqual(len(picture), 200 * 1024)
+        # preview.py writes in the picture the headline it drew.
+        self.assertEqual(jpeg(picture), (1200, 630, headline), "the headline changed: run python3 preview.py")
+        self.assertEqual((said["og:image:width"], said["og:image:height"]), ("1200", "630"))
+        self.assertIn("logo", said["og:image:alt"])
+        self.assertIn(headline, said["og:image:alt"])
+        icons = {a["rel"]: a for tag, a, _ in self.read.tags if tag == "link" and a["href"] == "icon.png"}
+        self.assertEqual(sorted(icons), ["apple-touch-icon", "icon"])
+        self.assertEqual((icons["icon"]["type"], icons["icon"]["sizes"]), ("image/png", "180x180"))
+        icon = (DOCS / "icon.png").read_bytes()
+        self.assertEqual((icon[:8], struct.unpack(">II", icon[16:24])), (b"\x89PNG\r\n\x1a\n", (180, 180)))
 
     def test_no_workflow_publishes_the_site(self):                                                     # B17
         theirs = plugin_workflows()

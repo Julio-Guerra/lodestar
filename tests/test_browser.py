@@ -1,10 +1,10 @@
-"""Plays the page in a real Chrome (B1 to B16, B18, B20). Tests run side by side, each in its own process with its own Chrome.
+"""Plays the page in a real Chrome (B1 to B16, B18, B20, B21). Tests run side by side, each in its own process with its own Chrome.
 
 Usage: python3 tests/test_browser.py [class or class.test ...]"""
-import concurrent.futures, io, os, pathlib, sys, threading, time, unittest
+import base64, concurrent.futures, io, os, pathlib, sys, threading, time, unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import chrome
+sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(pathlib.Path(__file__).resolve().parent.parent)]
+import chrome, preview
 
 TIMES = ["20:00", "20:20", "21:00", "23:12", "02:12", "06:10"]
 COMMANDS = ["/plugin marketplace add Julio-Guerra/lodestar", "/plugin install lodestar@lodestar"]   # test_static checks them against the README
@@ -223,17 +223,20 @@ class Case(unittest.TestCase):
 
     def push(self, page, place, by, done, look=lambda: None):
         """Scroll as a visitor does, with a finger on a touch screen and a wheel elsewhere, until something shows. A script's scroll would also work on a locked page."""
-        source = "touch" if page.js("navigator.maxTouchPoints > 0") else "mouse"
+        finger = page.js("navigator.maxTouchPoints > 0")
         for _ in range(80):
             if page.js(done):
                 return
             x, y = page.js(place)
             if not page.js(f"{y} > 0 && {y} < innerHeight"):
                 break                            # the page itself moved instead
-            page.call("Input.synthesizeScrollGesture", x=x, y=y, yDistance=by, speed=3000, gestureSourceType=source)
+            if finger:
+                page.finger(x, y, by)
+            else:
+                page.call("Input.synthesizeScrollGesture", x=x, y=y, yDistance=by, speed=3000, gestureSourceType="mouse")
             self.rest(page)
             look()
-        self.fail(f"out of reach with a {source} gesture: {done}")
+        self.fail(f"out of reach with a {'finger' if finger else 'wheel'}: {done}")
 
     # Gestures start at the edge of the screen, not over the session: its transcript has a scroll of its own.
     def push_down(self, page, look=lambda: None, x="4"):
@@ -283,7 +286,10 @@ class Case(unittest.TestCase):
             x, y, inside = page.js(f"(() => {{ const r = {button}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.top >= 0 && r.bottom <= innerHeight]; }})()")
             if inside:
                 break
-        page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="touch" if page.js("navigator.maxTouchPoints > 0") else "mouse")
+        if page.js("navigator.maxTouchPoints > 0"):
+            page.finger(x, y)
+        else:
+            page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="mouse")
 
     def wait_for(self, page, label):
         page.until(f"look.buttons().includes({label!r})")
@@ -1089,6 +1095,42 @@ class Contrast(Case):
 
     def test_on_the_shortest_wide_screen(self):                                                        # B15
         self.check(600, 360, 1)
+
+
+class Preview(Case):
+    """What a chat shows beside a shared link. test_static checks the tags that lead to it."""
+    # The average colour of each square of 30 pixels of a picture, by rows of 40 squares.
+    SQUARES = """(async source => { const i = new Image(); i.src = source; await i.decode(); const c = document.createElement("canvas"), g = c.getContext("2d"), out = [];
+      c.width = i.width; c.height = i.height; g.drawImage(i, 0, 0);
+      for (let y = 0; y < i.height; y += 30) for (let x = 0; x < i.width; x += 30) { const d = g.getImageData(x, y, 30, 30).data, sum = [0, 0, 0]; for (let n = 0; n < d.length; n++) if (n % 4 < 3) sum[n % 4] += d[n] / 900; out.push(sum); }
+      return out; })"""
+
+    def squares(self, page, kind, data):
+        return page.js(f"{self.SQUARES}('data:image/{kind};base64,{base64.b64encode(data).decode()}')")
+
+    def changed(self, page, one, other, limit=12):
+        """The squares, as (column, row), where two pictures differ by more than what JPEG and a system's own smoothing of letters explain."""
+        pairs = zip(self.squares(page, "jpeg", one), self.squares(page, "jpeg", other))
+        return [(n % 40, n // 40) for n, (a, b) in enumerate(pairs) if max(abs(x - y) for x, y in zip(a, b)) > limit]
+
+    def test_the_picture_shows_the_page_s_logo_name_and_headline(self):                                # B21
+        page, kept = self.page(), (chrome.DOCS / "preview.jpg").read_bytes()
+        self.assertEqual(self.changed(page, kept, preview.picture(self.browser)), [], "the page changed: run python3 preview.py")
+        # The comparison finds the logo when it's missing, and each of the words, at their place.
+        logo = self.changed(page, kept, preview.picture(self.browser, logo=0.01))
+        self.assertGreater(len(logo), 15)
+        self.assertTrue(all(28 <= x <= 36 and 2 <= y <= 11 for x, y in logo), logo)
+        for hidden, rows in (("p", range(2, 4)), ("h1", range(5, 15))):
+            words = self.changed(page, kept, preview.picture(self.browser, hide=hidden))
+            self.assertGreater(len(words), 6, hidden)
+            self.assertTrue(all(2 <= x <= 26 and y in rows for x, y in words), (hidden, words))
+
+    def test_the_icon_is_the_logo(self):                                                               # B21
+        page, kept = self.page(), (chrome.DOCS / "icon.png").read_bytes()
+        kept, drawn = self.squares(page, "png", kept), self.squares(page, "png", preview.icon(self.browser))
+        self.assertLess(max(abs(x - y) for a, b in zip(kept, drawn) for x, y in zip(a, b)), 6, "the logo changed: run python3 preview.py")
+        self.assertGreater(max(red - blue for red, _, blue in kept), 120, "no orange star")
+        self.assertLess(max(kept[0]), 60, "a corner that isn't filled shows white on a phone")
 
 
 def tests_in(name):
