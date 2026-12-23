@@ -232,10 +232,11 @@ def write_report(work, key, report):
     return path
 
 
-def run_mutants(ctx, rel_test, b, run_shell):
+def run_mutants(ctx, rel_test, b, run_shell, progress=None):
     """Mutation report for one mapped test file, or None when it claims no critical behaviour with a Python target
     (nothing to mutate, no report written). `b` is the behaviours module, `run_shell` the function of intent.py that
-    runs a command. The report is deterministic (no time stamp, the targets' source fingerprints included), so
+    runs a command, `progress` one that shows a line before each mutant. The report is deterministic (no time stamp,
+    the targets' source fingerprints included), so
     rerunning on unchanged code gives the same bytes and keeps the reviews sealed against it. Raises MutantsError
     when it can't run."""
     tmap, why = b.load_map(ctx.work)
@@ -278,6 +279,8 @@ def run_mutants(ctx, rel_test, b, run_shell):
         for n, (t, path, mid, desc, text) in enumerate(planned):
             if crash_after and n >= int(crash_after):
                 raise RuntimeError(f"simulated crash after {n} mutants (INTENT_MUTANT_CRASH_AFTER)")
+            if progress:
+                progress(f"[Intent mode] mutant {n + 1} of {len(planned)}: {mid} {desc}")
             outcome = _in_copy(ctx.root, files, command, PER_MUTANT_TIMEOUT, run_shell, path, text)
             result = {"passed": "survived", "failed": "killed"}.get(outcome, "timeout")
             report["mutants"].append({"id": mid, "target": t, "description": desc, "result": result})

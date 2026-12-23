@@ -6,7 +6,7 @@ Thanks for helping. Lodestar is small on purpose: python3 (3.9 or later) and git
 
 ```bash
 git clone <repo-url> && cd lodestar
-python3 tests/run.py       # the full suite, test classes in parallel (-j N to set the workers)
+python3 tests/run.py       # the full suite, test classes in parallel (-j N to set the workers, --failfast to stop at the first failure)
 claude --plugin-dir .      # try your changes in a real session without installing anything
 ```
 

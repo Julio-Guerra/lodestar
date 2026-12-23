@@ -2,7 +2,7 @@
 description: Closes the branch's task. First run - checks compliance and proposes what to keep. Once the task is marked done, the next run deletes the working files.
 allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close:*)
 ---
-Close attempt (run when this command was typed): !`python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close --yes --if-finished`
+Close attempt (run when this command was typed): !`python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close --yes --if-finished --dir "${CLAUDE_PROJECT_DIR}"`
 
 The output above ends with (or, when the folder was deleted, shows just before "Working folder deleted") this task's insights digest: a short readable part, then the line `--- insights json ---` and a JSON block. Relay that digest to me unchanged, in a code block, and suggest that I paste it to the Lodestar maintainer or keep it in the PR description. Once the folder is deleted, this copy is the only one left.
 

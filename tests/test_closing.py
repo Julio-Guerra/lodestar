@@ -306,7 +306,7 @@ class TestBranchAdvice(unittest.TestCase):
 
 # ---------------------------------------------------------------- /lodestar:close in two runs
 CLOSE_MD = ROOT / "commands" / "close.md"
-INLINE = '!`python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close --yes --if-finished`'
+INLINE = '!`python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close --yes --if-finished --dir "${CLAUDE_PROJECT_DIR}"`'
 ALLOWED = 'allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py" close:*)'
 
 
@@ -553,6 +553,141 @@ class TestAppWorktreeHint(unittest.TestCase):
         res = if_finished(r.path)
         self.assertIn("Not closed", res.stdout)
         self.assertNotIn("archiv", res.stdout.lower())
+
+
+class TestCloseFindsTheProject(unittest.TestCase):
+    """The inline line runs in the shell's current folder, which moves after a `cd`; --dir names the project folder.
+    In a desktop-app worktree session that is the main checkout, so it can't simply be obeyed (B4, B5, B6)."""
+
+    def close_from(self, folder, project):
+        res = if_finished(folder, "--dir", str(project))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return res.stdout
+
+    def done(self, path, name="main", verify="true"):
+        return task(path, name, status="done", evaluate=True, verify=verify)
+
+    def repo(self):
+        """Its `.claude/worktrees/` is git-ignored: a worktree there would else be uncommitted work, which alone
+        makes close refuse."""
+        r = Repo()
+        (r.path / ".gitignore").write_text(".claude/worktrees/\n")
+        commit_all(r)
+        return r
+
+    def elsewhere(self):
+        """The shell's folder outside the project: another repository with its own finished task, then no repository."""
+        other = self.other = Repo()   # kept on self: its temporary folder goes when the object does
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return (("another repository", other.path, self.done(other.path)), ("no repository", Path(tmp.name), None))
+
+    def test_same_repository_acts_on_the_checkout_the_shell_is_in(self):
+        """B4."""
+        r = self.repo()
+        wt = app_worktree(self, r)
+        mains, worktrees = self.done(r.path), self.done(wt, "task")
+        (wt / "sub").mkdir()
+        self.assertIn("Working folder deleted", self.close_from(wt / "sub", r.path))
+        self.assertTrue(mains.is_dir())
+        self.assertFalse(worktrees.exists())
+        (r.path / "sub").mkdir()
+        self.assertIn("Working folder deleted", self.close_from(r.path / "sub", r.path))
+        self.assertFalse(mains.exists())
+
+    def test_same_repository_when_neither_folder_holds_the_other(self):
+        """B4: what counts is the repository, not where the folders are; and the project never wins over the shell."""
+        for shell_in in ("worktree", "main checkout"):
+            with self.subTest(shell_in):
+                r = Repo()
+                wt = app_worktree(self, r, inside=False)
+                mains, worktrees = self.done(r.path), self.done(wt, "task")
+                here, project, mine, others = ((wt, r.path, worktrees, mains) if shell_in == "worktree"
+                                               else (r.path, wt, mains, worktrees))
+                self.assertIn("Working folder deleted", self.close_from(here, project))
+                self.assertFalse(mine.exists())
+                self.assertTrue(others.is_dir())
+
+    def test_elsewhere_acts_on_the_project(self):
+        """B5: from another repository, whose own finished task stays, and from a folder in no repository. A worktree
+        made by hand, or a folder left in `.claude/worktrees/`, isn't a desktop-app worktree."""
+        def leftover(r):
+            (r.path / ".claude" / "worktrees" / "old").mkdir(parents=True)
+        for name, prepare in (("alone", lambda r: None), ("leftover folder", leftover),
+                              ("worktree made by hand", lambda r: app_worktree(self, r, inside=False))):
+            for where, here, others in self.elsewhere():
+                with self.subTest(project=name, shell=where):
+                    r = self.repo()
+                    prepare(r)
+                    mine = self.done(r.path)
+                    out = self.close_from(here, r.path)
+                    self.assertIn("Working folder deleted", out)
+                    self.assertIn(f"Project folder: {r.path.resolve()}", out)
+                    self.assertFalse(mine.exists())
+                    self.assertTrue(others is None or others.is_dir())
+
+    def test_elsewhere_with_a_worktree_as_the_project(self):
+        """B5: a session started in the worktree itself names it, so nothing is in doubt."""
+        r, other = Repo(), Repo()
+        wt = app_worktree(self, r)
+        mains, worktrees = self.done(r.path), self.done(wt, "task")
+        self.assertIn("Working folder deleted", self.close_from(other.path, wt))
+        self.assertTrue(mains.is_dir())
+        self.assertFalse(worktrees.exists())
+
+    def test_elsewhere_with_app_worktrees_closes_nothing(self):
+        """B6: each task could be closed, so only this rule keeps it."""
+        for where, here, others in self.elsewhere():
+            with self.subTest(shell=where):
+                r = self.repo()
+                wt = app_worktree(self, r)
+                verify, runs = counting(self)
+                folders = [self.done(r.path, verify=verify), self.done(wt, "task", verify=verify)]
+                if others:
+                    folders.append(others)
+                out = self.close_from(here, r.path)
+                self.assertIn("Not closed", out)
+                self.assertNotIn("Working folder deleted", out)
+                self.assertRegex(out, r"[Gg]o back to .*type /lodestar:close again")
+                self.assertTrue(all(f.is_dir() for f in folders))
+                res, out = close(here, "--dir", str(r.path))   # without --if-finished: a refusal, as usual
+                self.assertEqual(res.returncode, 1, out)
+                self.assertTrue(all(f.is_dir() for f in folders))
+                self.assertEqual(runs(), 0)
+                self.assertIn("Working folder deleted", self.close_from(r.path, r.path))   # back there, it closes
+
+    def test_a_worktree_without_a_task_counts_too(self):
+        """B6: the session may belong to a worktree where nothing was started yet."""
+        r = self.repo()
+        app_worktree(self, r)
+        mains = self.done(r.path)
+        for where, here, _ in self.elsewhere():
+            with self.subTest(shell=where):
+                self.assertIn("Not closed", self.close_from(here, r.path))
+                self.assertTrue(mains.is_dir())
+
+    def test_elsewhere_when_lodestar_does_not_run_in_the_project(self):
+        """B5: switched off there, or no repository there: nothing to close, and the other repository's task stays."""
+        for project in ("switched off", "no repository"):
+            with self.subTest(project):
+                r = self.repo()
+                mine = self.done(r.path)
+                (r.path / ".claude" / "work" / "OFF").write_text("")
+                (_, here, others), (_, plain, _) = self.elsewhere()
+                out = self.close_from(here, r.path if project == "switched off" else plain)
+                self.assertIn("inactive", out)
+                self.assertNotIn("Working folder deleted", out)
+                self.assertTrue(others.is_dir())
+                self.assertTrue(mine.is_dir())
+
+    def test_a_folder_that_names_nothing_is_ignored(self):
+        """An older Claude Code that doesn't substitute the variable: the shell's folder, as before."""
+        for value in ("", "/nowhere/at/all"):
+            with self.subTest(value):
+                r = Repo()
+                work = self.done(r.path)
+                self.assertIn("Working folder deleted", self.close_from(r.path, value))
+                self.assertFalse(work.exists())
 
 
 class TestAppWorktreeAdvice(unittest.TestCase):
