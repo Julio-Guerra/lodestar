@@ -1910,10 +1910,51 @@ def hook_prompt(ctx, data):
         own.write_text("{}")
     # ...but needs-human stays until the session acts on the answer (its next change, see note_change):
     # a question-and-answer turn must not be blocked by Stop.
+    first = f"first update {intent_files(ctx)} (the human will approve) before coding. "
+    if reviewed_in_doc(ctx):
+        files = intent_files(ctx)
+        alone = "only criteria.json changes, " if files.endswith("criteria.json") else ""
+        first = (f"first propose the change in the doc named on INTENT.md's `Doc:` line (wording as suggestions, "
+                 f"questions as comments, after Example Mapping when it adds or rewrites a behaviour: METHOD.md rule "
+                 f"15). Once the human says the review is done, update {files} (the human will "
+                 f"approve) before coding. Update the file directly when the human gives the exact words, asks to "
+                 f"skip the doc or only marks the task done, or when {alone}there is no docs tool or its call fails. ")
     say(f"[Intent mode] Branch \"{ctx.branch}\", intent: {state_summary(ctx)}. "
-        f"If this message adds, removes or changes a requirement, first update "
-        f"{intent_files(ctx)} (the human will approve) before coding. "
+        f"If this message adds, removes or changes a requirement, {first}"
         f"Otherwise, keep working from the version in force.")
+
+
+# One https link and nothing else. The value is only tested, never repeated to Claude: any text can stand there.
+DOC_LINE = re.compile(r"^Doc:[ \t]*(.*?)[ \t]*$", re.I)
+DOC_LINK = re.compile(r"https://[\w.-]+(?::\d+)?(?:[/?#][\w./?#=&%~+:@,;!$*-]*)?", re.ASCII)
+
+
+def doc_line(text):
+    """True when INTENT.md's header (before the first `##`, outside code fences) has one `Doc:` line, holding a link."""
+    found, fence = [], None
+    for line in text.split("\n"):
+        mark = line.lstrip()[:3]
+        if mark in ("```", "~~~") and fence in (None, mark):
+            fence = None if fence else mark
+        elif not fence:
+            if line.startswith("##"):
+                break
+            m = DOC_LINE.match(line)
+            if m:
+                found.append(m.group(1))
+    return len(found) == 1 and bool(DOC_LINK.fullmatch(found[0]))
+
+
+def reviewed_in_doc(ctx):
+    """Whether this task's changes are reviewed in a doc before INTENT.md (METHOD.md rule 15): an active medium or
+    large task whose INTENT.md names one. Only the reminder's wording depends on it, so any failure is a no."""
+    try:
+        if not doc_line(ctx.intent.read_text()):
+            return False
+        task = ctx.load_criteria()
+        return is_large(task) and str(task.get("status", "active")).lower() != "done"
+    except Exception:
+        return False
 
 
 def intent_files(ctx):
