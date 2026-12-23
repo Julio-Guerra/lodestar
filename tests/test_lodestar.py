@@ -2,6 +2,7 @@
 Run: python3 -m unittest -v tests.test_lodestar"""
 import json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path   # shutil/tempfile/Path: TestMigration and TestRunsOnce
+from unittest import mock
 from tests.test_intent import ROOT, SCRIPT, Repo, run
 
 A, B = {"session_id": "session-A"}, {"session_id": "session-B"}
@@ -1233,11 +1234,15 @@ class TestOpenSource(unittest.TestCase):
         for link in (SITE_ADDRESS, SITE_ADDRESS.upper(), "https://" + SITE_ADDRESS, "http://" + SITE_ADDRESS):
             for text in (link, link + "/", link + "/preview.jpg", link + "?v=2", link + "#top", f"See {link}.", f"[site]: {link}/\n", f"({link}),"):
                 self.assertFalse(kept(text), text)
+            for space in " \t\n":
+                for text in (f"See{space}{link}{space}for more.", f"See {link},{space}then more.", f"See {link}...{space}more."):
+                    self.assertFalse(kept(text), text)
             # Every character of a keyboard, stuck to it: only quotes, brackets and what ends a sentence or starts a path may be.
             for c in map(chr, range(33, 127)):
                 self.assertEqual(kept(c + link), c not in "\"'`(<[*>", c + link)
                 self.assertEqual(kept(link + c), c not in "\"'`)<]*>/?#.,;:!", link + c)
-                self.assertEqual(kept(link + c + "x"), c not in "\"'`)<]*>/?#", link + c + "x")
+                for more in ("x", "2", "_x", "-x"):
+                    self.assertEqual(kept(link + c + more), c not in "\"'`)<]*>/?#", link + c + more)
             for around in ("other.example/", "other.example//", "https://other.example//", "https://other.example/?u=", "www.", "a@", "ftp://"):
                 self.assertTrue(kept(around + link), around + link)
             for name in AUTHOR.split():
@@ -1247,6 +1252,16 @@ class TestOpenSource(unittest.TestCase):
             self.assertTrue(kept(near), near)
         for doc in ("AGENTS.md", "CONTRIBUTING.md"):
             self.assertIn(f"`{SITE_ADDRESS}`", (ROOT / doc).read_text(), f"{doc} allows the site's address")
+
+    def test_a_file_with_the_site_s_address_is_still_checked(self):   # B22
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(globals(), ROOT=Path(folder), published_files=lambda: ["page.html"]):
+            page = Path(folder, "page.html")
+            page.write_text(f"See https://{SITE_ADDRESS}/ and {REPO_PATH}.\n")
+            self.test_no_personal_traces()
+            for more in (AUTHOR, SITE_ADDRESS.split("/")[0], SITE_ADDRESS + "-fork"):
+                page.write_text(f"See https://{SITE_ADDRESS}/ and {REPO_PATH}, {more}.\n")
+                with self.assertRaises(AssertionError, msg=more):
+                    self.test_no_personal_traces()
 
     def test_install_command_names_the_real_repository(self):
         self.assertIn(f"/plugin marketplace add {REPO_PATH}\n", (ROOT / "README.md").read_text())
