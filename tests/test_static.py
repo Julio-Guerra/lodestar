@@ -140,19 +140,23 @@ class Files(unittest.TestCase):
             self.assertIn("SIL Open Font License", (DOCS / "fonts" / f"{font}-OFL.txt").read_text(encoding="utf-8"))
 
     def test_a_shared_link_has_a_picture_and_an_icon(self):                                            # B21
-        named = [(a.get("property") or a.get("name"), a["content"]) for tag, a, _ in self.read.tags if tag == "meta" and "content" in a]
+        # Open Graph tags are read from `property`, the others from `name`, and nothing is read from a <template>.
+        named = [(a.get("property" if "og:" in str(a) else "name"), a["content"]) for tag, a, template in self.read.tags if tag == "meta" and "content" in a and not template]
+        named = [(name, content) for name, content in named if name]
         said = dict(named)
         self.assertEqual(len(said), len(named), "a service would have to choose between two values")
         title, headline = re.search(r"<title>(.*?)</title>", self.page)[1], " ".join(re.sub(r"<[^>]+>", "", re.search(r"<h1.*?</h1>", self.page, re.S)[0]).split())
         self.assertEqual((said["og:title"], said["og:description"]), (title, said["description"]))
+        self.assertIn("Lodestar", title)
+        self.assertIn("Claude Code plugin", said["description"])
         self.assertEqual((said["og:url"], said["og:type"], said["twitter:card"]), (ADDRESS, "website", "summary_large_image"))
         self.assertEqual(said["og:image"], ADDRESS + "preview.jpg")
         picture = (DOCS / "preview.jpg").read_bytes()
         self.assertLessEqual(len(picture), 200 * 1024)
-        # preview.py writes in the picture the headline it drew.
-        self.assertEqual(jpeg(picture), (1200, 630, headline), "the headline changed: run python3 preview.py")
+        # preview.py notes in the picture the words it drew.
+        self.assertEqual(jpeg(picture), (1200, 630, "Lodestar\n" + headline), "the headline changed: run python3 preview.py")
         self.assertEqual((said["og:image:width"], said["og:image:height"]), ("1200", "630"))
-        self.assertIn("logo", said["og:image:alt"])
+        self.assertIn("Lodestar logo", said["og:image:alt"])
         self.assertIn(headline, said["og:image:alt"])
         icons = {a["rel"]: a for tag, a, _ in self.read.tags if tag == "link" and a["href"] == "icon.png"}
         self.assertEqual(sorted(icons), ["apple-touch-icon", "icon"])

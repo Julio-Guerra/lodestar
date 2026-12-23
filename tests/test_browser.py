@@ -568,12 +568,13 @@ class Install(Case):
     REFUSE = "Object.defineProperty(navigator, 'clipboard', {value: {writeText: () => Promise.reject(new Error('refused'))}})"
 
     def test_each_button_copies_its_own_command(self):                                                 # B9
-        page = self.page(where="#install", before=self.KEEP)
-        self.assertEqual(page.js("document.querySelectorAll('[data-copy]').length"), 2)
-        for i, command in enumerate(COMMANDS):
-            self.tap(page, i)
-            page.until(f"document.querySelectorAll('[data-copy]')[{i}].textContent === 'Copied'")
-            self.assertEqual(page.js("window.copied"), command)
+        for options in ({}, {"width": 390, "height": 844, "touch": True}):
+            page = self.page(where="#install", before=self.KEEP, **options)
+            self.assertEqual(page.js("document.querySelectorAll('[data-copy]').length"), 2)
+            for i, command in enumerate(COMMANDS):
+                self.tap(page, i)
+                page.until(f"document.querySelectorAll('[data-copy]')[{i}].textContent === 'Copied'")
+                self.assertEqual(page.js("window.copied"), command)
 
     def test_a_refused_clipboard_selects_the_command(self):                                            # B9
         page = self.page(where="#install", before=self.REFUSE)
@@ -1116,14 +1117,14 @@ class Preview(Case):
     def test_the_picture_shows_the_page_s_logo_name_and_headline(self):                                # B21
         page, kept = self.page(), (chrome.DOCS / "preview.jpg").read_bytes()
         self.assertEqual(self.changed(page, kept, preview.picture(self.browser)), [], "the page changed: run python3 preview.py")
-        # The comparison finds the logo when it's missing, and each of the words, at their place.
-        logo = self.changed(page, kept, preview.picture(self.browser, logo=0.01))
-        self.assertGreater(len(logo), 15)
-        self.assertTrue(all(28 <= x <= 36 and 2 <= y <= 11 for x, y in logo), logo)
-        for hidden, rows in (("p", range(2, 4)), ("h1", range(5, 15))):
-            words = self.changed(page, kept, preview.picture(self.browser, hide=hidden))
-            self.assertGreater(len(words), 6, hidden)
-            self.assertTrue(all(2 <= x <= 26 and y in rows for x, y in words), (hidden, words))
+        # Its comment holds the words that were drawn: they are the page's.
+        self.assertIn(("Lodestar\n" + page.js("document.querySelector('h1').innerText.replace(/\\s+/g, ' ').trim()")).encode(), kept[:300])
+        # Taking the logo away changes the picture where the logo is, and nowhere else. So does each line of words, and by enough for large, bright letters.
+        for what, columns, rows, limit, least in (({"logo": 0.01}, range(28, 37), range(2, 12), 60, 10), ({"hide": "p"}, range(2, 10), range(2, 4), 30, 12),
+                                                  ({"hide": "h1 > :first-child"}, range(2, 27), range(5, 12), 60, 45), ({"hide": "h1 > :last-child"}, range(2, 27), range(11, 15), 60, 27)):
+            without = preview.picture(self.browser, **what)
+            self.assertEqual([(x, y) for x, y in self.changed(page, kept, without) if x not in columns or y not in rows], [], what)
+            self.assertGreaterEqual(len(self.changed(page, kept, without, limit)), least, what)
 
     def test_the_icon_is_the_logo(self):                                                               # B21
         page, kept = self.page(), (chrome.DOCS / "icon.png").read_bytes()

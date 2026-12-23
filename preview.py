@@ -12,17 +12,18 @@ DOCS, WIDTH, HEIGHT = HERE / "docs", 1200, 630
 # In the copy of site.js used here: a way in to its drawing, and stars as bright as in the night though the sky is still the evening's.
 CHANGES = [("/* p: the night so far", "window.inside = code => eval(code);\n/* p: the night so far"), ("0.28 * (1 - smooth(0, 0.1, p))", "0.75")]
 WORDS = """(() => {
-  const title = document.querySelector("h1").cloneNode(true), name = document.createElement("p"), box = document.createElement("div");
+  const title = document.querySelector("h1").cloneNode(true), name = document.createElement("p"), box = document.createElement("div"), text = e => e.innerText.replace(/\\s+/g, " ").trim();
+  name.textContent = text(document.querySelector("#head a"));
   for (const id of ["head", "hero"]) document.getElementById(id).style.display = "none";
-  name.textContent = "Lodestar"; name.style = "font-size: 46px; font-weight: 650; font-stretch: 110%; line-height: 1; margin-bottom: 44px";
+  name.style = "font-size: 46px; font-weight: 650; font-stretch: 110%; line-height: 1; margin-bottom: 44px";
   title.style = "font-size: 94px; font-weight: 700; font-stretch: 112%; line-height: 1.04; letter-spacing: -0.035em; max-width: 760px; text-wrap: wrap";
   box.style = "position: fixed; inset: 0; z-index: 50; padding: 62px 64px; color: #fff"; box.append(name, title); document.body.append(box);
-  return title.textContent.replace(/\\s+/g, " ").trim();
+  return text(name) + "\\n" + text(title);
 })()"""
 
 
 def picture(browser, logo=1.7, hide=None):
-    """The preview as a JPEG, its comment being the headline it shows. The tests change the star's size, or hide the name (p) or the headline (h1)."""
+    """The preview as a JPEG, its comment being the words written on it: the name, then the headline. The tests change the star's size, or hide some of the words."""
     with tempfile.TemporaryDirectory(prefix="lodestar-preview-") as folder:
         copy = pathlib.Path(folder, "docs")
         shutil.copytree(DOCS, copy)
@@ -36,7 +37,7 @@ def picture(browser, logo=1.7, hide=None):
         try:
             page = browser.open(url, width=WIDTH, height=HEIGHT)
             page.settle()
-            headline = page.js(WORDS)
+            words = page.js(WORDS)
             page.js(f"inside('size = {logo}; poleX = 905; poleY = 300; wordsRight = 700; reach = 900; pole = 1; draw(0, 0, 1.6, 0)'); 1")
             if hide:
                 page.js(f"document.querySelector('body > div:last-child > {hide}').style.visibility = 'hidden'; 1")
@@ -45,7 +46,7 @@ def picture(browser, logo=1.7, hide=None):
             page.close()
         finally:
             stop()
-    comment = headline.encode("utf-8")
+    comment = words.encode("utf-8")
     return image[:2] + b"\xff\xfe" + struct.pack(">H", len(comment) + 2) + comment + image[2:]
 
 
