@@ -70,6 +70,14 @@ PRs are squash-merged, so the PR title becomes the commit on `dev`, and release-
 
 There is no changelog file (it conflicted on every merge): the PR title and description say what changed and why, and the release notes are built from the titles.
 
+## Website
+
+The site the README links to lives on its own branch, `gh-pages`, apart from `dev` and `main`, so installing the plugin doesn't copy it. GitHub Pages publishes that branch's `docs/` folder: what reaches the branch is online about a minute later, without waiting for a release.
+
+- Branch from `gh-pages` and open your PR against it (`gh pr create --base gh-pages`). It shares no history with `dev` and `main`: never merge one into the other.
+- Describe released features only: a visitor installs from `main`.
+- The publishing hygiene above applies there too, but no test checks it on that branch: review your diff for it. The README on that branch says how to preview, build and test the site.
+
 ## Releases
 
 `main` is the release branch: the marketplace's plugin source is `./`, so everything on `main` reaches users. Claude Code files an installed plugin under `version` in `.claude-plugin/plugin.json`, so a change that keeps it never reaches installed users (`claude plugin update` answers "already at the latest version"), while new installs would get it under the old version. Every change that reaches `main` therefore raises the version: CI fails a push or PR to `main` that doesn't (`.github/scripts/check_version_bump.py`).
@@ -87,6 +95,7 @@ One-time setup on GitHub (the maintainer):
 - Create `dev` from `main`, and keep `main` the default branch: `/plugin marketplace add` clones the default branch.
 - Allow squash merging only, and set the default squash commit message to "Pull request title": otherwise a one-commit PR lands under its commit's message instead of its checked title, and release-please may skip it.
 - In Settings → Actions → General, turn on "Allow GitHub Actions to create and approve pull requests": release-please can't open its release PR otherwise. `release.yml` declares its own permissions, so the default workflow permissions can stay read-only. Let the release workflow push to `main` (no protection rule that blocks it).
+- In Settings → Pages, deploy from the `gh-pages` branch, `/docs` folder.
 - Add a `RELEASE_TOKEN` secret: a fine-grained token on this repository with contents, pull requests and workflows write. Without it, the workflow falls back to the default token, with two limits:
   - a PR opened with the default token triggers no workflow, so CI doesn't run on release PRs;
   - GitHub refuses a default-token push that brings changes to `.github/workflows/`, so a release that changes a workflow fails to move `main`. The release is still tagged: move `main` yourself with `git push origin vX.Y.Z:main`.
