@@ -1026,19 +1026,23 @@ class Contrast(Case):
     def walk(self, *sizes):
         for size in sizes:
             page = self.page(*size, before=FAST, reduced=True)
-            found = page.js("""(async () => {
-              const found = [], dawn = document.getElementById("dawn").offsetTop, end = document.documentElement.scrollHeight - innerHeight, seen = new Set();
-              for (let y = 0; y <= end; y = y >= innerHeight / 2 && y < dawn ? dawn : y + 4) {
-                scrollTo({ top: y, behavior: "instant" });
-                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                const now = look.legible();
-                now.measured.forEach(t => seen.add(t));
-                if (now.faint.length) found.push([y, ...now.faint]);
-              }
-              return [found, seen.size];
-            })()""")
-            self.assertEqual(found[0], [], size)
-            self.assertGreater(found[1], 15, (size, "hardly anything was measured"))
+            faint, seen, y = [], set(), 0
+            while y is not None:                 # 25 places at a time: on a slow machine, Chrome would take more than a minute to answer for the whole way
+                found, texts, y = page.js("""(async y => {
+                  const found = [], dawn = document.getElementById("dawn").offsetTop, end = document.documentElement.scrollHeight - innerHeight, seen = new Set();
+                  for (let places = 0; places < 25 && y <= end; places++, y = y >= innerHeight / 2 && y < dawn ? dawn : y + 4) {
+                    scrollTo({ top: y, behavior: "instant" });
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    const now = look.legible();
+                    now.measured.forEach(t => seen.add(t));
+                    if (now.faint.length) found.push([y, ...now.faint]);
+                  }
+                  return [found, [...seen], y <= end ? y : null];
+                })(%s)""" % y)
+                faint += found
+                seen.update(texts)
+            self.assertEqual(faint, [], size)
+            self.assertGreater(len(seen), 15, (size, "hardly anything was measured"))
 
     def test_no_word_gets_faint_for_a_few_pixels_on_a_phone(self):                                     # B12, B15
         self.walk((320, 568), (360, 640), (390, 844))

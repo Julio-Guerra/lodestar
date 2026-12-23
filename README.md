@@ -20,7 +20,7 @@ python3 -m http.server --directory docs   # see it at http://localhost:8000
 python3 build.py                          # after a change of classes or of src/style.css
 python3 preview.py                        # after a change of the headline, the logo, the sky or the font
 python3 tests/test_static.py              # the files
-python3 tests/test_browser.py             # plays the page in Chrome: about 8 minutes on a recent Mac, 25 on GitHub
+python3 tests/test_browser.py             # plays the page in Chrome: about 8 minutes on a recent Mac, half an hour on GitHub
 ```
 
 You need Python 3.9 or later, and Google Chrome for `preview.py` and the last one. `build.py` downloads Tailwind's own program once (about 80 MB, checked against a pinned checksum) to `~/.cache/lodestar-site`.
