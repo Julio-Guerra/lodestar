@@ -125,12 +125,31 @@ class BRepo(Repo):
                     assert self.review(rel, m) != "deny", (rel, m)
 
 
+def previous_version(r):
+    """Turns the task's records into what the version before the integrity manifest left behind: no manifest, and
+    each seal holding the fingerprint of the file it vouches for."""
+    import hashlib
+
+    def sha(name):
+        return hashlib.sha256((r.work / name).read_bytes()).hexdigest()
+    for seal, name, field in ((".eval-seal", "eval.md", "eval"), (".mapping-seal", "mapping.md", "mapping")):
+        if (r.work / seal).exists():
+            (r.work / seal).write_text(json.dumps(dict(json.loads((r.work / seal).read_text()), **{field: sha(name)})))
+    seals = r.work / ".review-seals.json"
+    if seals.exists():
+        seals.write_text(json.dumps({key: dict(seal, review=sha(f"reviews/{key}.md"))
+                                     for key, seal in json.loads(seals.read_text()).items()}))
+    (r.work / ".integrity.json").unlink()
+
+
 def drop_snapshot(r):
-    """Removes the test snapshot from the approval record: a task approved before Lodestar took one."""
+    """Removes the test snapshot from the approval record: a task approved before Lodestar took one (so before the
+    integrity manifest too)."""
     lock = r.work / ".lock.json"
     data = json.loads(lock.read_text())
     data.pop("tests_start", None)
     lock.write_text(json.dumps(data))
+    previous_version(r)
 
 
 def critical_ids(intent):
@@ -499,7 +518,9 @@ class ExampleMapping(unittest.TestCase):
         self.assertEqual(seal["behaviours"], {
             "B1": sha("Given two numbers, when they are added, then their sum is returned"),
             "B2": sha("Given a negative number, when it is added, then the sign is kept")})
-        self.assertEqual(seal["mapping"], sha(self.MAPPING))
+        manifest = json.loads((r.work / ".integrity.json").read_text())   # what vouches for the mapping's own text
+        self.assertEqual(manifest["mapping.md"], sha(self.MAPPING))
+        self.assertEqual(manifest[".mapping-seal"], sha((r.work / ".mapping-seal").read_text()))
 
     def test_seal_is_kit_only(self):
         r = BRepo()
@@ -508,9 +529,21 @@ class ExampleMapping(unittest.TestCase):
             for agent in (None, "example-mapper"):
                 payload = dict(r.edit(".claude/work/main/" + name, "Write"), agent_type=agent)
                 self.assertEqual(r.decision(r.hook("pre-tool", payload)), "deny", name)
-            for cmd in (f"echo x > .claude/work/main/{name}", f"rm .claude/work/main/{name}"):
-                bash = {"tool_name": "Bash", "tool_input": {"command": cmd}}
-                self.assertEqual(r.decision(r.hook("pre-tool", bash)), "deny", cmd)
+            def shell(cmd):
+                return r.hook("pre-tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+            self.assertEqual(r.decision(shell(f"echo x > .claude/work/main/{name}")), "deny", name)
+            res = shell(f"rm .claude/work/main/{name}")   # free: a seal that is gone vouches for nothing (below)
+            self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""), name)
+        self.draft(r, B1)
+        self.map_it(r)
+        self.assertNotIn("Example Mapping: not run.", self.prompt(r)[1])
+        (r.work / ".mapping-seal").unlink()
+        self.assertIn("Example Mapping: not run.", self.prompt(r)[1])
+        q = BRepo()
+        q.write_behaviours(); q.approve(); q.accept_all()
+        self.assertNotIn("review pending", q.check().stdout)
+        (q.work / ".review-seals.json").unlink()
+        self.assertIn("review pending", q.check().stdout)
 
     def test_shell_forged_mapping_counts_as_not_run(self):
         r = BRepo()
@@ -625,7 +658,7 @@ class FreeFiles(unittest.TestCase):
 
     def test_trace_and_plan_edits_hold_session_criteria_flow(self):
         """trace.md and PLAN.md were never free: in the criteria flow an edit to either still holds the
-        session, and the shell guard still refuses writes to them."""
+        session. The shell guard lets a write to them through: nothing there is approved or sealed."""
         for name in ("trace.md", "PLAN.md"):
             with self.subTest(name=name):
                 sid = {"session_id": "session-" + name}
@@ -638,7 +671,8 @@ class FreeFiles(unittest.TestCase):
                 self.assertEqual(r.hook("stop", sid).returncode, 2)   # held, as before the behaviour flow
                 self.assertEqual(r.hook("stop", sid).returncode, 2)   # and it stays held
                 shell = {"tool_name": "Bash", "tool_input": {"command": f"cp /dev/null .claude/work/main/{name}"}}
-                self.assertEqual(r.decision(r.hook("pre-tool", shell)), "deny")
+                res = r.hook("pre-tool", shell)
+                self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))   # let through, not crashed
 
     def test_test_map_edit_holds_session(self):
         """test-map.json is what "done" depends on: editing only it holds the session while check fails,
@@ -971,10 +1005,15 @@ class ReviewerGuards(unittest.TestCase):
         # a reviewer may only write a review file directly in its own folder
         nested = dict(r.edit(r.rel_work("reviews/haiku/sub/x.md"), "Write"), agent_type="test-reviewer-haiku")
         self.assertEqual(r.decision(r.hook("pre-tool", nested)), "deny")
-        for cmd in ("echo VERDICT: ACCEPT > .claude/work/main/reviews/haiku/x.md",
-                    "rm .claude/work/main/reviews/haiku/x.md"):
-            bash = {"tool_name": "Bash", "tool_input": {"command": cmd}}
-            self.assertEqual(r.decision(r.hook("pre-tool", bash)), "deny", cmd)
+        def shell(cmd):
+            return r.hook("pre-tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+        self.assertEqual(r.decision(shell("echo VERDICT: ACCEPT > .claude/work/main/reviews/haiku/x.md")), "deny")
+        # Deleting one isn't refused: the review no longer counts (an altered one: test_shell_forged_review_has_no_seal).
+        self.assertNotIn("review pending", r.check().stdout)
+        res = shell(f"rm .claude/work/main/reviews/haiku/{key_of(rel)}.md")
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))   # let through, not crashed
+        (r.work / "reviews" / "haiku" / (key_of(rel) + ".md")).unlink()
+        self.assertIn("review pending", r.check().stdout)
 
     def test_model_override_refused(self):
         r = BRepo()
@@ -2820,6 +2859,7 @@ class RoadmapKeepsVerdict(unittest.TestCase):
         data = json.loads(seal.read_text())
         data["tree"] = ctx.tree()
         seal.write_text(json.dumps(data))
+        previous_version(r)
 
     def test_seal_from_an_older_kit_stays_valid_with_a_roadmap(self):
         """A PASS sealed with the full fingerprint (before ROADMAP.md was set aside) stays fresh while nothing

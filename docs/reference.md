@@ -35,9 +35,10 @@ In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<ver
 | Command | What it does |
 |---|---|
 | `python3 <script> check` | runs each distinct `verify` (or `## Checks`) command once, checks the flow's other done conditions and the verdict, and ends with the stage list; exit 0 = done |
-| `python3 <script> status` | shows the branch, the working folder and whether the intent is approved |
+| `python3 <script> status` | shows the branch, the working folder, whether the intent is approved, and what was changed or deleted outside Lodestar, if anything |
 | `python3 <script> lint` | quality of the intent; exit 1 on a placeholder |
 | `python3 <script> approve` | approves an intent you edited yourself (type `YES`; refused to Claude) |
+| `python3 <script> restore` | puts back the approved `INTENT.md` and `criteria.json` where they were changed or deleted without approval; the text it replaces is kept as `.approved/<name>.replaced` (then `.replaced-2`…, never overwritten). Exit 1 when a file has no usable copy. Claude may run it: it can only bring back what you approved |
 | `python3 <script> mutants <test-file>` | behaviour flow: mutation report for one mapped test file (see [Mutation reports](#mutation-reports-mutants)); exit 1 when the file isn't mapped, the baseline is broken or the run fails |
 | `python3 <script> insights` | the insights digest, as `/lodestar:insights` shows it; always exits 0 |
 | `python3 <script> close` | refuses uncommitted work, reruns the whole check, deletes the working folder, then says how to remove the task branch (type `YES`, or `--yes` where nobody can type; refused to Claude through its shell). `--if-finished` (what `/lodestar:close` runs): closes only a task marked done, reuses `check`'s stored result, and exits 0 with "Not closed" and the reason when it doesn't close |
@@ -89,7 +90,7 @@ Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done cond
 ## Disable
 
 - For one session: `INTENT_MODE=off claude`
-- For one repository: `mkdir -p .claude/work && touch .claude/work/OFF`
+- For one repository: `mkdir -p .claude/work && touch .claude/work/OFF` (Claude's edit tools ask you first; its shell isn't stopped)
 - Everywhere: disable or uninstall Lodestar from the `/plugin` menu.
 
 ## Settings (environment variables)
@@ -114,7 +115,7 @@ Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done cond
 | `eval.md` | the `intent-evaluator` agent only |
 | `mapping.md` | the `example-mapper` agent only |
 | `reviews/<model>/<key>.md` | the matching `test-reviewer-<model>` agent only |
-| `.lock.json` (approved fingerprints, and the test files' snapshot from the first approval), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (each review's fingerprints), `.mutants/` (mutation reports), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check and the inputs it saw), `.hooks.log` (what the hooks decided; a line logged before the working folder exists, such as the "ask" on the first `INTENT.md` write, waits in the system temp folder and is moved in once the folder exists, or dropped after a day) | Lodestar only |
+| `.integrity.json` (fingerprints of the approval record, the verdict, the mapping, the reviews and their seals, as Lodestar or their agent last wrote them), `.lock.json` (approved fingerprints, and the test files' snapshot from the first approval), `.approved/` (the approved text of `INTENT.md` and `criteria.json`, for `restore`), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (the test file, behaviours and mutation report each review read), `.mutants/` (mutation reports), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check and the inputs it saw), `.hooks.log` (what the hooks decided; a line logged before the working folder exists, such as the "ask" on the first `INTENT.md` write, waits in the system temp folder and is moved in once the folder exists, or dropped after a day) | Lodestar only |
 
 ## `INTENT.md` format (behaviour flow)
 
@@ -171,7 +172,7 @@ None.
 - Limiter.allow#3: equivalent — the reason
 ```
 
-The first line is `VERDICT: ACCEPT` or `VERDICT: REJECT`. A review counts only when its seal matches now: the review's own bytes, the test file's fingerprint, the text and critical flag of the behaviours it claims plus its map entry, and the mutation report (for a file claiming a critical Python behaviour, a review sealed before any report doesn't count). An edit elsewhere in `INTENT.md` voids nothing. 2 fresh ACCEPTs accept the file; 2 fresh REJECTs fail `check`, which names the reviews to read; anything else is pending.
+The first line is `VERDICT: ACCEPT` or `VERDICT: REJECT`. A review counts only while it is as its reviewer wrote it and its seal matches now: the test file's fingerprint, the text and critical flag of the behaviours it claims plus its map entry, and the mutation report (for a file claiming a critical Python behaviour, a review sealed before any report doesn't count). An edit elsewhere in `INTENT.md` voids nothing. 2 fresh ACCEPTs accept the file; 2 fresh REJECTs fail `check`, which names the reviews to read; anything else is pending.
 
 ## Mutation reports (`.mutants/`)
 
