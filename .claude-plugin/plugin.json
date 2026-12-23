@@ -1,6 +1,6 @@
 {
   "name": "lodestar",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "You point the way, Claude stays on course: review the intent like a doc, approve it before any code, and get \"done\" only when a script and an independent evaluator say so.",
   "author": {
     "name": "Julio Guerra"
