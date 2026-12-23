@@ -1023,6 +1023,7 @@ class Contrast(Case):
         self.crossing(((600, 360), (640, 360), (667, 375), (740, 360), (800, 360), (800, 480), (844, 390), (600, 560), (700, 540), (901, 561), (1440, 700), (1440, 900)), 10, reduced=True)
 
     # The two places where words move in front of something, the star and the dark land, walked four pixels at a time: a fault may last for a few pixels only.
+    # The night in between is left out: with reduced motion its words stay in place and its sky only changes from one moment to the next, which `check` measures.
     def walk(self, *sizes):
         for size in sizes:
             page = self.page(*size, before=FAST, reduced=True)
@@ -1110,17 +1111,29 @@ class Preview(Case):
       for (let y = 0; y < i.height; y += 30) for (let x = 0; x < i.width; x += 30) { const d = g.getImageData(x, y, 30, 30).data, sum = [0, 0, 0]; for (let n = 0; n < d.length; n++) if (n % 4 < 3) sum[n % 4] += d[n] / 900; out.push(sum); }
       return out; })"""
 
+    # How much of a picture's star is the logo in the page's header, at that scale and place: what both cover, divided by what either covers.
+    LOGO = """(async (source, scale, left, top) => { const i = new Image(); i.src = source; await i.decode(); const c = document.createElement("canvas"), g = c.getContext("2d"), logo = document.querySelector("#head svg path");
+      c.width = i.width; c.height = i.height; g.drawImage(i, 0, 0); const d = g.getImageData(left - 100, top - 250, 330, 340).data; let both = 0, either = 0;
+      for (let y = 0; y < 340; y++) for (let x = 0; x < 330; x++) {
+        const n = 4 * (y * 330 + x), star = d[n] > 225 && d[n + 1] > 85 && d[n + 1] < 205 && d[n + 2] < 110, inside = logo.isPointInFill({ x: 92 + (x - 99.5) / scale, y: 178 + (y - 249.5) / scale });
+        both += star && inside; either += star || inside; }
+      return both / either; })"""
+
     def squares(self, page, kind, data):
         return page.js(f"{self.SQUARES}('data:image/{kind};base64,{base64.b64encode(data).decode()}')")
 
     def changed(self, page, one, other, limit=12):
         """The squares, as (column, row), where two pictures differ by more than what JPEG and a system's own smoothing of letters explain."""
-        pairs = zip(self.squares(page, "jpeg", one), self.squares(page, "jpeg", other))
-        return [(n % 40, n // 40) for n, (a, b) in enumerate(pairs) if max(abs(x - y) for x, y in zip(a, b)) > limit]
+        one, other = self.squares(page, "jpeg", one), self.squares(page, "jpeg", other)
+        self.assertEqual((len(one), len(other)), (840, 840))
+        return [(n % 40, n // 40) for n, (a, b) in enumerate(zip(one, other)) if max(abs(x - y) for x, y in zip(a, b)) > limit]
 
     def test_the_picture_shows_the_page_s_logo_name_and_headline(self):                                # B21
         page, kept = self.page(), (chrome.DOCS / "preview.jpg").read_bytes()
         self.assertEqual(self.changed(page, kept, preview.picture(self.browser)), [], "the page changed: run python3 preview.py")
+        # Its star is the page's logo: site.js draws the one, the header holds the other.
+        shape = page.js(f"{self.LOGO}('data:image/jpeg;base64,{base64.b64encode(kept).decode()}', {preview.SIZE}, {preview.LEFT}, {preview.TOP})")
+        self.assertGreater(shape, 0.9, "the star of the sky isn't the header's logo: change it in site.js too")
         # Its comment holds the words that were drawn: they are the page's.
         self.assertIn(("Lodestar\n" + page.js("document.querySelector('h1').innerText.replace(/\\s+/g, ' ').trim()")).encode(), kept[:300])
         # Taking the logo away changes the picture where the logo is, and nowhere else. So does each line of words, and by enough for large, bright letters.

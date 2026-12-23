@@ -9,6 +9,7 @@ sys.path.insert(0, str(HERE / "tests"))
 import chrome
 
 DOCS, WIDTH, HEIGHT = HERE / "docs", 1200, 630
+SIZE, LEFT, TOP = 1.7, 905, 300      # the star: its scale, and where the sky turns around it
 # In the copy of site.js used here: a way in to its drawing, and stars as bright as in the night though the sky is still the evening's.
 CHANGES = [("/* p: the night so far", "window.inside = code => eval(code);\n/* p: the night so far"), ("0.28 * (1 - smooth(0, 0.1, p))", "0.75")]
 WORDS = """(() => {
@@ -22,7 +23,7 @@ WORDS = """(() => {
 })()"""
 
 
-def picture(browser, logo=1.7, hide=None):
+def picture(browser, logo=SIZE, hide=None):
     """The preview as a JPEG, its comment being the words written on it: the name, then the headline. The tests change the star's size, or hide some of the words."""
     with tempfile.TemporaryDirectory(prefix="lodestar-preview-") as folder:
         copy = pathlib.Path(folder, "docs")
@@ -38,7 +39,7 @@ def picture(browser, logo=1.7, hide=None):
             page = browser.open(url, width=WIDTH, height=HEIGHT)
             page.settle()
             words = page.js(WORDS)
-            page.js(f"inside('size = {logo}; poleX = 905; poleY = 300; wordsRight = 700; reach = 900; pole = 1; draw(0, 0, 1.6, 0)'); 1")
+            page.js(f"inside('size = {logo}; poleX = {LEFT}; poleY = {TOP}; wordsRight = 700; reach = 900; pole = 1; draw(0, 0, 1.6, 0)'); 1")
             if hide:
                 page.js(f"document.querySelector('body > div:last-child > {hide}').style.visibility = 'hidden'; 1")
             time.sleep(0.3)
