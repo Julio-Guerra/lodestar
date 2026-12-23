@@ -608,12 +608,6 @@ class TestCloseDocs(unittest.TestCase):
         for needed in ("/lodestar:close", "2 minutes", "current folder", "Skill tool"):
             self.assertIn(needed, limits)
 
-    def test_roadmap_marks_the_three_items_done(self):
-        roadmap = (ROOT / "ROADMAP.md").read_text()
-        for item in ("Done: Commands `intent` / `close`", "Done: Archive instead of `close` in an app worktree",
-                     "Done: Check `/intent` naming"):
-            self.assertIn("- **" + item, roadmap)
-
 
 if __name__ == "__main__":
     unittest.main()

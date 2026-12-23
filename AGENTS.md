@@ -17,7 +17,7 @@ This repository is Lodestar, a Claude Code plugin published as open source: hook
 - Sessions here are held to the branch's approved intent in `.claude/work/<branch>/` (`INTENT.md`, `criteria.json`): no code before it is approved, and any change of requirement goes into the intent first. Never commit `.claude/work/`.
 - Change `INTENT.md`, `criteria.json`, protected tests and `.claude/settings*.json` only with the edit tools, so the human gets an approval prompt; never through the shell. Never run `intent.py approve` or `close`, and never write `eval.md` yourself: only the `intent-evaluator` agent does.
 - "Done" is `intent.py check` exiting 0 (criteria verified plus a fresh evaluator PASS), never your opinion. If you need a decision, write the question in `needs-human` and stop.
-- Ideas nobody asked for go to `BACKLOG.md`, never into the code.
+- Ideas nobody asked for go to `BACKLOG.md`, never into the code. At closing, a kept backlog item becomes a GitHub issue on this repository (bugs and features alike, labelled `bug`, `enhancement`, `documentation` or `question`), opened only with the maintainer's OK; `ROADMAP.md` keeps only the direction, never a list of items.
 
 ## 3. Code rules
 
