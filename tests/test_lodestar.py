@@ -2,6 +2,7 @@
 Run: python3 -m unittest -v tests.test_lodestar"""
 import json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path   # shutil/tempfile/Path: TestMigration and TestRunsOnce
+from unittest import mock
 from tests.test_intent import ROOT, SCRIPT, Repo, run
 
 A, B = {"session_id": "session-A"}, {"session_id": "session-B"}
@@ -1093,13 +1094,21 @@ class TestHookHardening(unittest.TestCase):
 
 APACHE_SHA256 ="cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"   # canonical LICENSE-2.0.txt
 AUTHOR = "Jul" "io Gue" "rra"   # split so this file doesn't count as a mention below
-REPO_PATH = "Jul" "io-Gue" "rra/lodestar"   # the GitHub repository: the one allowed mention outside the credits
+REPO_PATH = "Jul" "io-Gue" "rra/lodestar"   # the GitHub repository: allowed outside the credits
+SITE_ADDRESS = REPO_PATH.lower().replace("/", ".github.io/")   # its website: the only other allowed mention
 
 
 def without_repo_path(text):
     """Removes the repository path where it stands on its own, not inside another handle or repository name."""
     return re.sub(r"(?<![A-Za-z0-9_.-])" + re.escape(REPO_PATH) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", "", text,
                   flags=re.I)   # GitHub paths ignore case
+
+
+def without_site_address(text):
+    """Removes the website's address where it stands on its own, with or without a path: only what can surround a link in a
+    text may touch it, so a longer name, another site or the address inside another one stays."""
+    return re.sub(r"""(?<![^\s"'`(<\[*>])(?:https?://)?""" + re.escape(SITE_ADDRESS) + r"""(?=[/?#]|[.,;:!]*(?:[\s"'`)<\]*>]|$))""", " ", text,
+                  flags=re.I)
 
 
 def name_found(text):
@@ -1187,7 +1196,7 @@ class TestOpenSource(unittest.TestCase):
                 outside = json.dumps(data)
             elif f == "NOTICE":
                 outside = ""
-            outside = without_repo_path(outside)                   # the repository's own path is allowed
+            outside = without_site_address(without_repo_path(outside))   # the repository's own path and website are allowed
             self.assertIsNone(name_found(outside), f"maintainer's name in {f}: use neutral wording")
             self.assertNotIn("<" "owner>", text, f"install placeholder left in {f}")   # split: not a mention itself
 
@@ -1217,6 +1226,42 @@ class TestOpenSource(unittest.TestCase):
         for text in (f"x{REPO_PATH}", f"{REPO_PATH}-fork", f"{REPO_PATH}2", f"{handle}-dev/lodestar",
                      f"{handle}/other", handle, first, surname):
             self.assertIn(surname if text == surname else first, without_repo_path(text), text)
+
+    def test_only_the_site_s_own_address_is_allowed(self):   # B22
+        account, host, project = REPO_PATH.split("/")[0].lower(), *SITE_ADDRESS.split("/")
+        self.assertEqual((host, project), (account + ".github.io", REPO_PATH.split("/")[1]))
+        kept = lambda text: name_found(without_site_address(text)) is not None
+        for link in (SITE_ADDRESS, SITE_ADDRESS.upper(), "https://" + SITE_ADDRESS, "http://" + SITE_ADDRESS):
+            for text in (link, link + "/", link + "/preview.jpg", link + "?v=2", link + "#top", f"See {link}.", f"[site]: {link}/\n", f"({link}),"):
+                self.assertFalse(kept(text), text)
+            for space in " \t\n":
+                for text in (f"See{space}{link}{space}for more.", f"See {link},{space}then more.", f"See {link}...{space}more."):
+                    self.assertFalse(kept(text), text)
+            # Every character of a keyboard, stuck to it: only quotes, brackets and what ends a sentence or starts a path may be.
+            for c in map(chr, range(33, 127)):
+                self.assertEqual(kept(c + link), c not in "\"'`(<[*>", c + link)
+                self.assertEqual(kept(link + c), c not in "\"'`)<]*>/?#.,;:!", link + c)
+                for more in ("x", "2", "_x", "-x"):
+                    self.assertEqual(kept(link + c + more), c not in "\"'`)<]*>/?#", link + c + more)
+            for around in ("other.example/", "other.example//", "https://other.example//", "https://other.example/?u=", "www.", "a@", "ftp://"):
+                self.assertTrue(kept(around + link), around + link)
+            for name in AUTHOR.split():
+                self.assertTrue(kept(f"{link}/{name}") and kept(f"{name}, {link}"), link)
+        for near in (host, f"https://{host}/", f"https://{host}/other", f"https://{host}/x/{project}", f"{account}x.github.io/{project}",
+                     SITE_ADDRESS.replace(".", "-", 1), "-".join(SITE_ADDRESS.rsplit(".", 1)), f"{account}.example/{project}"):
+            self.assertTrue(kept(near), near)
+        for doc in ("AGENTS.md", "CONTRIBUTING.md"):
+            self.assertIn(f"`{SITE_ADDRESS}`", (ROOT / doc).read_text(), f"{doc} allows the site's address")
+
+    def test_a_file_with_the_site_s_address_is_still_checked(self):   # B22
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(globals(), ROOT=Path(folder), published_files=lambda: ["page.html"]):
+            page = Path(folder, "page.html")
+            page.write_text(f"See https://{SITE_ADDRESS}/ and {REPO_PATH}.\n")
+            self.test_no_personal_traces()
+            for more in (AUTHOR, SITE_ADDRESS.split("/")[0], SITE_ADDRESS + "-fork"):
+                page.write_text(f"See https://{SITE_ADDRESS}/ and {REPO_PATH}, {more}.\n")
+                with self.assertRaises(AssertionError, msg=more):
+                    self.test_no_personal_traces()
 
     def test_install_command_names_the_real_repository(self):
         self.assertIn(f"/plugin marketplace add {REPO_PATH}\n", (ROOT / "README.md").read_text())

@@ -5,7 +5,7 @@ This repository is Lodestar, a Claude Code plugin published as open source: hook
 ## 1. Publishing hygiene (always)
 
 1. **No personal data in anything committed.** That covers code, comments, docs, tests, fixtures, eval reports, commit messages and file names:
-   - names of people only in the approved credits: `NOTICE`, the README's License section, and the `author`/`owner` fields of `.claude-plugin/*.json`; the repository's own GitHub path, `Julio-Guerra/lodestar`, is allowed wherever the repository is named (install commands, links); elsewhere write "the maintainer" or "a contributor";
+   - names of people only in the approved credits: `NOTICE`, the README's License section, and the `author`/`owner` fields of `.claude-plugin/*.json`; the repository's own GitHub path, `Julio-Guerra/lodestar`, and its website, `julio-guerra.github.io/lodestar`, are allowed wherever they are named (install commands, links); elsewhere write "the maintainer" or "a contributor";
    - no email addresses (use `example.com` in examples), no absolute home paths (`/Users/<name>/`, `/home/<name>/`; write `~`), no machine-specific temp paths (`/var/folders/...`; write `$TMPDIR`), no usernames, hostnames, IP addresses, tokens or keys;
    - eval reports go through `scrub()` in `evals/run.py`; never commit a report written another way without scrubbing it;
    - commits meant for the public repository are authored with a GitHub noreply address, never a personal email.
@@ -49,4 +49,4 @@ This repository is Lodestar, a Claude Code plugin published as open source: hook
 - PR descriptions follow `.github/pull_request_template.md`. `gh pr create --body` bypasses the template, so write the body in its structure yourself: the human sections short, and the "Agent handover" block filled with evidence (head SHA, the approved intent and its criteria with `verify` commands, since `.claude/work/` is never committed, decisions, deviations, next action). Leave the TL;DR's **Human check** for the human: never claim a check that no human did.
 - Work on a branch per task; commit only when the maintainer says so, and never push, publish or create a remote repository without the maintainer's explicit go-ahead.
 - Commit messages in English, imperative mood, saying what changed and why.
-- The website lives on its own branch, `gh-pages`, never on `dev` or `main`: installing the plugin would copy it. What reaches `gh-pages` is online about a minute later, so open a PR against it (`gh pr create --base gh-pages`), describe released features only, and never push to it or merge without the maintainer's explicit go-ahead. Section 1 applies there too; that branch's README says how to build and test the site.
+- The website lives on its own branch, `gh-pages`, never on `dev` or `main`. Before any work on it, read that branch's own rules: `git show origin/gh-pages:AGENTS.md`. What reaches it is online: never push or merge there without the maintainer's explicit go-ahead.

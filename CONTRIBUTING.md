@@ -48,7 +48,7 @@ python3 evals/speckit_compare.py --kit-report evals/results/<stamp>.json   # sam
 Lodestar is public: anything committed is published, history included. Coding agents get the same rules from `AGENTS.md` (and `CLAUDE.md`, which imports it).
 
 - **No personal data in anything committed:** code, docs, tests, fixtures, eval reports, commit messages, file names.
-  - Names of people appear only in the credits (`NOTICE`, the README's License section, the plugin manifests' `author`/`owner`), plus the repository's own GitHub path, `Julio-Guerra/lodestar`, wherever the repository is named; elsewhere write "the maintainer" or "a contributor".
+  - Names of people appear only in the credits (`NOTICE`, the README's License section, the plugin manifests' `author`/`owner`), plus the repository's own GitHub path, `Julio-Guerra/lodestar`, and its website, `julio-guerra.github.io/lodestar`, wherever they are named; elsewhere write "the maintainer" or "a contributor".
   - No email addresses (use `example.com`), absolute home paths (write `~`), machine-specific temp paths (write `$TMPDIR`), usernames, hostnames, IP addresses, tokens or keys.
   - Eval reports are written through `scrub()` in `evals/run.py`.
   - Author your commits with your GitHub noreply address, not a personal email.
@@ -76,7 +76,7 @@ The site the README links to lives on its own branch, `gh-pages`, apart from `de
 
 - Branch from `gh-pages` and open your PR against it (`gh pr create --base gh-pages`). It shares no history with `dev` and `main`: never merge one into the other.
 - Describe released features only: a visitor installs from `main`.
-- The publishing hygiene above applies there too, but no test checks it on that branch: review your diff for it. The README on that branch says how to preview, build and test the site.
+- The publishing hygiene above applies there too, but no test checks it on that branch: review your diff for it. The README on that branch says how to preview, build and test the site, and its `AGENTS.md` what to know before changing the page.
 
 ## Releases
 
