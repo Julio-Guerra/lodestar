@@ -7,7 +7,7 @@ The page GitHub Pages publishes for this repository. It lives on the `gh-pages` 
 | Where | What |
 | --- | --- |
 | `docs/index.html` | Every word of the page, the example session's included |
-| `docs/site.js` | The sky and the session's playback, no text |
+| `docs/site.js` | The sky and the session's playback, no text but a copy button's answers |
 | `src/style.css` | Colours, sizes and type, compiled by Tailwind into `docs/style.css` |
 | `docs/fonts/` | Mona Sans and Geist Mono, with their licences |
 | `docs/preview.jpg`, `docs/icon.png` | What a chat shows beside a shared link, drawn by `preview.py` |
@@ -25,4 +25,4 @@ python3 tests/test_browser.py             # plays the page in Chrome: about 8 mi
 
 You need Python 3.9 or later, and Google Chrome for `preview.py` and the last one. `build.py` downloads Tailwind's own program once (about 80 MB, checked against a pinned checksum) to `~/.cache/lodestar-site`.
 
-The plugin's publishing rules hold here too: everything in English, no personal data (see `CONTRIBUTING.md` on `dev`).
+The plugin's publishing rules hold here too: everything in English, no personal data (see `CONTRIBUTING.md` on `dev`). `AGENTS.md` says what to know before you change the page, for coding agents and people alike.
