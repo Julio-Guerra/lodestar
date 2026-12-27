@@ -39,23 +39,35 @@ class TestWorktreeRunsOnce(unittest.TestCase):
         self.work = self.wt / ".claude" / "work" / "task"
 
     def env(self, **more):
-        return dict({"CLAUDE_CONFIG_DIR": str(self.cfg), "CLAUDE_PROJECT_DIR": str(self.main.path)}, **more)
+        """The hook's environment in a desktop-app worktree; a variable given as None isn't set at all."""
+        env = dict({"CLAUDE_CONFIG_DIR": str(self.cfg), "CLAUDE_PROJECT_DIR": str(self.main.path)}, **more)
+        return {k: v for k, v in env.items() if v is not None}
 
     def call(self, script, sub, payload=None, cwd=None, **env):
         cwd = cwd or self.wt
         return run([sys.executable, str(script), sub], cwd, json.dumps(dict({"cwd": str(cwd)}, **(payload or {}))),
                    self.env(**env))
 
-    def decision(self, script, cwd=None):
+    def decision(self, script, cwd=None, **env):
         cwd = cwd or self.wt
         res = self.call(script, "pre-tool", {"tool_name": "Edit", "tool_input": {"file_path": str(cwd / "app.py")}},
-                        cwd=cwd)
+                        cwd=cwd, **env)
         return json.loads(res.stdout)["hookSpecificOutput"]["permissionDecision"] if res.stdout.strip() else None
 
     def repository_settings(self):
-        """This repository's real .claude/settings.json, as the worktree's branch has it."""
-        (self.wt / ".claude").mkdir(exist_ok=True)
-        shutil.copy(ROOT / ".claude" / "settings.json", self.wt / ".claude" / "settings.json")
+        """This repository's real .claude/settings.json, on the main checkout's branch and the worktree's."""
+        for checkout in (self.main.path, self.wt):
+            (checkout / ".claude").mkdir(exist_ok=True)
+            shutil.copy(ROOT / ".claude" / "settings.json", checkout / ".claude" / "settings.json")
+
+    def plugin_in(self, checkout, value, name="settings.json"):
+        """Turns the plugin on or off in that checkout's settings file; None removes the file."""
+        path = checkout / ".claude" / name
+        path.parent.mkdir(exist_ok=True)
+        if value is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(json.dumps({"enabledPlugins": {"lodestar@lodestar": value}}))
 
     def start_task(self, copies):
         """An approved intent whose criterion fails, approved through every copy Claude Code runs."""
@@ -81,6 +93,87 @@ class TestWorktreeRunsOnce(unittest.TestCase):
         res = run([sys.executable, "-c", probe, str(self.own), str(self.wt)], self.wt, None, self.env())
         self.assertEqual(res.stdout.strip(), "None None", res.stderr)   # no plugin here, so nothing steps aside
         self.assertEqual(self.decision(self.own), "deny")             # the repository's copy answers
+
+    # Which settings files Claude Code loads in a worktree, observed with 2.1.352 and 2.1.358 (issue 90):
+    # - desktop app: $CLAUDE_PROJECT_DIR is the main checkout, and both files come from there only;
+    # - terminal: $CLAUDE_PROJECT_DIR is the worktree, both files come from there, then the main checkout's
+    #   settings.local.json wins.
+
+    def test_a_desktop_worktree_runs_the_hooks_when_the_main_checkout_turns_the_plugin_off(self):
+        """B1: the plugin is off, so the main checkout's copy answers, whatever the worktree's settings say."""
+        self.plugin_in(self.main.path, False)                      # Claude Code turned the plugin off
+        worktrees = (("settings.json", None),                      # a branch with no settings (issue 90)
+                     ("settings.json", True),                      # the worktree's files aren't loaded
+                     ("settings.local.json", True),
+                     ("settings.local.json", False))               # the workaround
+        for name, value in worktrees:
+            with self.subTest(hook="pre-tool", worktree=name, plugin=value):
+                self.plugin_in(self.wt, value, name)
+                self.assertEqual(self.decision(self.own), "deny")
+                self.plugin_in(self.wt, None, name)
+        self.start_task([self.own])
+        for name, value in worktrees:
+            with self.subTest(hook="stop", worktree=name, plugin=value):
+                self.plugin_in(self.wt, value, name)
+                res = self.call(self.own, "stop")
+                self.assertEqual(res.returncode, 2)                # an unfinished task is held...
+                self.assertIn("C1", res.stderr)                    # ...for its failing criterion
+                self.plugin_in(self.wt, None, name)
+
+    def test_a_desktop_worktree_cant_turn_the_plugin_off_so_the_copy_steps_aside(self):
+        """B2: the plugin is on, so the main checkout's copy steps aside, whatever the worktree's settings say."""
+        for name in ("settings.json", "settings.local.json"):
+            for main in (None, True):
+                with self.subTest(worktree=name, main=main):
+                    self.plugin_in(self.main.path, main)
+                    self.plugin_in(self.wt, False, name)
+                    self.assertIsNone(self.decision(self.own))        # the plugin runs: one answer
+                    self.assertEqual(self.decision(self.plugin), "deny")
+                    self.plugin_in(self.wt, None, name)
+
+    def test_the_main_checkouts_local_settings_win_over_its_shared_ones(self):
+        """B1, B2: the main checkout's own two files, in their order."""
+        self.plugin_in(self.main.path, False)
+        self.plugin_in(self.main.path, True, "settings.local.json")
+        self.assertIsNone(self.decision(self.own))
+        self.plugin_in(self.main.path, True)
+        self.plugin_in(self.main.path, False, "settings.local.json")
+        self.assertEqual(self.decision(self.own), "deny")
+
+    def test_a_terminal_session_in_a_worktree_follows_the_settings_loaded_there(self):
+        """B3: the worktree's settings decide, unless the main checkout's local file names the plugin."""
+        own = self.wt / "intent-mode" / "intent.py"                 # the worktree's settings run its own copy
+        aside, runs = None, "deny"
+        for shared, local, main_shared, main_local, expected in (
+                (None, None, False, None, aside),                   # the main checkout's settings.json isn't loaded
+                (False, None, True, None, runs),
+                (False, True, None, None, aside),                   # the worktree's local file over its shared one
+                (True, False, None, None, runs),
+                (None, None, None, False, runs),                    # the main checkout's local file wins...
+                (None, True, None, False, runs),                    # ...over the worktree's local file
+                (None, False, None, True, aside),
+                (False, None, None, True, aside)):
+            with self.subTest(shared=shared, local=local, main_shared=main_shared, main_local=main_local):
+                self.plugin_in(self.wt, shared)
+                self.plugin_in(self.wt, local, "settings.local.json")
+                self.plugin_in(self.main.path, main_shared)
+                self.plugin_in(self.main.path, main_local, "settings.local.json")
+                self.assertEqual(self.decision(own, CLAUDE_PROJECT_DIR=str(self.wt)), expected)
+
+    def test_when_the_loaded_settings_are_unknown_a_disagreement_means_the_copy_runs(self):
+        """B4: without $CLAUDE_PROJECT_DIR, the copy steps aside only if the plugin is on either way."""
+        for script in (self.own, self.wt / "intent-mode" / "intent.py"):
+            for unset in (None, ""):                               # not set, or set to nothing
+                for name in ("settings.json", "settings.local.json"):
+                    for off, on in ((self.main.path, self.wt), (self.wt, self.main.path)):
+                        with self.subTest(script=script, unset=unset, file=name, off=off):
+                            self.plugin_in(on, True)
+                            self.plugin_in(off, False, name)
+                            self.assertEqual(self.decision(script, CLAUDE_PROJECT_DIR=unset), "deny")
+                        for checkout in (self.main.path, self.wt):
+                            self.plugin_in(checkout, None)
+                            self.plugin_in(checkout, None, name)
+                self.assertIsNone(self.decision(script, CLAUDE_PROJECT_DIR=unset))   # neither turns it off
 
     def test_a_held_stop_stays_held_in_a_worktree(self):
         self.start_task([self.own, self.plugin])                    # plugin enabled: Claude Code runs both
