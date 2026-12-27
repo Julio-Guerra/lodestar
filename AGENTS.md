@@ -16,7 +16,9 @@ This branch, `gh-pages`, is the website and nothing else. It shares no history w
 - The night is one canvas behind the page. `draw()` depends on the scroll position alone, so scrolling back shows the same picture. `measure()` reads the layout, and runs again when the fonts arrive or the window changes size: a new measure belongs there.
 - `js:` and `nojs:` in the classes are the page with and without its script. Without JavaScript, or in an older browser, everything must still read well.
 - The rule for `wide` is written twice, in `src/style.css` and `docs/site.js`. Change both.
-- **The logo is drawn in three places:** the header in `docs/index.html`, the star in `docs/site.js`, and `docs/icon.svg`. Change all three, then run `python3 preview.py`.
+- **The logo is drawn in three places:** the header in `docs/index.html`, which the star of "How it works" reuses, the star in `docs/site.js`, and `docs/icon.svg`. Change all three, then run `python3 preview.py`.
+- "How it works" (`#how`) is laid out by the room it has, counted in letters (`ring` and `beside` in `src/style.css`), so larger text gets the layout of a smaller screen.
+- **Its figures are the study's:** `test_static.py` compares each with the table in `docs/research/behaviour-intents.md` on `main`. A new figure needs its row in `FIGURES`.
 - The page names its own full address, for the picture that chats show: `og:url` and `og:image` in the `<head>`.
 
 ## Tests
@@ -31,4 +33,4 @@ This branch, `gh-pages`, is the website and nothing else. It shares no history w
 
 - Look at screenshots while you work: open one with `tests/chrome.py` at any size, then `page.call("Page.captureScreenshot")`.
 - Chrome isn't enough. Open the page in Safari on an iPhone, or in its simulator, play the session and turn the phone. Safari cuts `position: fixed` boxes above its own bar, which is why the sky is sticky, and tells the new size before it changes layout.
-- Known fault: on the last screen, turning a phone upright goes back into the night.
+- Known fault: on the install screen, turning a phone upright goes back into the night.

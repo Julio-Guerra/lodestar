@@ -11,6 +11,10 @@
 /* The last screen needs more width than the night to put its session beside the commands. */
 @custom-variant split { @media (min-width: 901px), (min-width: 760px) and (max-height: 560px) { @slot; } }
 @custom-variant short (@media (max-height: 560px));
+/* How it works: the four points go around their star when there is room for the ring, and it stands beside its title when there is more.
+   Room is counted in letters, in the section's own size of text, so larger text gets the layout of a smaller screen. */
+@custom-variant ring { @media (min-height: 561px) { @container how (min-width: 36em) { @slot; } } }
+@custom-variant beside { @container how (min-width: 62em) { @slot; } @media (max-height: 560px) { @container how (min-width: 38em) { @slot; } } }
 /* html.js is set only when the browser can run the page; everything else must read well without it. */
 @custom-variant js (&:where(.js *));
 @custom-variant nojs (&:where(html:not(.js) *));
@@ -42,6 +46,8 @@
   --text-morning--line-height: 1.02;
   --text-turn: clamp(48px, min(6.6vw, 16svh), 112px);
   --text-turn--line-height: 0.95;
+  --text-point: clamp(34px, min(4.1vw, 13svh), 68px);
+  --text-point--line-height: 1.04;
   --text-lede: clamp(17px, 1.35vw, 21px);
   --text-lede--line-height: 1.55;
   --animate-line: line 0.38s cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -53,7 +59,7 @@
   :focus-visible { outline: 3px solid var(--color-you); outline-offset: 3px; border-radius: 6px; }
   #view:focus-visible { outline-offset: -3px; }   /* inside: the window hides what goes past its edges */
   /* Orange disappears on a sunset and on a light sky: there, the ring takes the colour of the words. */
-  #install .on-sky:focus-visible, #hero :focus-visible, header :focus-visible { outline-color: currentColor; }
+  #install .on-sky:focus-visible, #how :focus-visible, #hero :focus-visible, header :focus-visible { outline-color: currentColor; }
 }
 
 @utility on-sky { color: var(--ink); transition: color 0.35s; @media (prefers-reduced-motion: reduce) { transition: none; } }
@@ -90,4 +96,53 @@
   &::before { content: "○"; display: inline-block; width: 1.25em; }
   &[data-state="running"] { color: var(--color-you-text); &::before { content: "●"; } }
   &[data-state="done"] { color: var(--color-pass); &::before { content: "✓"; } }
+}
+/* The star of the intent, and the session around it. One drawing at two scales; it stays behind the words, and thins out there. */
+@utility orbit {
+  --ring: clamp(280px, 19.4vw, 400px);   /* its diameter, 280 in the drawing */
+  position: relative;
+  & svg {
+    position: relative; z-index: -1; display: block; width: min(380px, 100%); height: auto; margin: -52px auto -66px; pointer-events: none;
+    mask-image: radial-gradient(closest-side, #000 40%, transparent 92%);
+    @variant beside { margin-top: -96px; }
+    @variant ring {
+      position: absolute; top: 50%; left: 50%; width: calc(var(--ring) * 760 / 280); height: auto; margin: 0; translate: -50% -50%;
+      mask-image: radial-gradient(21% 10.5% at 50% 21%, rgb(0 0 0 / 0.1) 60%, #000), radial-gradient(21% 10.5% at 50% 79%, rgb(0 0 0 / 0.1) 60%, #000),
+        radial-gradient(18% 12% at 14% 50%, rgb(0 0 0 / 0.1) 70%, #000), radial-gradient(18% 12% at 86% 50%, rgb(0 0 0 / 0.1) 70%, #000), radial-gradient(closest-side, #000 72%, transparent);
+      mask-composite: intersect;
+    }
+  }
+  & .around { display: none; @variant ring { display: inline; } }
+}
+/* What happens at each point: around the ring, clockwise from the top, or a list under the star. */
+@utility points {
+  position: relative;
+  & h3 { font-size: clamp(1.125rem, 1.25vw, 1.5rem); line-height: 1.3; font-weight: 660; font-stretch: 104%; letter-spacing: -0.008em; text-wrap: balance; }
+  & p { margin-top: 5px; font-size: clamp(1rem, 1.12vw, 1.3125rem); line-height: 1.45; text-wrap: pretty; }
+  & li { position: relative; padding: 0 0 26px 30px; }
+  & li::before { content: ""; position: absolute; left: 0; top: 6px; width: 13px; height: 13px; border-radius: 50%; background: #17335c; }
+  & li:not(:last-child)::after { content: ""; position: absolute; left: 5.25px; top: 12px; bottom: -6px; width: 2.5px; background: linear-gradient(rgb(23 51 92 / 0.12), #17335c); }
+  @variant ring {
+    display: grid; grid-template: 1fr minmax(var(--ring), auto) 1fr / minmax(0, 1fr) var(--ring) minmax(0, 1fr); gap: 24px;
+    & li { padding: 0; align-self: center; max-width: 15em; }
+    & li::before, & li:not(:last-child)::after { content: none; }
+    & li:nth-child(1) { grid-area: 1 / 1 / 2 / -1; place-self: end center; max-width: 17em; text-align: center; & p { text-wrap: balance; } }
+    & li:nth-child(2) { grid-area: 2 / 3; }
+    & li:nth-child(3) { grid-area: 3 / 1 / 4 / -1; place-self: start center; max-width: 17em; text-align: center; & p { text-wrap: balance; } }
+    & li:nth-child(4) { grid-area: 2 / 1; justify-self: end; text-align: right; }
+  }
+}
+/* The four steps, numbered in the figures of the night's clock. */
+@utility steps {
+  & li { display: grid; grid-template-columns: minmax(46px, auto) minmax(0, 1fr); column-gap: 16px; padding: 22px 0; }
+  & span { grid-row: span 2; font-size: 4rem; line-height: 0.9; font-weight: 300; font-stretch: 112%; letter-spacing: -0.05em; }
+  & h3 { font-size: clamp(1.375rem, 2vw, 1.875rem); line-height: 1.18; font-weight: 640; font-stretch: 106%; letter-spacing: -0.016em; text-wrap: balance; }
+  & p { margin-top: 9px; max-width: 36em; font-size: 1.0625rem; line-height: 1.55; text-wrap: pretty; }
+  & strong { font-weight: 700; }
+  @container how (max-width: 12em) { & li { grid-template-columns: minmax(0, 1fr); row-gap: 12px; } }   /* very large text on a phone */
+  @container how (min-width: 45em) {
+    & li { grid-template-columns: minmax(66px, auto) minmax(0, 5fr) minmax(0, 8fr); column-gap: 30px; padding: 26px 0; }
+    & span { grid-row: auto; font-size: 5.25rem; line-height: 0.8; }
+    & p { margin-top: 2px; font-size: 1.125rem; }
+  }
 }

@@ -32,7 +32,7 @@ if (window.CSS && CSS.supports && CSS.supports("height", "1svh") && Element.prot
 
 <header id="head" class="on-sky inset-x-0 top-0 z-20 flex items-center justify-between px-gutter py-3.5 nojs:absolute js:fixed">
   <a class="flex min-h-11 items-center gap-2.5 font-[650] font-stretch-[110%]" href="#top">
-    <svg class="size-[22px]" viewBox="50 40 156 172" aria-hidden="true"><path d="M84 52 98 170 196 176 64 202Z" fill="#FF9A2E"/></svg>Lodestar</a>
+    <svg class="size-[22px]" viewBox="50 40 156 172" fill="#FF9A2E" aria-hidden="true"><path id="logo" d="M84 52 98 170 196 176 64 202Z"/></svg>Lodestar</a>
   <nav class="flex gap-5 text-base wide:gap-[26px]" aria-label="Main">
     <a class="hidden min-h-11 items-center underline-offset-[5px] hover:underline wide:flex" href="#how">How it works</a>
     <a class="flex min-h-11 items-center underline-offset-[5px] hover:underline" href="https://github.com/Julio-Guerra/lodestar">GitHub</a>
@@ -50,7 +50,6 @@ if (window.CSS && CSS.supports && CSS.supports("height", "1svh") && Element.prot
 </section>
 
 <section id="night" class="on-sky relative js:h-[820svh] nojs:bg-[#0c1330]" aria-label="One example session, from evening to morning">
-  <span id="how" class="absolute top-0 js:top-[48svh]"></span>
   <div id="stage" class="px-gutter js:sticky js:top-0 js:flex js:h-svh js:items-end js:pb-[15vh] js:wide:items-center js:wide:pb-0 nojs:py-24">
     <div class="relative w-full wide:max-w-[min(600px,56vw)] js:h-[330px] js:wide:h-[360px] js:short:h-[230px]">
       <article class="moment" data-hours="0">
@@ -91,7 +90,7 @@ if (window.CSS && CSS.supports && CSS.supports("height", "1svh") && Element.prot
   <h2 id="morning" class="display max-w-[11em] text-morning">Good morning. It’s still the task you approved.</h2>
 </section>
 
-<section id="install" class="grid min-h-svh grid-cols-[minmax(0,1fr)] px-gutter pt-[92px] pb-[calc(3.5rem+env(safe-area-inset-bottom))] text-ink split:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] split:grid-rows-[auto_1fr] split:content-center split:gap-x-[clamp(32px,5vw,84px)] split:pt-24 split:pb-[13vh] nojs:bg-linear-to-b nojs:from-[#c6dff0] nojs:to-[#ffe6c4]">
+<section id="install" class="grid min-h-svh grid-cols-[minmax(0,1fr)] px-gutter pt-[92px] pb-[calc(0.75rem+env(safe-area-inset-bottom))] text-ink split:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] split:grid-rows-[auto_1fr] split:content-center split:gap-x-[clamp(32px,5vw,84px)] split:pt-24 split:pb-[13vh] nojs:bg-linear-to-b nojs:from-[#c6dff0] nojs:to-[#ffe6c4]">
   <div class="split:pt-[2vh]">
     <h2 class="display text-turn">Your turn.</h2>
     <p class="mt-3 max-w-[24em] text-lede text-pretty js:split:mt-5"><span class="nojs:hidden">Play</span><span class="js:hidden">Read</span> one session. Two decisions are yours, and Claude does the rest.</p>
@@ -156,7 +155,57 @@ if (window.CSS && CSS.supports && CSS.supports("height", "1svh") && Element.prot
       <li class="flex items-center justify-between gap-3 py-1.5 pr-2 pl-[18px]"><code id="command-2" class="min-w-0 py-1.5 font-mono text-[clamp(13px,1.02vw,15px)]/[1.5] wrap-anywhere">/plugin install lodestar@lodestar</code><button type="button" class="on-sky min-h-11 shrink-0 cursor-pointer rounded-lg px-2.5 text-base font-[650] text-ember! hover:bg-[#fff1e6] nojs:hidden" data-copy="command-2" aria-describedby="command-2">Copy</button></li>
     </ol>
     <p class="mt-4 max-w-[30em] text-[16.5px]/[1.55] text-pretty">Run them in Claude Code, one after the other. Then open a git repository and ask for something. You need Python 3.9 or later, and git. The <a class="on-sky font-[600] text-ink! underline underline-offset-4" href="https://github.com/Julio-Guerra/lodestar#readme">README on GitHub</a> has the rest.</p>
+    <p class="text-[16.5px]/[1.45]"><a class="on-sky flex min-h-11 w-fit items-start pt-1.5 font-[600] text-ink! underline underline-offset-4" href="#how">How it works</a></p>
   </div>
+</section>
+
+<section id="how" class="@container/how isolate min-h-screen overflow-x-clip px-gutter pt-[clamp(72px,14svh,132px)] pb-[calc(4.5rem+env(safe-area-inset-bottom))] text-ink nojs:bg-linear-to-b nojs:from-[#ffe6c4] nojs:to-[#c6dff0]">
+  <div class="grid grid-cols-[minmax(0,1fr)] beside:grid-cols-[minmax(0,9fr)_minmax(0,16fr)] beside:gap-x-[clamp(28px,3vw,72px)] ring:beside:min-h-[calc(100svh-clamp(72px,14svh,132px))]">
+    <div>
+      <h2 class="display text-point wrap-break-word">The intent lives outside the conversation.</h2>
+      <p class="mt-5 max-w-[31em] text-lede text-pretty short:mt-4">A long session gets compacted, and your request can get lost in the summary. Lodestar keeps the intent you approved in a file, and its hooks act on it at four points of a session.</p>
+    </div>
+    <div class="orbit ring:mt-14 beside:mt-0 ring:beside:self-center">
+      <svg viewBox="-380 -380 760 760" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="q1" x1="0" y1="-140" x2="140" y2="0" gradientUnits="userSpaceOnUse"><stop stop-color="#17335c" stop-opacity=".12"/><stop offset="1" stop-color="#17335c"/></linearGradient>
+          <linearGradient id="q2" x1="140" y1="0" x2="0" y2="140" gradientUnits="userSpaceOnUse"><stop stop-color="#17335c" stop-opacity=".12"/><stop offset="1" stop-color="#17335c"/></linearGradient>
+          <linearGradient id="q3" x1="0" y1="140" x2="-140" y2="0" gradientUnits="userSpaceOnUse"><stop stop-color="#17335c" stop-opacity=".12"/><stop offset="1" stop-color="#17335c"/></linearGradient>
+          <linearGradient id="q4" x1="-140" y1="0" x2="0" y2="-140" gradientUnits="userSpaceOnUse"><stop stop-color="#17335c" stop-opacity=".12"/><stop offset="1" stop-color="#17335c"/></linearGradient>
+          <linearGradient id="fire" x1="0" y1="52" x2="0" y2="202" gradientUnits="userSpaceOnUse"><stop stop-color="#ffb02e"/><stop offset="1" stop-color="#f4581c"/></linearGradient>
+        </defs>
+        <!-- Star trails around the star, drawn once at random. site.js turns them as the page scrolls. -->
+        <g id="trails" stroke-linecap="round">
+          <g stroke="#2f669c" opacity="0.3"><path stroke-width="1" d="M49 8A50 50 0 0 1 17 47M-22 88A91 91 0 0 1 -84 34M-72 -68A99 99 0 0 1 -19 -97M-120 26A123 123 0 0 1 -117 -38M-113 -123A167 167 0 0 1 -29 -164M160 -50A168 168 0 0 1 150 75M-189 -80A205 205 0 0 1 6 -205M-215 113A243 243 0 0 1 -238 -50M-216 129A251 251 0 0 1 -225 -112M-235 84A250 250 0 0 1 -183 -171M192 184A266 266 0 0 1 -37 263M100 286A303 303 0 0 1 -228 200M-192 239A307 307 0 0 1 -307 -5M-281 143A315 315 0 0 1 -264 -172M79 -311A321 321 0 0 1 321 14M233 241A335 335 0 0 1 -10 335M148 303A337 337 0 0 1 -203 269M-236 -287A371 371 0 0 1 95 -359"/><path stroke-width="2.2" d="M17 47h0M-84 34h0M-19 -97h0M-117 -38h0M-29 -164h0M150 75h0M6 -205h0M-238 -50h0M-225 -112h0M-183 -171h0M-37 263h0M-228 200h0M-307 -5h0M-264 -172h0M321 14h0M-10 335h0M-203 269h0M95 -359h0"/></g>
+          <g stroke="#2f669c" opacity="0.5"><path stroke-width="1.75" d="M29 17A34 34 0 0 1 -20 27M-33 -50A60 60 0 0 1 37 -47M70 -11A71 71 0 0 1 56 43M92 -51A105 105 0 0 1 82 66M-138 88A164 164 0 0 1 -158 -43M168 25A170 170 0 0 1 85 147M-178 22A179 179 0 0 1 -51 -172M-182 3A182 182 0 0 1 10 -182M185 51A192 192 0 0 1 117 152M215 -87A232 232 0 0 1 190 134M257 -30A259 259 0 0 1 80 246M263 -27A264 264 0 0 1 243 102M-245 115A271 271 0 0 1 -208 -173M271 -75A281 281 0 0 1 179 217M167 274A321 321 0 0 1 -210 243M-160 -284A326 326 0 0 1 230 -231M-244 -233A338 338 0 0 1 82 -328M78 -331A340 340 0 0 1 340 1M340 41A342 342 0 0 1 271 208M210 282A352 352 0 0 1 -254 243M315 -190A368 368 0 0 1 301 212"/><path stroke-width="3.9" d="M-20 27h0M37 -47h0M56 43h0M82 66h0M-158 -43h0M85 147h0M-51 -172h0M10 -182h0M117 152h0M190 134h0M80 246h0M243 102h0M-208 -173h0M179 217h0M-210 243h0M230 -231h0M82 -328h0M340 1h0M271 208h0M-254 243h0M301 212h0"/></g>
+          <g stroke="#fff" opacity="0.6"><path stroke-width="1" d="M-7 -43A44 44 0 0 1 31 -31M-5 -54A54 54 0 0 1 47 -27M33 -76A83 83 0 0 1 80 -23M105 39A112 112 0 0 1 -61 94M121 -20A123 123 0 0 1 90 84M11 156A156 156 0 0 1 -142 66M-167 55A176 176 0 0 1 -166 -60M170 107A201 201 0 0 1 71 188M152 127A198 198 0 0 1 -49 192M208 10A208 208 0 0 1 65 198M-123 -180A218 218 0 0 1 152 -156M222 41A226 226 0 0 1 182 134M269 30A271 271 0 0 1 227 148M-190 -219A290 290 0 0 1 145 -251M237 -191A304 304 0 0 1 287 101M36 -308A310 310 0 0 1 310 -3M58 -314A319 319 0 0 1 276 -161M292 -144A326 326 0 0 1 325 -27M137 -321A349 349 0 0 1 345 -53M106 333A350 350 0 0 1 -311 160M302 -202A363 363 0 0 1 362 -23M-210 -307A372 372 0 0 1 -82 -363"/><path stroke-width="2.2" d="M31 -31h0M47 -27h0M80 -23h0M-61 94h0M90 84h0M-142 66h0M-166 -60h0M71 188h0M-49 192h0M65 198h0M152 -156h0M182 134h0M227 148h0M145 -251h0M287 101h0M310 -3h0M276 -161h0M325 -27h0M345 -53h0M-311 160h0M362 -23h0M-82 -363h0"/></g>
+          <g stroke="#fff" opacity="0.95"><path stroke-width="2" d="M-72 25A76 76 0 0 1 -46 -61M-76 -35A84 84 0 0 1 -10 -83M114 -19A116 116 0 0 1 39 109M-84 127A152 152 0 0 1 -152 -9M77 -140A160 160 0 0 1 151 52M165 -45A171 171 0 0 1 28 169M-18 185A186 186 0 0 1 -178 55M-160 106A192 192 0 0 1 -134 -138M-194 -84A211 211 0 0 1 -119 -174M-167 128A210 210 0 0 1 -183 -103M141 162A215 215 0 0 1 -144 160M229 -11A229 229 0 0 1 44 225M-90 220A238 238 0 0 1 -233 -47M35 -233A236 236 0 0 1 187 -144M60 237A245 245 0 0 1 -114 217M258 5A258 258 0 0 1 166 197M-155 213A263 263 0 0 1 -261 34M163 -219A273 273 0 0 1 271 37M-104 -260A280 280 0 0 1 35 -278M213 178A278 278 0 0 1 -147 236M-254 -125A283 283 0 0 1 -128 -252M-151 -238A282 282 0 0 1 204 -194M-25 -287A288 288 0 0 1 207 -200M-279 -106A298 298 0 0 1 56 -293M77 284A294 294 0 0 1 -249 156M-268 -157A311 311 0 0 1 -174 -258M-162 273A317 317 0 0 1 -311 -62M180 257A314 314 0 0 1 -166 267M327 35A329 329 0 0 1 130 302M307 -154A343 343 0 0 1 331 91M-304 -188A357 357 0 0 1 -24 -356M-301 -194A358 358 0 0 1 124 -336M143 325A355 355 0 0 1 -23 354"/><path stroke-width="4.4" d="M-46 -61h0M-10 -83h0M39 109h0M-152 -9h0M151 52h0M28 169h0M-178 55h0M-134 -138h0M-119 -174h0M-183 -103h0M-144 160h0M44 225h0M-233 -47h0M187 -144h0M-114 217h0M166 197h0M-261 34h0M271 37h0M35 -278h0M-147 236h0M-128 -252h0M204 -194h0M207 -200h0M56 -293h0M-249 156h0M-174 -258h0M-311 -62h0M-166 267h0M130 302h0M331 91h0M-24 -356h0M124 -336h0M-23 354h0"/></g>
+          <g stroke="#e2762a" opacity="0.4"><path stroke-width="1" d="M-185 -180A258 258 0 0 1 37 -255M-217 188A287 287 0 0 1 -274 -84"/><path stroke-width="2.2" d="M37 -255h0M-274 -84h0"/></g>
+          <g stroke="#e2762a" opacity="0.6"><path stroke-width="1.75" d="M29 -222A224 224 0 0 1 201 -100M275 39A278 278 0 0 1 2 278M-137 264A297 297 0 0 1 -234 183M-261 -150A301 301 0 0 1 -158 -256M137 -338A365 365 0 0 1 362 48M28 -361A362 362 0 0 1 355 -70"/><path stroke-width="3.9" d="M201 -100h0M2 278h0M-234 183h0M-158 -256h0M362 48h0M355 -70h0"/></g>
+        </g>
+        <g class="around" stroke-width="2.5"><path d="M0-140A140 140 0 0 1 140 0" stroke="url(#q1)"/><path d="M140 0A140 140 0 0 1 0 140" stroke="url(#q2)"/><path d="M0 140A140 140 0 0 1-140 0" stroke="url(#q3)"/><path d="M-140 0A140 140 0 0 1 0-140" stroke="url(#q4)"/></g>
+        <g class="around" fill="#17335c"><circle cy="-140" r="6.5"/><circle cx="140" r="6.5"/><circle cy="140" r="6.5"/><circle cx="-140" r="6.5"/></g>
+        <use href="#logo" transform="scale(.8)translate(-92-178)" fill="url(#fire)"/>
+      </svg>
+      <ol class="points">
+        <li><h3>A session starts, resumes or is compacted</h3><p>The intent is read back into Claude’s context.</p></li>
+        <li><h3>You send a message</h3><p>Claude is reminded to update the intent first if you change the task.</p></li>
+        <li><h3>Claude edits code</h3><p>Its edit tools are refused until you approve the intent.</p></li>
+        <li><h3>Claude tries to finish</h3><p>The checks run. If something is missing, Claude goes back to work. If it is stuck, it asks you.</p></li>
+      </ol>
+    </div>
+  </div>
+
+  <h2 class="display mt-[clamp(88px,20svh,190px)] text-point wrap-break-word">You define done. A script checks it.</h2>
+  <p class="mt-4 text-lede">Four steps, and why each one is there.</p>
+  <ol class="steps mt-7 wide:mt-11">
+    <li><span aria-hidden="true">1</span><h3>An agent looks for gaps in the draft.</h3><p>On medium and large tasks, Claude brings you its questions before you approve. In our study, it raised <strong>96%</strong> of the ambiguities we had planted.</p></li>
+    <li><span aria-hidden="true">2</span><h3>You approve behaviours, not tests.</h3><p>Each one says what the code must do, as Given, When, Then. Version 0.1 also had you approve the acceptance tests. Agents already write those well, so you now decide what to build, and Lodestar has the tests checked.</p></li>
+    <li><span aria-hidden="true">3</span><h3>Three models review the tests.</h3><p>Two of three must accept each test file. In our study, that vote caught about <strong>92%</strong> of weak tests, the ones that still pass when the code is wrong, and rejected about <strong>2%</strong> of good ones.</p></li>
+    <li><span aria-hidden="true">4</span><h3>A separate evaluator reads the final code.</h3><p>It has none of the session’s history. The task isn’t done until it says PASS and a script finds every check met.</p></li>
+  </ol>
+  <p class="mt-10 max-w-[38em] text-base text-pretty wide:mt-12">Measured on behaviours and tests written for the study, not on your code. <a class="font-[600] whitespace-nowrap underline underline-offset-4" href="https://github.com/Julio-Guerra/lodestar/blob/main/docs/research/behaviour-intents.md">How we measured</a></p>
+  <p class="mt-9 flex flex-wrap items-center gap-x-7 gap-y-3"><a class="act" href="#commands">Try it</a> <a class="inline-flex min-h-11 items-center font-[600] underline underline-offset-4" href="https://github.com/Julio-Guerra/lodestar">GitHub</a></p>
 </section>
 </main>
 

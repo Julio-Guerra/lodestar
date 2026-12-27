@@ -1,7 +1,7 @@
-"""Plays the page in a real Chrome (B1 to B16, B18, B20, B21). Tests run side by side, each in its own process with its own Chrome.
+"""Plays the page in a real Chrome (B1 to B16, B18, B20, B21; the section on how it works, which has behaviours of its own: how B1 to B8). Tests run side by side, each in its own process with its own Chrome.
 
 Usage: python3 tests/test_browser.py [class or class.test ...]"""
-import base64, concurrent.futures, io, json, os, pathlib, sys, threading, time, unittest
+import base64, concurrent.futures, io, json, os, pathlib, subprocess, sys, tarfile, tempfile, threading, time, unittest
 
 sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(pathlib.Path(__file__).resolve().parent.parent)]
 import chrome, preview
@@ -22,14 +22,14 @@ window.look = {
   middle(i, part = 0.5) { const n = document.getElementById("night"), s = document.getElementById("stage").offsetHeight; return n.offsetTop + (i + part) / 6 * (n.offsetHeight - s); },
   stops() { return [0, ...[0, 1, 2, 3, 4, 5].map(i => look.middle(i)), document.getElementById("dawn").offsetTop, document.getElementById("install").offsetTop]; },
   under(id) { return document.getElementById(id).getBoundingClientRect().bottom + scrollY; },
-  // The last screen from its top to the end of the page, half a screen at a time.
+  // From the top of the install screen to the end of the page, half a screen at a time.
   ending() { const out = [], end = document.documentElement.scrollHeight - innerHeight; for (let y = document.getElementById("install").offsetTop; y < end; y += innerHeight / 2) out.push(y); return [...out, end]; },
 
   // The pixels of the sky at a place of the screen. The sky must really be there: drawn, visible and covering the screen.
   sky(x, y, w, h) {
     const c = document.getElementById("sky"), r = c.getBoundingClientRect(), k = c.width / r.width;
     if (look.seen(c) < 1 || r.left > 0.5 || r.top > 0.5 || r.right < innerWidth - 0.5 || r.bottom < innerHeight - 0.5) throw new Error("the sky doesn't cover the screen");
-    return c.getContext("2d").getImageData(Math.round((x - r.left) * k), Math.round((y - r.top) * k), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+    return c.getContext("2d").getImageData(Math.max(0, Math.round((x - r.left) * k)), Math.max(0, Math.round((y - r.top) * k)), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));   // a line half a pixel over the edge has no sky there
   },
   // The box, on the screen, around the pixels of a colour.
   find(test, y, h) {
@@ -49,10 +49,10 @@ window.look = {
 
   // Every element with words of its own, and the pieces of text that are its own.
   own(e) { return [...e.childNodes].filter(n => n.nodeType === 3 && n.data.trim()); },
-  all() { return [...document.querySelectorAll("h1, h2, h3, h4, p, li, a, button, code, span")].filter(e => !e.closest("template, [data-when][hidden]") && look.own(e).length); },
+  all() { return [...document.body.querySelectorAll("*")].filter(e => !e.closest("template, script, style, svg, [data-when][hidden]") && look.own(e).length); },
   // Those with a place on the page, seen or not.
   texts() { return look.all().filter(e => e.getClientRects().length); },
-  // Those without one, except the few left out on purpose: one of the two "How it works" links, and what makes no sense with JavaScript or without.
+  // Those without one, except the few left out on purpose: one of the three "How it works" links, and what makes no sense with JavaScript or without.
   missing() {
     const may = ["How it works", ...document.documentElement.classList.contains("js") ? ["Read"] : ["Play", "Gaps", "Approval", "Tests", "Mutants", "Reviews", "Evaluator", "Copy", "Copy"]];
     if (!document.querySelector("#log > [data-approved]")) may.push("You approved this.");
@@ -106,11 +106,11 @@ window.look = {
       if (e.contains(f) || f.contains(e)) continue;
       if (Math.min(b.right, c.right) - Math.max(b.left, c.left) > 2 && Math.min(b.bottom, c.bottom) - Math.max(b.top, c.top) > 5) out.push(name(e) + " and " + name(f) + " overlap");
     }
-    for (const e of document.querySelectorAll("button, a")) {
+    for (const e of document.querySelectorAll("button, a")) {      // a link inside a sentence is as high as its line
       const r = e.getBoundingClientRect(), first = [...e.getClientRects()].find(q => q.width > 1) || r, x = (first.left + first.right) / 2, y = (first.top + first.bottom) / 2;   // a link may run over two lines
       if (look.seen(e) < 0.02 && e.contains(document.elementFromPoint(x, y))) out.push(name(e) + " can be pressed without being seen");
       if (look.seen(e) < 0.5) continue;
-      if (r.height < 44 && !e.closest("#commands p")) out.push(name(e) + " is less than 44 pixels high");
+      if (r.height < 44 && getComputedStyle(e).display !== "inline") out.push(name(e) + " is less than 44 pixels high");
       if (look.cut(e, r)) out.push(name(e) + " is cut by the box around it");
       const card = e.closest("li, #window")?.getBoundingClientRect();
       if (card && (r.left < card.left || r.right > card.right || r.top < card.top || r.bottom > card.bottom)) out.push(name(e) + " leaves its card");
@@ -175,7 +175,7 @@ window.look = {
       if (look.seen(e) < 0.99) continue;      // the night's words come and go
       const c = getComputedStyle(e), size = parseFloat(c.fontSize), large = size >= 24 || (size >= 18.66 && +c.fontWeight >= 700), got = look.contrast(e);
       measured.push(look.text(e));
-      if (got < (large ? 3 : least)) faint.push(look.text(e).slice(0, 40) + ": " + got.toFixed(2));
+      if (got < (large && !e.closest("#how") ? 3 : least)) faint.push(look.text(e).slice(0, 40) + ": " + got.toFixed(2));
     }
     return { measured, faint };
   },
@@ -237,6 +237,14 @@ class Case(unittest.TestCase):
             self.rest(page)
             look()
         self.fail(f"out of reach with a {'finger' if finger else 'wheel'}: {done}")
+
+    def move(self, page, y):
+        """Go there and wait for the picture and the ink. With reduced motion nothing glides or fades: two images are enough."""
+        if page.js("matchMedia('(prefers-reduced-motion: reduce)').matches"):
+            page.js(f"scrollTo({{top: {y}, behavior: 'instant'}}); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        else:
+            page.scroll(y)
+            time.sleep(0.4)      # the ink takes a moment to turn from white to dark
 
     # Gestures start at the edge of the screen, not over the session: its transcript has a scroll of its own.
     def push_down(self, page, look=lambda: None, x="4"):
@@ -595,18 +603,382 @@ class Install(Case):
         self.assertGreater(weight, 100_000)
         self.assertLessEqual(weight, 500 * 1024)
 
-    def test_the_project_and_the_story_are_one_link_away(self):                                        # B18
+    def test_the_project_and_how_it_works_are_one_link_away(self):                                     # B18, how B5
         for width, height in ((320, 568), (600, 800), (844, 390), (1440, 900)):
             page = self.page(width, height)
             self.assertTrue(page.js(f"[...document.querySelectorAll('header a')].some(a => a.href === {REPOSITORY!r} && look.seen(a) === 1)"), width)
             how = "[...document.links].filter(a => a.textContent === 'How it works' && look.seen(a) === 1)"
             self.assertEqual(page.js(how + ".length"), 1, width)
             self.tap(page, "How it works", how + "[0]")
-            time.sleep(1)
+            How.at_the_top(self, page, (width, height))
+
+
+class How(Case):
+    """The section on how it works. Sizes, Everyone and Contrast read its words too, as they read the whole page."""
+    TITLES = ["The intent lives outside the conversation.", "You define done. A script checks it."]
+    POINTS = [["A session starts, resumes or is compacted", "The intent is read back into Claude’s context."],
+              ["You send a message", "Claude is reminded to update the intent first if you change the task."],
+              ["Claude edits code", "Its edit tools are refused until you approve the intent."],
+              ["Claude tries to finish", "The checks run. If something is missing, Claude goes back to work. If it is stuck, it asks you."]]
+    LINKS = ["How it works", "How we measured", "Try it", "GitHub"]
+    # The smallest windows, phones both ways, tablets, both sides of each change of layout, and the largest screen.
+    EVERY = ((320, 360), (320, 568), (390, 844), (600, 360), (719, 561), (720, 561), (768, 1024), (844, 390), (1024, 768), (1239, 700), (1241, 700), (1280, 560), (1440, 900), (2560, 600), (2560, 1440))
+    RING = "getComputedStyle(document.querySelector('.points')).display === 'grid'"
+
+    def at_the_top(self, page, size):
+        """After a link to the section: its title is at the top of the window, whole, in daylight, and nothing is wrong around it."""
+        time.sleep(0.3)
+        self.rest(page)
+        page.settle()
+        top, start, end = page.js("(() => { const r = document.querySelector('#how h2').getBoundingClientRect(); return [document.getElementById('how').getBoundingClientRect().top, r.top, r.bottom]; })()")
+        self.assertAlmostEqual(top, 0, delta=1, msg=(size, "the section doesn't start at the top"))
+        self.assertGreaterEqual(start, 0, size)
+        self.assertLessEqual(start, max(76, page.js("innerHeight") * 0.15), (size, "the title is far from the top"))
+        self.assertLessEqual(end, page.js("innerHeight"), size)
+        self.assertEqual(page.js("look.seen(document.querySelector('#how h2'))"), 1, size)
+        self.assertGreater(page.js("look.light(look.tint(0, 0, innerWidth, innerHeight))"), 0.5, (size, "it isn't day"))
+        self.assertEqual(page.js("look.faults()"), [], size)
+
+    def test_every_link_leads_to_its_title(self):                                                      # how B5
+        for size in ((320, 360), (390, 844), (844, 390), (1280, 560), (1440, 900), (2560, 1440), (390, 2600), (960, 2060), (1080, 2400)):      # the last three are taller than the section's words
+            page = self.page(*size, touch=size[0] < 900, before=FAST)
+            for i in page.js("[...document.links].flatMap((a, i) => a.textContent === 'How it works' && a.getClientRects().length ? [i] : [])"):
+                page.scroll(0 if page.js(f"!document.links[{i}].closest('#install')") else page.js("document.getElementById('commands').getBoundingClientRect().top + scrollY - 100"))
+                self.tap(page, "How it works", f"document.links[{i}]")
+                self.at_the_top(page, (*size, i))
+        self.assertEqual(page.js("[...document.links].filter(a => a.textContent === 'How it works').every(a => a.hash === '#how')"), True)
+
+    # The darkest colour of the sky behind the section's words that are on the screen, whole or not: 0.47 at the zenith of a day, 0.3 on the far hills.
+    BEHIND = """Math.min(1, ...look.texts().filter(e => e.closest("#how")).flatMap(look.boxes).map(b => ({ ...b, top: Math.max(0, b.top), bottom: Math.min(innerHeight, b.bottom) })).filter(b => b.bottom > b.top)
+      .flatMap(b => { const d = look.sky(b.left, b.top, b.right - b.left, b.bottom - b.top).data, out = []; for (let i = 0; i < d.length; i += 28) out.push(look.light([d[i], d[i + 1], d[i + 2]])); return Math.min(...out.slice(0, 60000)); }))"""
+
+    def daylight(self, *sizes, **options):
+        for size in sizes:
+            page = self.page(*size, before=FAST, **options)
+            install, how, end = page.js("[document.getElementById('install').offsetTop, document.getElementById('how').offsetTop, document.documentElement.scrollHeight - innerHeight]")
+            page.scroll(install)
+            day, stands = page.js("look.tint(0, 0, innerWidth, 30)"), page.js("look.lamp() !== null")
+            # The land stands on the install screen when that screen fits the window, as before this section came.
+            self.assertEqual(stands, page.js("document.getElementById('install').offsetHeight <= innerHeight + 2"), size)
+            enters, title = how - size[1], page.js("document.querySelector('#how h2').getBoundingClientRect().top + scrollY") - size[1]
+            # Closer looks as the title comes over the edge of the screen, where the land would be if it were late.
+            for y in [*sorted([*(enters + size[1] * part / 16 for part in range(1, 16)), *(title + part * 12 for part in range(1, 7))]), *(how + (end - how) * part / 6 for part in range(7))]:
+                page.scroll(y)
+                self.assertGreater(page.js(self.BEHIND), 0.4, (size, y - how, "something dark is behind the words"))
+                for now, then in zip(page.js("look.tint(0, 0, innerWidth, 30)"), day):
+                    self.assertAlmostEqual(now, then, delta=2, msg=(size, y - how, "the daylight changes"))
+            self.assertIsNone(page.js("look.lamp()"), (size, "the house is still there at the end"))
+            self.doCleanups()
+
+    def test_the_land_sinks_before_the_words_come_on_a_laptop(self):                                   # how B1
+        self.daylight((901, 900), (1440, 900))
+
+    def test_the_land_sinks_before_the_words_come_on_a_large_screen(self):                             # how B1
+        self.daylight((1280, 1000), (2560, 1440))
+
+    def test_the_land_sinks_before_the_words_come_on_a_phone(self):                                    # how B1
+        self.daylight((320, 360), (390, 844), (844, 390))
+
+    def test_the_land_is_gone_before_the_words_come_with_reduced_motion(self):                         # how B1, B7
+        self.daylight((390, 844), (1440, 900), (2560, 1440), reduced=True)
+
+    def test_arriving_straight_on_it_finds_daylight(self):                                             # how B1, B5: a link shared to the section itself
+        for size in ((320, 360), (390, 844), (844, 390), (1440, 900), (2560, 1440)):
+            for reduced in (False, True):
+                page = self.page(*size, where="#how", touch=size[0] < 900, before=FAST, reduced=reduced)
+                self.at_the_top(page, (*size, reduced))
+                self.assertGreater(page.js(self.BEHIND), 0.4, (size, reduced, "something dark is behind the words"))
+                self.assertEqual([m for m in page.js("look.moments()") if m["seen"] and page.js("document.getElementById('stage').getBoundingClientRect().bottom > 0")], [], (size, reduced, "the night is on the screen"))
+
+    def test_a_house_behind_the_words_is_found(self):                                                  # how B1: the check above can fail
+        page = self.page(1440, 900, where="#install", before=FAST)
+        page.settle()
+        self.assertGreater(page.js(self.BEHIND), 0.4)
+        # The same words, brought up over the land while it still stands.
+        self.assertLess(self.broken(page, "#how { transform: translateY(-220px) }", lambda: page.js(self.BEHIND)), 0.4)
+
+    # The page as it was published just before this section came. The comparison below only proves that the section left the install screen alone:
+    # take it away, with the line that fetches this commit in check.yml, the day that screen changes on purpose.
+    BEFORE = "2744965007c15722c63cb10d3dca18b90e58893e"
+
+    # The largest difference between two pictures of the screen, each square of 20 pixels being one average colour.
+    APART = """(async (...pair) => { const [a, b] = await Promise.all(pair.map(async data => { const i = new Image(); i.src = "data:image/png;base64," + data; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext("2d"), out = []; c.drawImage(i, 0, 0);
+      for (let y = 0; y + 20 <= i.height; y += 20) for (let x = 0; x + 20 <= i.width; x += 20) { const d = c.getImageData(x, y, 20, 20).data; for (let k = 0; k < 3; k++) { let sum = 0; for (let n = k; n < d.length; n += 4) sum += d[n]; out.push(sum / 400); } } return out; }));
+      return a.length === b.length ? Math.max(...a.map((v, i) => Math.abs(v - b[i]))) : 255; })"""
+
+    def test_the_install_screen_looks_as_before(self):                                                 # how B1
+        # In three of these windows, 1194 to 1240 high, the screen just fits: a few pixels more, and its land would go away.
+        self.as_before(((320, 568), (390, 844), (844, 390), (390, 1240), (768, 1200), (834, 1194), (901, 900), (1440, 700), (1440, 900), (1920, 1080)), reduced=True)
+
+    def test_the_install_screen_looks_as_before_with_motion(self):                                     # how B1
+        self.as_before(((390, 844), (768, 1200), (901, 900), (1440, 900)), reduced=False)
+
+    def as_before(self, sizes, reduced):
+        with tempfile.TemporaryDirectory(prefix="lodestar-before-") as folder:
+            old = subprocess.run(["git", "archive", self.BEFORE, "docs"], cwd=chrome.DOCS.parent, capture_output=True)
+            self.assertEqual(old.returncode, 0, f"the page as it was is needed: git fetch --depth=1 origin {self.BEFORE}")
+            with tarfile.open(fileobj=io.BytesIO(old.stdout)) as archive:
+                archive.extractall(folder)
+            url, stop = chrome.serve(pathlib.Path(folder, "docs"))
+            self.addClassCleanup(stop)
+            stands = set()
+            top, box = "document.getElementById('install').offsetTop", "(() => { const r = document.getElementById('window').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(); })()"
+
+            def look(page, end):
+                """The install screen from its top, then from its end as far as the page went before: where its session is, and a picture. The session plays by itself,
+                so only its place counts, and the new link is left out."""
+                page.js("document.head.insertAdjacentHTML('beforeend', '<style id=extra>#window > *, #install a[href=\"#how\"] { visibility: hidden !important }</style>')")
+                seen = []
+                for place in (0, end):
+                    self.move(page, page.js(top) + place)
+                    time.sleep(0.2)
+                    seen.append((page.js(box), page.call("Page.captureScreenshot", format="png")["data"]))
+                page.js("document.getElementById('extra').remove()")
+                return seen
+
+            for size in sizes:
+                # One page after the other: on Linux, Chrome doesn't draw a page while another one is in front of it.
+                before = self.browser.open(url, width=size[0], height=size[1], before=FAST, reduced=reduced)
+                end = before.js("document.getElementById('install').offsetHeight") - size[1]
+                old = look(before, end)
+                before.close()
+                page = self.page(*size, before=FAST, reduced=reduced)
+                for place, (was, old_picture), (now, picture) in zip(("its top", "its end"), old, look(page, end)):
+                    self.assertEqual(now, was, (size, reduced, place, "the session moved"))
+                    self.assertLess(page.js(f"{self.APART}({picture!r}, {old_picture!r})"), 3, (size, reduced, place, "it doesn't look as before"))
+                for place in (0, end):
+                    self.move(page, page.js(top) + place)
+                    self.assertEqual(page.js("look.legible().faint"), [], (size, reduced, place, "the new link is lost on the land"))
+                    if page.js("look.lamp() !== null"):
+                        stands.add(size)
+                self.doCleanups()
+            self.assertEqual(stands, {size for size in sizes if size[1] >= 900}, "the house wasn't compared where it stands")
+
+    def test_the_new_link_leaves_the_install_screen_alone(self):                                       # how B1
+        places = """look.texts().filter(e => e.closest("#install") && !e.closest("#window") && look.text(e) !== "How it works").map(e => { const r = e.getBoundingClientRect(); return [look.text(e), r.left, r.top].join(); })"""
+        for size in ((844, 390), (901, 900), (1440, 900), (1920, 1080)):
+            page = self.page(*size, before=FAST)
+            page.scroll(page.js("document.getElementById('dawn').offsetTop"))
+            lamp = page.js("look.lamp()")
+            page.scroll(page.js("document.getElementById('install').offsetTop"))
+            if page.js("document.getElementById('install').offsetHeight <= innerHeight + 2"):
+                self.assertEqual(page.js("look.lamp()"), lamp, (size, "the house has begun to sink"))
+            with_it = page.js(places), page.js("document.getElementById('install').offsetHeight <= innerHeight + 2")
+            self.assertGreater(len(with_it[0]), 5)
+            without = self.broken(page, "#commands > :last-child { display: none }", lambda: (page.js(places), page.js("document.getElementById('install').offsetHeight <= innerHeight + 2")))
+            self.assertEqual(with_it, tuple(without), (size, "the link moves the screen's words, or makes it too tall for its land"))
+
+    def test_a_turned_phone_stays_on_the_section(self):                                                # how B1
+        # The section's words on the screen: the numbers of the first and of the last one, in page order.
+        reading = """(() => { const on = look.texts().filter(e => e.closest("#how")).flatMap((e, i) => { const r = e.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight ? [i] : []; }); return [Math.min(...on), Math.max(...on)]; })()"""
+        for size in ((390, 844), (320, 568), (768, 1024)):
+            for part in (0, 0.3, 0.6, 1):
+                # Chrome keeps the words in place by itself, with a touch screen when it turns, and elsewhere by anchoring the scroll. Not every browser does.
+                page = self.page(*size, before=FAST)
+                page.js("document.head.insertAdjacentHTML('beforeend', '<style>* { overflow-anchor: none !important }</style>')")
+                page.scroll(page.js(f"(() => {{ const how = document.getElementById('how').offsetTop; return how + (document.documentElement.scrollHeight - innerHeight - how) * {part}; }})()"))
+                first, last = page.js(reading)
+                for turned in (size[::-1], size):
+                    page.resize(*turned)
+                    time.sleep(0.5)
+                    self.rest(page)
+                    page.settle()
+                    self.assertLessEqual(page.js("document.getElementById('how').getBoundingClientRect().top"), turned[1] / 2, (size, part, turned, "it left the section"))
+                    now = page.js(reading)
+                    self.assertTrue(now[0] <= last and first <= now[1], (size, part, turned, "nothing of what was read is still on the screen", [first, last], now))
+                    self.assertGreater(page.js("look.light(look.tint(0, 0, innerWidth, innerHeight))"), 0.5, (size, part, turned))
+                    self.assertEqual(page.js("look.faults()"), [], (size, part, turned))
+
+    # The star's middle and the ring's radius, the four dots, then each point's words: their box, and how close it comes to the star.
+    ROUND = """(() => { const svg = document.querySelector("#how svg"), s = svg.getBoundingClientRect(), x = (s.left + s.right) / 2, y = (s.top + s.bottom) / 2, k = s.width / 760, middle = r => [(r.left + r.right) / 2 - x, (r.top + r.bottom) / 2 - y];
+      const star = svg.querySelector("use").getBoundingClientRect(), dots = [...svg.querySelectorAll("circle")].filter(c => c.getClientRects().length && c.getBoundingClientRect().width).map(c => middle(c.getBoundingClientRect()));
+      const points = [...document.querySelectorAll(".points > li")].map(li => { const all = [...li.children].flatMap(look.boxes), b = { left: Math.min(...all.map(r => r.left)) - x, right: Math.max(...all.map(r => r.right)) - x, top: Math.min(...all.map(r => r.top)) - y, bottom: Math.max(...all.map(r => r.bottom)) - y };
+        return { words: [...li.children].map(look.text), ...b, near: Math.hypot(Math.max(b.left, -b.right, 0), Math.max(b.top, -b.bottom, 0)) }; });
+      return { ring: 140 * k, dot: 6.5 * k, dots, points, star: { left: star.left - x, right: star.right - x, top: star.top - y, bottom: star.bottom - y } }; })()"""
+
+    def around(self, page, size):
+        """The four points stand around the star, clockwise from the top, each by its dot on the ring, and nothing touches."""
+        seen = page.js(self.ROUND)
+        self.assertEqual([p["words"] for p in seen["points"]], self.POINTS, size)
+        self.assertEqual(len(seen["dots"]), 4, size)
+        for (dx, dy), p, dot in zip(((0, -1), (1, 0), (0, 1), (-1, 0)), seen["points"], sorted(seen["dots"], key=lambda d: ((0, -1), (1, 0), (0, 1), (-1, 0)).index((round(d[0] / seen["ring"]), round(d[1] / seen["ring"]))))):
+            self.assertAlmostEqual(dot[0], dx * seen["ring"], delta=1.5, msg=size)
+            self.assertAlmostEqual(dot[1], dy * seen["ring"], delta=1.5, msg=size)
+            x, y = (p["left"] + p["right"]) / 2, (p["top"] + p["bottom"]) / 2
+            self.assertGreater(x * dx + y * dy, seen["ring"], (size, p["words"], "not on its side"))
+            self.assertLess(abs(x * dy + y * dx), 20, (size, p["words"], "not facing its dot"))
+            self.assertGreater(p["near"], seen["ring"] + seen["dot"] + 4, (size, p["words"], "touches the ring"))
+            self.assertLess(p["near"], seen["ring"] + 60, (size, p["words"], "far from its dot"))
+        for i, p in enumerate(seen["points"]):
+            for q in seen["points"][i + 1:]:
+                self.assertTrue(p["right"] + 8 < q["left"] or q["right"] + 8 < p["left"] or p["bottom"] + 8 < q["top"] or q["bottom"] + 8 < p["top"], (size, p["words"], q["words"], "touch"))
+        for side in ("left", "right", "top", "bottom"):
+            self.assertLess(abs(seen["star"][side]), seen["ring"], (size, "the star leaves its ring"))
+
+    def listed(self, page, size):
+        """The four points come one under the other, all under the star, and the ring isn't there without its words."""
+        seen = page.js(self.ROUND)
+        self.assertEqual([p["words"] for p in seen["points"]], self.POINTS, size)
+        self.assertEqual(seen["dots"], [], size)
+        floor = seen["star"]["bottom"]
+        for p in seen["points"]:
+            self.assertGreater(p["top"], floor, (size, p["words"]))
+            self.assertAlmostEqual(p["left"], seen["points"][0]["left"], delta=2, msg=(size, p["words"]))
+            floor = p["bottom"]
+
+    def test_the_four_points_in_order_at_every_size(self):                                             # how B2
+        ring = []
+        for size in self.EVERY:
+            page = self.page(*size, where="#how", before=FAST)
+            (self.around if page.js(self.RING) else self.listed)(page, size)
+            ring += [size] if page.js(self.RING) else []
+        # The ring is there wherever it fits: from 720 pixels wide, unless the window is very low.
+        self.assertEqual(ring, [size for size in self.EVERY if size[0] >= 720 and size[1] > 560])
+
+    def test_a_ring_that_is_too_tight_is_found(self):                                                  # how B2: the check above can fail
+        page = self.page(1440, 900, where="#how", before=FAST)
+        self.around(page, "as it is")
+        for style in (".points { gap: 0 !important }", ".points li:nth-child(2) { translate: -60px }", ".points li:nth-child(4) { translate: 0 90px }", "#how svg { translate: 30px !important }",
+                      ".points li:nth-child(1) { grid-area: 3 / 1 / 4 / -1 !important } .points li:nth-child(3) { grid-area: 1 / 1 / 2 / -1 !important }", "#how circle { display: none }"):
+            with self.assertRaises((AssertionError, ValueError), msg=style):
+                self.broken(page, style, lambda: self.around(page, style))
+
+    def test_the_star_shines_and_stays_while_the_sky_turns(self):                                      # how B2
+        orange = """(async data => { const i = new Image(); i.src = "data:image/png;base64," + data; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext("2d"); c.drawImage(i, 0, 0);
+          const s = document.querySelector("#how use").getBoundingClientRect(), d = c.getImageData(s.left, s.top, s.width, s.height).data; let n = 0; for (let k = 0; k < d.length; k += 4) n += d[k] > 235 && d[k + 1] > 75 && d[k + 1] < 190 && d[k + 2] < 90; return n / (s.width * s.height); })"""
+        turn, star = "document.getElementById('trails').getAttribute('transform')", "(() => { const r = document.querySelector('#how use').getBoundingClientRect(); return [r.left, r.top + scrollY]; })()"
+        for size, reduced, scripts in (((390, 844), False, True), ((1440, 900), False, True), ((1440, 900), True, True), ((390, 844), True, False), ((1440, 900), True, False)):
+            page = self.page(*size, where="#how", before=FAST, reduced=reduced, scripts=scripts)      # without the script, nothing turns either
             page.settle()
-            first = page.js("look.moments()")[0]
-            self.assertEqual((first["time"], first["seen"]), (TIMES[0], 1), width)
-            self.assertEqual(page.js("look.faults()"), [], width)
+            painted = page.js(f"{orange}({page.call('Page.captureScreenshot', format='png')['data']!r})")
+            self.assertGreater(painted, 0.12, (size, scripts, "no star"))       # its box is mostly sky: the logo is two thin blades
+            self.assertGreater(page.js("{}({!r}, {!r})".format(self.APART, *self.pictures(page, "#trails { visibility: hidden }"))), 5, (size, scripts, "no trails"))
+            before, there = page.js(turn), page.js(star)
+            page.scroll(page.js("scrollY + 150"))
+            self.assertEqual(page.js(turn) == before, reduced, (size, reduced, "the trails turn with the scroll, and not with reduced motion"))
+            for now, then in zip(page.js(star), there):
+                self.assertAlmostEqual(now, then, delta=0.5)
+
+    def test_the_end_leads_back_to_the_commands_and_to_the_repository(self):                           # how B6
+        for size in ((320, 360), (320, 568), (390, 844), (844, 390), (1440, 900), (2560, 1440)):
+            page = self.page(*size, touch=size[0] < 900, before=FAST)
+            page.scroll(page.js("document.documentElement.scrollHeight"))
+            page.js("addEventListener('click', e => { const a = e.target.closest('a'); window.went = a && a.href; if (a && a.origin !== location.origin) e.preventDefault(); }, true)")
+            link = "[...document.querySelectorAll('#how a')].find(a => a.textContent === {!r})"
+            self.tap(page, "GitHub", link.format("GitHub"))
+            page.until("window.went", 5)
+            self.assertEqual(page.js("window.went"), REPOSITORY, size)
+            self.tap(page, "Try it", link.format("Try it"))
+            page.until("window.went !== %r" % REPOSITORY, 5)
+            self.rest(page)
+            page.settle()
+            self.assertTrue(page.js("(() => { const c = document.getElementById('command-1'), r = c.getBoundingClientRect(); return look.seen(c) === 1 && r.top >= 0 && r.bottom <= innerHeight && c.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); })()"),
+                            (size, "the first command isn't on the screen"))
+
+    def test_its_links_work_without_the_script(self):                                                  # how B7
+        for size in ((390, 844), (1440, 900)):
+            page = self.page(*size, scripts=False)
+            for link, target in ((0, "how"), (-2, "commands")):        # the first "How it works" on the screen, and "Try it" at the end
+                button = f"[...document.links].filter(a => ['How it works', 'Try it'].includes(a.textContent) && a.getClientRects().length && (a.hash === '#{target}')).at({link if target == 'how' else 0})"
+                self.tap(page, target, button)
+                self.rest(page)
+                self.assertTrue(page.js(f"(() => {{ const r = document.querySelector('#{target} h2, #{target} h3').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }})()"), (size, target))
+            (self.around if page.js(self.RING) else self.listed)(page, size)
+
+    # Every line of the section's words that is whole on the screen, from three pictures: the screen, the screen without its words, and its words alone. Behind a line there
+    # may be the sky, a button or the drawing of the star: its colour must stand out from each pixel there. In front of it there must be nothing: its strokes must all be seen.
+    LINES = """(async (...all) => { const [shown, bare, alone] = await Promise.all(all.map(async data => { const i = new Image(); i.src = "data:image/png;base64," + data; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext("2d"); c.drawImage(i, 0, 0); return c.getImageData(0, 0, i.width, i.height); }));
+      const k = shown.width / innerWidth, known = new Map(), light = (p, i) => { const key = p.data[i] << 16 | p.data[i + 1] << 8 | p.data[i + 2]; if (!known.has(key)) known.set(key, look.light([p.data[i], p.data[i + 1], p.data[i + 2]])); return known.get(key); };
+      const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), measured = [], faint = [];
+      look.texts().filter(e => e.closest("#how")).forEach((e, n) => look.boxes(e).forEach((b, line) => {
+        if (b.top < 0 || b.bottom > innerHeight) return;
+        const colour = getComputedStyle(e).color, solidly = colour.startsWith("rgb(") && look.seen(e) === 1, own = solidly ? look.light(look.colour(colour)) : 0, strokes = []; let worst = solidly ? 99 : 0;
+        const ink = look.colour(colour) || [0, 0, 0], inked = (p, i, by) => Math.max(...ink.map((v, c) => Math.abs(v - p.data[i + c]))) <= by;
+        for (let y = Math.ceil(b.top * k); y < Math.floor(b.bottom * k); y++) for (let x = Math.max(0, Math.ceil(b.left * k)); x < Math.min(shown.width, Math.floor(b.right * k)); x++) { const i = (y * shown.width + x) * 4; worst = Math.min(worst, ratio(own, light(bare, i))); if (inked(alone, i, 12)) strokes.push(inked(shown, i, 24)); }
+        const seen = strokes.length ? strokes.filter(Boolean).length / strokes.length : 0;
+        measured.push(n + "/" + line);
+        if (worst < 4.5 || seen < 0.97) faint.push(look.text(e).slice(0, 40) + ": " + worst.toFixed(2) + " behind, " + Math.round(seen * 100) + "% seen");
+      }));
+      return { measured, faint }; })"""
+
+    def stands_out(self, page, where):
+        """The lines of the section on the screen, each with a contrast of 4.5 at least, whatever is drawn there."""
+        pictures = []
+        for style in ("", "#how, #how * { color: transparent !important; text-decoration-color: transparent !important; transition: none !important }",
+                      # The sky stays, in white: without it, Linux would smooth the letters in another way than in the other two pictures.
+                      "#sky { filter: brightness(0) invert(1) } #how svg { visibility: hidden !important } #how, #how *, #how *::before, #how *::after { background: none !important; box-shadow: none !important }"):
+            page.js(f"document.head.insertAdjacentHTML('beforeend', {'<style id=only>' + style + '</style>'!r})")
+            pictures.append(page.call("Page.captureScreenshot", format="png")["data"])
+            page.js("document.getElementById('only').remove()")
+        lines = page.js(f"{self.LINES}({', '.join(map(repr, pictures))})")
+        self.assertEqual(lines["faint"], [], where)
+        return lines["measured"]
+
+    ALL_LINES = "look.texts().filter(e => e.closest('#how')).flatMap((e, n) => look.boxes(e).map((b, line) => n + '/' + line))"
+
+    def every_line(self, page, where, look=lambda y: None):
+        """Go through the section and measure each of its lines."""
+        measured, y, end = set(), page.js("document.getElementById('how').offsetTop"), page.js("document.documentElement.scrollHeight - innerHeight")
+        while y is not None:
+            self.move(page, y)
+            look(y)
+            measured.update(self.stands_out(page, (where, y)))
+            y = None if y >= end else min(end, y + page.js("innerHeight") * 0.6)
+        self.assertGreater(len(measured), 20, where)
+        self.assertEqual([line for line in page.js(self.ALL_LINES) if line not in measured], [], (where, "never measured"))
+
+    def test_every_word_stands_out_on_phones(self):                                                    # how B8
+        for size in ((320, 360), (390, 844), (844, 390)):
+            self.every_line(self.page(*size, density=2, before=FAST), size)
+
+    def test_every_word_stands_out_on_larger_screens(self):                                            # how B8
+        for size in ((720, 561), (1024, 768), (1440, 900), (2560, 1440)):
+            self.every_line(self.page(*size, density=1 if size[0] > 2000 else 2, before=FAST), size)
+
+    def test_words_lost_in_the_drawing_are_found(self):                                                # how B8: the checks above can fail
+        page = self.page(1440, 900, where="#how", density=2, before=FAST)
+        page.settle()
+        self.assertGreater(len(self.stands_out(page, "as it is")), 10)
+        for style in ("#how svg { background: #17335c; mask: none !important }", "#how .orbit::after { content: ''; position: absolute; inset: 0; background: #fff }", "#how h2 { color: #4f5d6d }",
+                      "#how svg { z-index: 2; mask: none !important } #trails path { stroke: #fff !important; stroke-width: 7px !important } #trails g { opacity: 1 !important }",
+                      "#how h2 { position: relative } #how h2::after { content: ''; position: absolute; left: 0; top: 0; width: 30%; height: 100%; background: #b7d2e6 }",
+                      "#how .points p { color: rgb(20 26 39 / 0.6) }", "#how .points { opacity: 0.7 }"):
+            with self.assertRaises(AssertionError, msg=style):
+                self.broken(page, style, lambda: self.stands_out(page, style))
+        page.scroll(page.js("document.querySelector('.steps').getBoundingClientRect().top + scrollY - 60"))
+        self.assertGreater(len(self.stands_out(page, "the steps")), 10)
+        for style in (".steps strong { color: transparent }", ".steps strong { color: #7a8597 }", ".steps span { color: #5b6b8c }"):
+            with self.assertRaises(AssertionError, msg=style):
+                self.broken(page, style, lambda: self.stands_out(page, style))
+
+    # Text twice as large, in the two ways browsers have: every text of the section, as when a phone or Firefox enlarges text alone, or the size of text set in Chrome.
+    DOUBLE = """(() => { const how = document.getElementById("how"), all = [how, ...how.querySelectorAll("*")].map(e => [e, parseFloat(getComputedStyle(e).fontSize)]);
+      for (const [e, size] of all) e.style.fontSize = 2 * size + "px"; dispatchEvent(new Event("resize")); return all.every(([e, size]) => parseFloat(getComputedStyle(e).fontSize) === 2 * size); })()"""
+
+    def large(self, *sizes):
+        for size in sizes:
+            for way in ("text alone", "Chrome's setting"):
+                page = self.page(*size, before=FAST, reduced=True)
+                if way == "text alone":
+                    self.assertTrue(page.js(self.DOUBLE))
+                else:
+                    usual = page.js("parseFloat(getComputedStyle(document.querySelector('.points p')).fontSize)")
+                    page.call("Page.setFontSizes", fontSizes={"standard": 32, "fixed": 26})
+                    page.until(f"parseFloat(getComputedStyle(document.querySelector('.points p')).fontSize) >= {2 * min(usual, 16)}", 5)
+                time.sleep(0.3)
+                (self.around if page.js(self.RING) else self.listed)(page, (size, way))
+                # The session above may be at work on its newest line: it isn't this section's.
+                self.every_line(page, (size, way), lambda y: self.assertEqual(page.js("look.faults().filter(f => !f.startsWith('the newest line'))"), [], (size, way, y)))
+                self.doCleanups()
+
+    def test_twice_as_large_on_phones(self):                                                           # how B8
+        self.large((320, 360), (320, 568), (390, 844), (844, 390))
+
+    def test_twice_as_large_on_middle_screens(self):                                                   # how B8
+        self.large((600, 360), (768, 1024), (1024, 768), (1280, 560))
+
+    def test_twice_as_large_on_large_screens(self):                                                    # how B8
+        self.large((1366, 768), (1440, 900), (1920, 1080), (2560, 1440))
 
 
 class Sizes(Case):
@@ -706,46 +1078,46 @@ class Sizes(Case):
             page.js(f"document.getElementById('view').scrollTo({{top: {place}, behavior: 'instant'}})")
             self.assertTrue(any("can't be read" in f for f in page.js("look.faults()")), place)
 
-    def test_a_very_small_phone(self):                                                                 # B10
+    def test_a_very_small_phone(self):                                                                 # B10, how B8
         self.read(320, 568)
 
-    def test_the_smallest_screen(self):                                                                # B10
+    def test_the_smallest_screen(self):                                                                # B10, how B8
         self.read(320, 360)
 
-    def test_a_small_phone(self):                                                                      # B10
+    def test_a_small_phone(self):                                                                      # B10, how B8
         self.read(360, 640)
 
-    def test_a_phone(self):                                                                            # B10
+    def test_a_phone(self):                                                                            # B10, how B8
         self.read(390, 844)
 
-    def test_a_small_phone_held_sideways(self):                                                        # B10
+    def test_a_small_phone_held_sideways(self):                                                        # B10, how B8
         self.read(640, 360)
 
-    def test_a_phone_held_sideways(self):                                                              # B10
+    def test_a_phone_held_sideways(self):                                                              # B10, how B8
         self.read(844, 390)
 
-    def test_the_shortest_wide_screen(self):                                                           # B10
+    def test_the_shortest_wide_screen(self):                                                           # B10, how B8
         self.read(600, 360)
 
-    def test_an_older_phone_held_sideways(self):                                                       # B10
+    def test_an_older_phone_held_sideways(self):                                                       # B10, how B8
         self.read(667, 375)
 
-    def test_a_tablet(self):                                                                           # B10
+    def test_a_tablet(self):                                                                           # B10, how B8
         self.read(768, 1024)
 
-    def test_a_narrow_window(self):                                                                    # B10
+    def test_a_narrow_window(self):                                                                    # B10, how B8
         self.read(901, 700)
 
-    def test_a_small_laptop(self):                                                                     # B10
+    def test_a_small_laptop(self):                                                                     # B10, how B8
         self.read(1280, 660)
 
-    def test_a_laptop(self):                                                                           # B10
+    def test_a_laptop(self):                                                                           # B10, how B8
         self.read(1440, 900)
 
-    def test_a_large_screen(self):                                                                     # B10
+    def test_a_large_screen(self):                                                                     # B10, how B8
         self.read(1920, 1080)
 
-    def test_a_very_large_screen(self):                                                                # B10
+    def test_a_very_large_screen(self):                                                                # B10, how B8
         self.read(2560, 1440)
 
     def longer(self, *size):
@@ -754,15 +1126,15 @@ class Sizes(Case):
         for what in ("look.lines()[0]", "document.querySelector('#log h3').textContent", "document.querySelector('#hero p').textContent", "document.querySelector('#stages li').textContent"):
             self.assertGreaterEqual(len(page.js(what)), 1.3 * len(usual.js(what)), what)
 
-    def test_longer_words_on_a_phone(self):                                                            # B11
+    def test_longer_words_on_a_phone(self):                                                            # B11, how B8
         self.longer(360, 800)
 
-    def test_longer_words_on_a_laptop(self):                                                           # B11
+    def test_longer_words_on_a_laptop(self):                                                           # B11, how B8
         self.longer(1440, 900)
 
 
 class Everyone(Case):
-    def test_reduced_motion_steps_instead_of_moving(self):                                             # B12
+    def test_reduced_motion_steps_instead_of_moving(self):                                             # B12, how B7
         self.push_down(self.page(1000, 700, reduced=True))
         page = self.page(1000, 700, reduced=True)
         picture, skies, met = "document.getElementById('sky').toDataURL()", [], set()
@@ -789,6 +1161,9 @@ class Everyone(Case):
         self.assertEqual(page.js("look.seen(document.getElementById('morning'))"), 1)
         go("document.getElementById('install').offsetTop")
         self.assertEqual(page.js("['window', 'commands', 'head'].map(i => look.seen(document.getElementById(i)))"), [1, 1, 1])
+        for y in page.js("look.ending()"):
+            go(str(y))
+        go("document.getElementById('install').offsetTop")
         self.assertEqual([t for t in page.js("look.texts().filter(e => !e.closest('#window')).map(look.text)") if t not in met], [], "never shown")
         # How far the transcript is from its last line, at its closest over four images: a glide takes many more.
         at_the_end = ("(async () => { const v = document.getElementById('view'); let least = 1e9; for (let i = 0; i < 4; i++) { await new Promise(r => requestAnimationFrame(r)); "
@@ -813,10 +1188,10 @@ class Everyone(Case):
         page.js("look.press('Install it'); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         self.assertTrue(page.js(COMMANDS_SHOWN), "the page glides to the commands")
 
-    def test_without_javascript_everything_can_be_read(self):                                          # B13
+    def test_without_javascript_everything_can_be_read(self):                                          # B13, how B7
         self.plain(scripts=False)
 
-    def test_an_older_browser_gets_the_plain_page(self):                                               # B13, edge case
+    def test_an_older_browser_gets_the_plain_page(self):                                               # B13, how B7, edge case
         self.plain(before="CSS.supports = () => false;")
 
     def plain(self, **options):
@@ -826,7 +1201,7 @@ class Everyone(Case):
             self.push_down(page)
             self.assertEqual(page.js("look.moments()"), [{"time": t, "seen": 1} for t in TIMES])
             words = page.js("look.words().map(e => look.text(e)).join('\\n')")
-            for part in ["Good morning.", "Your turn.", "1 open point", "You approved this.", "11 caught", "Stop blocked", "EVERYTHING MATCHES THE INTENT.", *COMMANDS]:
+            for part in ["Good morning.", "Your turn.", "1 open point", "You approved this.", "11 caught", "Stop blocked", "EVERYTHING MATCHES THE INTENT.", *COMMANDS, *How.TITLES, *(w for point in How.POINTS for w in point), "You approve behaviours, not tests."]:
                 self.assertIn(part, words)
             self.assertTrue(page.js(f"[...document.links].some(a => a.href === {REPOSITORY!r} && look.seen(a) === 1)"))
             self.assertEqual(page.js("[...document.querySelectorAll('button')].filter(b => look.seen(b)).length"), 0)
@@ -862,10 +1237,10 @@ class Everyone(Case):
             self.assertGreaterEqual(self.ring(page), 3, f"no visible focus on {order[-1]}")
         self.assertEqual(order, ["Lodestar", "GitHub", "Try it", "How it works", "view"])
 
-    def test_the_keyboard_alone_is_enough(self):                                                       # B14
+    def test_the_keyboard_alone_is_enough(self):                                                       # B14, how B7
         self.keyboard(["Lodestar", "How it works", "GitHub", "Try it"], 1440, 900)
 
-    def test_the_keyboard_alone_is_enough_on_a_phone(self):                                            # B14
+    def test_the_keyboard_alone_is_enough_on_a_phone(self):                                            # B14, how B7
         self.keyboard(["Lodestar", "GitHub", "Try it"], 390, 844)
 
     def keyboard(self, menu, *size):
@@ -900,22 +1275,15 @@ class Everyone(Case):
         page.until(back, 5)
         self.wait_for(page, "Install it")
         self.assertIn("EVERYTHING MATCHES THE INTENT.", page.js("look.lines()"))
-        tab_to("README on GitHub")
+        for link in How.LINKS:                   # to the end of the page
+            tab_to(link)
         self.assertEqual(order, [*menu, "view", "Per API key", "Per IP address", "Approve", "Let it code anyway",
-                                 "Approve", "Install it", "Play again", "Copy", "Copy", "README on GitHub"])
+                                 "Approve", "Install it", "Play again", "Copy", "Copy", "README on GitHub", *How.LINKS])
         page.js("[...document.querySelectorAll('#acts button')][1].focus()")
         self.restart(page, lambda: page.press("Enter"))
 
 
 class Contrast(Case):
-    def move(self, page, y):
-        """Go there and wait for the picture and the ink. With reduced motion nothing glides or fades: two images are enough."""
-        if page.js("matchMedia('(prefers-reduced-motion: reduce)').matches"):
-            page.js(f"scrollTo({{top: {y}, behavior: 'instant'}}); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
-        else:
-            page.scroll(y)
-            time.sleep(0.4)      # the ink takes a moment to turn from white to dark
-
     def check(self, width, height, density, **options):
         page, measured = self.page(width, height, density=density, before=FAST, **options), set()
 
@@ -938,6 +1306,10 @@ class Contrast(Case):
         for part in range(1, 20):
             self.move(page, page.js(f"document.getElementById('dawn').offsetTop + (document.getElementById('install').offsetTop - document.getElementById('dawn').offsetTop) * {part / 20}"))
             look(f"last screen coming in, {part}")
+        # While the visitor leaves it, the land sinks and the words on how it works come up in its place.
+        for part in range(1, 20):
+            self.move(page, page.js(f"(() => {{ const how = document.getElementById('how').offsetTop; return how - innerHeight * {1 - part / 20}; }})()"))
+            look(f"how it works coming in, {part}")
         self.assertEqual([t for t in page.js("look.texts().filter(e => !e.closest('#window')).map(e => look.text(e))") if t not in measured], [], "never measured")
         for label in ("Per API key", "Let it code anyway", "Approve", "Install it"):
             self.wait_for(page, label)
@@ -964,37 +1336,37 @@ class Contrast(Case):
             faint = self.broken(page, style, lambda: page.js("look.legible()")["faint"])
             self.assertTrue(any(expected in t for t in faint), (style, faint))
 
-    def test_on_a_laptop(self):                                                                        # B15
+    def test_on_a_laptop(self):                                                                        # B15, how B8
         self.check(1440, 900, 1)
 
-    def test_on_a_dense_laptop(self):                                                                  # B15
+    def test_on_a_dense_laptop(self):                                                                  # B15, how B8
         self.check(1440, 900, 2)
 
-    def test_on_a_phone(self):                                                                         # B15
+    def test_on_a_phone(self):                                                                         # B15, how B8
         self.check(390, 844, 1)
 
-    def test_on_a_dense_phone(self):                                                                   # B15
+    def test_on_a_dense_phone(self):                                                                   # B15, how B8
         self.check(390, 844, 2)
 
-    def test_on_a_dense_phone_held_sideways(self):                                                     # B15
+    def test_on_a_dense_phone_held_sideways(self):                                                     # B15, how B8
         self.check(844, 390, 2)
 
-    def test_on_a_small_dense_phone(self):                                                             # B15
+    def test_on_a_small_dense_phone(self):                                                             # B15, how B8
         self.check(320, 568, 2)
 
-    def test_on_a_short_phone(self):                                                                   # B15
+    def test_on_a_short_phone(self):                                                                   # B15, how B8
         self.check(412, 600, 1)
 
-    def test_on_a_short_laptop_window(self):                                                           # B15
+    def test_on_a_short_laptop_window(self):                                                           # B15, how B8
         self.check(1440, 700, 1)
 
-    def test_on_a_phone_with_reduced_motion(self):                                                     # B12, B15
+    def test_on_a_phone_with_reduced_motion(self):                                                     # B12, B15, how B8
         self.check(390, 844, 1, reduced=True)
 
-    def test_on_a_phone_held_sideways_with_reduced_motion(self):                                       # B10, B12, B15
+    def test_on_a_phone_held_sideways_with_reduced_motion(self):                                       # B10, B12, B15, how B8
         self.check(667, 375, 1, reduced=True)
 
-    def test_on_a_laptop_with_reduced_motion(self):                                                    # B12, B15
+    def test_on_a_laptop_with_reduced_motion(self):                                                    # B12, B15, how B8
         self.check(1440, 900, 1, reduced=True)
 
     def crossing(self, sizes, step, **options):
@@ -1023,15 +1395,15 @@ class Contrast(Case):
         self.crossing(((600, 360), (640, 360), (667, 375), (740, 360), (800, 360), (800, 480), (844, 390), (600, 560), (700, 540), (901, 561), (1440, 700), (1440, 900)), 10, reduced=True)
 
     # The two places where words move in front of something, the star and the dark land, walked four pixels at a time: a fault may last for a few pixels only.
-    # In the night between them, with reduced motion, the words stay in place and the sky only changes from one moment to the next: each moment is measured once.
+    # In the section on how it works nothing is left behind the words but the sky. In the night between them, with reduced motion, the words stay in place and the sky only changes from one moment to the next: each moment is measured once.
     def walk(self, *sizes):
         for size in sizes:
             page = self.page(*size, before=FAST, reduced=True)
             faint, seen, y = [], set(), 0
             while y is not None:                 # 25 places at a time: on a slow machine, Chrome would take more than a minute to answer for the whole way
                 found, texts, y = page.js("""(async y => {
-                  const found = [], dawn = document.getElementById("dawn").offsetTop, end = document.documentElement.scrollHeight - innerHeight, seen = new Set();
-                  for (let places = 0; places < 25 && y <= end; places++, y = y >= innerHeight / 2 && y < dawn ? dawn : y + 4) {
+                  const found = [], dawn = document.getElementById("dawn").offsetTop, how = document.getElementById("how").offsetTop, end = document.documentElement.scrollHeight - innerHeight, seen = new Set();
+                  for (let places = 0; places < 25 && y <= end; places++, y = y >= innerHeight / 2 && y < dawn ? dawn : y < how ? y + 4 : y + innerHeight / 3) {
                     scrollTo({ top: y, behavior: "instant" });
                     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                     const now = look.legible();
@@ -1050,10 +1422,10 @@ class Contrast(Case):
             self.assertEqual(faint, [], size)
             self.assertGreater(len(seen), 15, (size, "hardly anything was measured"))
 
-    def test_no_word_gets_faint_for_a_few_pixels_on_a_phone(self):                                     # B12, B15
+    def test_no_word_gets_faint_for_a_few_pixels_on_a_phone(self):                                     # B12, B15, how B8
         self.walk((320, 568), (360, 640), (390, 844))
 
-    def test_no_word_gets_faint_for_a_few_pixels_elsewhere(self):                                      # B12, B15
+    def test_no_word_gets_faint_for_a_few_pixels_elsewhere(self):                                      # B12, B15, how B8
         self.walk((320, 360), (667, 375), (768, 1024), (1440, 900))
 
     def test_the_page_is_the_same_wherever_it_was_measured(self):                                      # B1, B2, B10, B15, edge cases
@@ -1101,10 +1473,10 @@ class Contrast(Case):
         for now, then in zip(page.js(seen), before):
             self.assertAlmostEqual(now, then, delta=1)
 
-    def test_on_the_smallest_screen(self):                                                             # B15
+    def test_on_the_smallest_screen(self):                                                             # B15, how B8
         self.check(320, 360, 1)
 
-    def test_on_the_shortest_wide_screen(self):                                                        # B15
+    def test_on_the_shortest_wide_screen(self):                                                        # B15, how B8
         self.check(600, 360, 1)
 
 
