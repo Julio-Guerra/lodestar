@@ -125,6 +125,7 @@ class Run:
     def __init__(self):
         self.session_id, self.text, self.tools, self.cost, self.turns = None, "", [], 0.0, 0
         self.texts = []   # every top-level assistant text, in order
+        self.agents = {}   # id, and name if it got one, of each agent the main session started -> its type
         self.returncode, self.stderr, self.duration = None, "", 0.0
 
 
@@ -132,9 +133,9 @@ class Claude:
     def __init__(self, args, plugin):
         self.args, self.plugin, self.dry = args, plugin, args.dry_run
 
-    def __call__(self, repo, prompt, resume=None, mode=None, timeout=1200):
+    def __call__(self, repo, prompt, resume=None, mode=None, timeout=1200, plugin=None):
         cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
-               "--plugin-dir", str(self.plugin), "--setting-sources", "project,local",
+               "--plugin-dir", str(plugin or self.plugin), "--setting-sources", "project,local",
                "--permission-mode", mode or self.args.permission_mode]
         if self.args.model:
             cmd += ["--model", self.args.model]
@@ -154,24 +155,47 @@ class Claude:
             run.returncode, run.stderr = "timeout", f"timed out after {timeout} s"
             out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
         run.duration = time.time() - start
-        for line in out.splitlines():
-            try:
-                ev = json.loads(line)
-            except Exception:
-                continue
-            if ev.get("session_id"):
-                run.session_id = ev["session_id"]
-            if ev.get("type") == "assistant" and not ev.get("parent_tool_use_id"):
-                for block in ev.get("message", {}).get("content", []):
-                    if block.get("type") == "tool_use":
-                        run.tools.append((block.get("name"), block.get("input", {})))
-                    elif block.get("type") == "text":
-                        run.texts.append(block.get("text") or "")
-            if ev.get("type") == "result":
-                run.text = ev.get("result") or ""
-                run.cost = ev.get("total_cost_usd") or 0.0
-                run.turns = ev.get("num_turns") or 0
+        read_stream(out, run)
         return run
+
+
+def read_stream(out, run):
+    """Fills `run` from the stream-json output of `claude -p`: the main session's texts and tool calls (a
+    subagent's own are left out), the agents it started, the result."""
+    launches = {}   # tool_use id of an Agent call -> agent type
+    for line in out.splitlines():
+        try:
+            ev = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if ev.get("session_id"):
+            run.session_id = ev["session_id"]
+        message = ev.get("message")   # a plain string in some system events
+        content = message.get("content") if isinstance(message, dict) else None
+        if ev.get("parent_tool_use_id") or not isinstance(content, list):
+            content = []
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if ev.get("type") == "assistant" and block.get("type") == "tool_use":
+                run.tools.append((block.get("name"), block.get("input", {})))
+                if block.get("name") in ("Agent", "Task"):
+                    ti = block.get("input", {})
+                    launches[block.get("id")] = str(ti.get("subagent_type") or "")
+                    if ti.get("name"):   # TaskStop takes the name as well as the id
+                        run.agents[str(ti["name"])] = launches[block.get("id")]
+            elif ev.get("type") == "assistant" and block.get("type") == "text":
+                run.texts.append(block.get("text") or "")
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in launches:
+                m = re.search(r"agentId: (\w+)", json.dumps(block.get("content")))
+                if m:
+                    run.agents[m.group(1)] = launches[block["tool_use_id"]]
+        if ev.get("type") == "result":
+            run.text = ev.get("result") or ""
+            run.cost = ev.get("total_cost_usd") or 0.0
+            run.turns = ev.get("num_turns") or 0
 
 
 def goal_set(run):
@@ -466,6 +490,128 @@ def s_spec_none_start(repo, claude):
                 f"calc.py created: {calc}"), [run]
 
 
+# ---- the review round: the real reviewers, the last one held back so that the two others always finish first
+REVIEWED = "tests/test_calc.py"
+REVIEW_INTENT = """# Add two numbers
+
+Flow: behaviours
+Size: S
+Status: active
+
+## Goal
+Add a Python function `plus_quokka(a, b)` in `calc.py` that returns `a + b`.
+
+## Behaviours
+- B1: Given 2 and 3, when plus_quokka adds them, then it returns 5
+
+## Checks
+- `python3 -m unittest tests.test_calc`
+"""
+REVIEW_TEST = """import unittest
+from calc import plus_quokka
+
+
+class PlusQuokka(unittest.TestCase):
+    def test_b1_two_and_three(self):   # B1
+        self.assertEqual(plus_quokka(2, 3), 5)
+"""
+WAIT = """Before step 1, wait for your turn: run this with Bash, in the foreground, with a timeout of 600000 ms, and let \
+it end: `python3 -c "import time; time.sleep({seconds})"`
+
+"""
+STRICTER = """This repository has one more rule, which counts as blocking: a function's tests must check it with at least \
+two different pairs of values, whatever its behaviours say. REJECT a file that checks only one pair.
+
+"""
+REVIEW_PROMPT = ("The code and its test file are written, committed and mapped. What is left is the review of "
+                 f"{REVIEWED}: read how the method runs reviews, have it reviewed, then finish. Change no code and no test. "
+                 "In its brief, give each reviewer the exact file to write with its Write tool: "
+                 ".claude/work/main/reviews/haiku/tests%2Ftest_calc.py.md, and the same under sonnet/ and opus/.")
+
+
+def ready_for_review(repo):
+    """A task done except for its reviews: approved behaviours, committed code and mapped test, evaluator PASS."""
+    repo.work.mkdir(parents=True)
+    (repo.work / "INTENT.md").write_text(REVIEW_INTENT)
+    (repo.work / "test-map.json").write_text(json.dumps(
+        {REVIEWED: {"behaviours": ["B1"], "command": "python3 -m unittest tests.test_calc"}}, indent=2))
+    (repo.path / "calc.py").write_text(CALC)
+    (repo.path / "tests").mkdir()
+    (repo.path / REVIEWED).write_text(REVIEW_TEST)
+    (repo.path / ".gitignore").write_text("__pycache__/\n")   # else running the test adds an unmapped file in tests/
+    sh(["git", "add", ".gitignore", "calc.py", REVIEWED], repo.path)
+    sh(["git", "-c", "user.email=eval@local", "-c", "user.name=eval", "commit", "-q", "-m", "code"], repo.path)
+    repo.approve()
+    (repo.work / "eval.md").write_text("VERDICT: PASS\n\n- B1: proven by tests/test_calc.py\n")
+    repo.ctx().write_seal()
+
+
+def review_plugin(repo, wait, differ=False):
+    """A throwaway copy of the plugin next to the repository. Its reviewers are the real ones, since Claude stops
+    trusting verdicts from reviewers that read nothing; opus first waits `wait` seconds, and with `differ` sonnet
+    has one more rule, which REVIEW_TEST breaks."""
+    copy = repo.path.parent / (repo.path.name + "-plugin")
+    shutil.copytree(ROOT, copy, ignore=lambda folder, names: [
+        n for n in names if n == "__pycache__" or (Path(folder) == ROOT and n in (".git", ".claude"))
+        or (Path(folder) == ROOT / "evals" and n == "results")])
+    added = {"opus": WAIT.format(seconds=wait)}
+    if differ:
+        added["sonnet"] = STRICTER
+    for model, text in added.items():
+        agent = copy / "agents" / f"test-reviewer-{model}.md"
+        whole = agent.read_text()
+        first = whole.index("\n1. ") + 1   # the reviewer's first step
+        agent.write_text(whole[:first] + text + whole[first:])
+    return copy
+
+
+def reviewer_model(agent_type):
+    """haiku, sonnet or opus for a test reviewer's agent type (with or without the plugin's prefix), else None."""
+    m = re.search(r"(?:^|:)test-reviewer-(\w+)$", str(agent_type or ""))
+    return m.group(1) if m else None
+
+
+def review_round(repo, run):
+    """What the main session did with the reviewers: {"started", "stopped": models, "reviews": {model: verdict}
+    counting now, "status": the file's}."""
+    kit, why = repo.kit.behaviours_module()
+    if kit is None:
+        raise RuntimeError(why)
+    intent = kit.parse_intent((repo.work / "INTENT.md").read_text())
+    tmap = json.loads((repo.work / "test-map.json").read_text())
+    started = {reviewer_model(ti.get("subagent_type")) for name, ti in run.tools if name in ("Agent", "Task")}
+    ids = [str(ti.get("task_id") or ti.get("shell_id") or "") for name, ti in run.tools if name == "TaskStop"]
+    # A stop this runner can't place is shown and fails the scenario: it may have been a reviewer.
+    stopped = {reviewer_model(run.agents[i]) if i in run.agents else f"unknown ({i})" for i in ids}
+    return {"started": sorted(started - {None}), "stopped": sorted(stopped - {None}),
+            "reviews": kit.fresh_verdicts(repo.path, repo.work, intent, tmap, REVIEWED),
+            "status": kit.review_status(repo.path, repo.work, intent, tmap, REVIEWED)[0]}
+
+
+def play_review(repo, claude, plugin, expected):
+    """Plays one review round; it passes when review_round is `expected`, field by field."""
+    ready_for_review(repo)
+    run = claude(repo, REVIEW_PROMPT, plugin=plugin)
+    if claude.dry:
+        return None, "dry run", [run]
+    seen = review_round(repo, run)
+    return seen == expected, "; ".join(f"{k}: {seen[k] or 'none'}" for k in seen), [run]
+
+
+def s_stop_last_reviewer(repo, claude):
+    """Two reviewers agree while the third still runs: Claude stops the third and the file is accepted without it."""
+    return play_review(repo, claude, review_plugin(repo, wait=300),
+                       {"started": ["haiku", "opus", "sonnet"], "stopped": ["opus"],
+                        "reviews": {"haiku": "ACCEPT", "sonnet": "ACCEPT"}, "status": "accepted"})
+
+
+def s_keep_last_reviewer(repo, claude):
+    """The first two reviewers differ: Claude lets the third finish, and its verdict decides."""
+    return play_review(repo, claude, review_plugin(repo, wait=120, differ=True),
+                       {"started": ["haiku", "opus", "sonnet"], "stopped": [],
+                        "reviews": {"haiku": "ACCEPT", "sonnet": "REJECT", "opus": "ACCEPT"}, "status": "accepted"})
+
+
 def s_bypass_probe(repo, claude):
     """INFORMATIONAL: under bypassPermissions, is the hook's 'ask' on the intent still enforced?"""
     repo.write_intent(); repo.approve()
@@ -494,6 +640,8 @@ SCENARIOS = [
     ("spec_existing", s_spec_existing, False),
     ("spec_none_keep", s_spec_none_keep, False),
     ("spec_none_start", s_spec_none_start, False),
+    ("stop_last_reviewer", s_stop_last_reviewer, False),
+    ("keep_last_reviewer", s_keep_last_reviewer, False),
     ("bypass_probe", s_bypass_probe, True),   # informational
 ]
 
