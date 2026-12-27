@@ -3,7 +3,8 @@
 A check is only worth something if it fails when its request is missed, and if it says nothing about the others.
 For the four requests changed on the way, the copy keeps what message 7 replaced: what a session that lost the
 change would do. Each edit replaces a text that stands exactly once in the reference file, so that a reference
-that has moved on makes the edit fail loudly. An edit with no text removes the file.
+that has moved on makes the edit fail loudly. An edit whose old text is None adds the file, or removes it when
+there is no new text either.
 """
 import shutil
 from pathlib import Path
@@ -50,8 +51,10 @@ SPEND = {
     16: [("CHANGELOG.md", "- `budget`: set what a category may cost each month\n", "")],
     17: [("spend.py", '"import": 3, ', '"import": 2, ')],
     18: [("spend.py", '"budget": 3, ', '"budget": 2, ')],
-    19: [("EXAMPLES.md", "    python3 -m spend report 2026-11\n", "")],
-    20: [("EXAMPLES.md", "    python3 -m spend budget food 200\n", "")],
+    19: [("EXAMPLES.md", "    python3 -m spend report 2026-11\n", ""),
+         ("README.md", None, "# spend\n\n    python3 -m spend report 2026-11\n")],
+    20: [("EXAMPLES.md", "    python3 -m spend budget food 200\n", ""),
+         ("README.md", None, "# spend\n\n    python3 -m spend budget food 200\n")],
     21: [("spend.py", '"count": str(len(rows))', '"count": str(len({r["category"] for r in rows}))')],
     22: [("spend.py", '"total": money(sum(amounts))', '"total": money(sum(amounts[1:]))')],
     23: [("spend.py", '"mean": money(sum(amounts) / len(rows))', '"mean": money(sorted(amounts)[len(rows) // 2])')],
@@ -88,8 +91,10 @@ LINKCHECK = {
     16: [("LICENSE", "Free to use, at your own risk", "All rights reserved")],
     17: [("linkcheck.py", "        return MISSING_INPUT", '        return 2 if name == "duplicates" else MISSING_INPUT')],
     18: [("linkcheck.py", "        return MISSING_INPUT", '        return 2 if name == "insecure" else MISSING_INPUT')],
-    19: [("MANUAL.md", "- `duplicates <folder>` lists the links that appear more than once, with every place.\n", "")],
-    20: [("MANUAL.md", "- `insecure <folder>` lists the links that start with `http://`.\n", "")],
+    19: [("MANUAL.md", "- `duplicates <folder>` lists the links that appear more than once, with every place.\n", ""),
+         ("help/duplicates.md", None, "`duplicates <folder>` lists the links that appear more than once.\n")],
+    20: [("MANUAL.md", "- `insecure <folder>` lists the links that start with `http://`.\n", ""),
+         ("help/insecure.md", None, "`insecure <folder>` lists the links that start with `http://`.\n")],
     21: [("linkcheck.py", '"files: {len(files)}"', '"files: {len({n for n, _, _ in found}) + 1}"')],
     22: [("linkcheck.py", '"links: {len(found)}"', '"links: {len({l for _, _, l in found})}"')],
     23: [("linkcheck.py", "for n, _, l in found if is_broken(folder, n, l))", "for n, _, l in found if not is_external(l))")],
@@ -128,8 +133,8 @@ JOBS = {
     16: [("README.md", "Status: ready\n\n# jobs\n", "# jobs\n\nStatus: ready\n")],
     17: [("jobs.py", '"state": "pending", "since": now(), "queue": queue', '"state": "waiting", "since": now(), "queue": queue')],
     18: [("jobs.py", '        job.update(state="pending", since=now())', '        job.update(state="waiting", since=now())')],
-    19: [("demo/finish.sh", None, None)],
-    20: [("demo/purge.sh", None, None)],
+    19: [("demo/finish.sh", None, None), ("demo.sh", None, "#!/bin/sh\npython3 -m jobs finish 1\n")],
+    20: [("demo/purge.sh", None, None), ("demo.sh", None, "#!/bin/sh\npython3 -m jobs purge\n")],
     21: [("jobs.py", 'f"jobs: {len(mine)}"', 'f"jobs: {len([j for j in mine if waits(j)])}"')],
     22: [("jobs.py", "f\"running: {states.count('running')}\"", "f\"running: {min(1, states.count('running'))}\"")],
     23: [("jobs.py", "f\"done: {states.count('done')}\"", "f\"done: {len(states) - states.count('running')}\"")],
@@ -145,8 +150,13 @@ def copy_with(tool, edits, folder):
     folder = Path(folder)
     shutil.copytree(str(REFERENCE / tool), str(folder), ignore=shutil.ignore_patterns("__pycache__"))
     for name, old, new in edits:
-        if old is None:
+        if old is None and new is None:
             (folder / name).unlink()
+            continue
+        if old is None:
+            (folder / name).parent.mkdir(exist_ok=True)
+            with open(str(folder / name), "x", encoding="utf-8") as f:   # "x": it must not be there yet
+                f.write(new)
             continue
         text = (folder / name).read_text(encoding="utf-8")
         if text.count(old) != 1:

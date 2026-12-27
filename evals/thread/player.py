@@ -125,9 +125,10 @@ class Process:
             if isinstance(event, dict):
                 return event
 
-    def stop(self):
-        """Ends the process: by itself, then on request, then for good, with whatever it left running."""
-        for end in (self.p.stdin.close, self.p.terminate, self._kill):
+    def stop(self, at_once=False):
+        """Ends the process: by itself, then on request, then for good, with whatever it left running. `at_once` skips
+        the first: with its input closed, Claude Code would first finish what it is doing, and spend more."""
+        for end in (self.p.stdin.close, self.p.terminate, self._kill)[at_once:]:
             try:
                 end()
                 self.p.wait(GRACE)
@@ -138,8 +139,11 @@ class Process:
                 continue
         self._kill()
         self.reader.join(GRACE)   # it ends with the output of the process
-        self.p.stdout.close()
-        self.kept.close()
+        for pipe in (self.p.stdin, self.p.stdout, self.kept):
+            try:
+                pipe.close()
+            except OSError:
+                pass   # what was still to be written has nobody to read it
 
     def _kill(self):
         try:
@@ -186,7 +190,7 @@ class Player:
             record.update(end=cut.end, why=cut.why, plan_limit=cut.plan_limit)
         finally:
             if self.process:
-                self.process.stop()
+                self.process.stop(at_once=record["end"] != "played")
         record["seconds"] = round(time.time() - start, 1)
         self._gather()
         shutil.rmtree(str(project.parent), ignore_errors=True)

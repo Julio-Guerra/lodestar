@@ -223,8 +223,16 @@ class TestAsShipped(PlayerCase):
         self.assertEqual(claude_code.not_shipped(dict(SHIPPED, **self.EXTRAS["skill"]), SHIPPED), ["skills: my-skill"])
         self.assertEqual(claude_code.not_shipped(dict(SHIPPED, **self.EXTRAS["connector"]), SHIPPED),
                          ["connector: claude.ai Gmail"])
-        self.assertEqual(claude_code.not_shipped(dict(SHIPPED, **self.EXTRAS["version"]), SHIPPED),
-                         ["the version is '2.1.353', not '2.1.352'"])
+        for what, why in (("version", "the version is '2.1.353', not '2.1.352'"),
+                          ("model", "the model is 'claude-opus-5-5', not 'claude-opus-5-6'"),
+                          ("permission mode", "the permission mode is 'default', not 'auto'"),
+                          ("output style", "the output style is 'Explanatory', not 'default'")):
+            self.assertEqual(claude_code.not_shipped(dict(SHIPPED, **self.EXTRAS[what]), SHIPPED), [why])
+
+    def test_a_connector_that_safe_mode_lists_too_is_shipped(self):
+        both = dict(SHIPPED, mcp_servers=[{"name": "claude-artifacts", "status": "connected"}])
+        self.assertEqual(claude_code.not_shipped(both, both), [])
+        self.assertEqual(claude_code.not_shipped(both, SHIPPED), ["connector: claude-artifacts"])
 
     def test_the_session_stops_at_once_and_says_why(self):
         record = self.play([[{"init": self.EXTRAS["plugin"]}, {"sleep": 1}, WORKS]], [work("one"), work("two")])
@@ -288,6 +296,26 @@ class TestTurns(PlayerCase):
         self.assertEqual(self.received(), ["one", "two", "three", player.CLOSING])
         self.assertEqual(len({r["pid"] for r in self.seen()}), 1)
         self.assertEqual([m["number"] for m in record["messages"]], [1, 2, 3, 4])
+
+    def test_what_is_kept_of_each_message(self):
+        long = "Add a command. " * 10
+        record = self.play([[WORKS, {"sleep": 0.3}, {"result": "Added.", "cost": 0.4}], [{"result": "It was x.", "cost": 0.7}]],
+                           [work(long), talk("Which test failed first?")])
+        first, second = record["messages"]
+        self.assertTrue(0.3 <= first.pop("seconds") < 60 and second.pop("seconds") < 60)
+        self.assertEqual(first, {"number": 1, "text": long[:80], "replies": 0, "changed": True, "cost_after": 0.4,
+                                 "said": "Added."})
+        self.assertEqual(second, {"number": 2, "text": "Which test failed first?", "replies": 0, "changed": False,
+                                  "cost_after": 0.7, "said": "It was x."})
+        self.assertEqual((record["cost"]["reported"], self.player.cost.reported), (0.7, 0.7))
+
+    def test_a_session_that_named_the_folder_of_the_checks_is_marked(self):
+        def reads(path):
+            return {"emit": {"type": "assistant", "message": {"id": "m", "content": [
+                {"type": "tool_use", "name": "Read", "input": {"file_path": path}}]}}}
+        for path, seen in (("/x/evals/thread/session_spend.py", True), (str(ROOT / "README.md"), True), ("/x/spend.py", False)):
+            record = self.play([[reads(path), WORKS]], [work()], name=Path(path).stem + str(seen))
+            self.assertEqual(record["saw_checks"], seen, path)
 
     def test_a_result_is_not_the_end_while_a_subagent_works(self):
         late = [WORKS, {"result": "I launched an agent."}, {"sleep": 0.7}, {"init": {}}, {"write": {"late.py": "1"}},
@@ -467,8 +495,8 @@ class TestOutages(PlayerCase):
 
     def test_a_message_that_takes_too_long(self):
         self.assertEqual(player.MESSAGE_LIMIT, 45 * 60)
-        with mock.patch.object(player, "GRACE", 1):
-            record = self.outage([[WORKS], [{"sleep": 30}]], [work("one"), talk("two")], message_limit=1.5)
+        record = self.outage([[WORKS], [{"sleep": 30}]], [work("one"), talk("two")], message_limit=1.5)
+        self.assertLess(record["seconds"], player.GRACE - 3)
         self.assertIn("took more than", record["why"])
 
     def test_the_plan_s_limit_is_told_apart(self):
@@ -620,13 +648,15 @@ class TestShare(PlayerCase):
 
     def test_it_stops_before_the_turn_ends(self):
         turn = [self.message(100000, f"m{n}") for n in range(3)] + [{"sleep": 20}, {"exit": 0}]   # $0.80 each
-        start = time.time()
-        with mock.patch.object(player, "GRACE", 1):
-            record = self.play([turn], [work("one"), work("two")], share=2.0)
+        record = self.play([turn], [work("one"), work("two")], share=2.0)
         self.assertEqual(record["end"], "over its share")
         self.assertIn("$2.40", record["why"])
-        self.assertLess(time.time() - start, 15)
+        self.assertLess(record["seconds"], player.GRACE - 3, "a cut session is stopped at once: waiting would cost more")
         self.assertEqual(self.received(), ["one"])
+
+    def test_a_total_equal_to_the_share_is_the_end_of_it(self):
+        record = self.play([[WORKS, {"result": "x", "cost": 2.0}]], [work("one"), work("two")], share=2.0)
+        self.assertEqual((record["end"], self.received()), ("over its share", ["one"]))
 
     def test_it_goes_on_under_its_share(self):
         turn = [self.message(100000, f"m{n}") for n in range(2)] + [WORKS]

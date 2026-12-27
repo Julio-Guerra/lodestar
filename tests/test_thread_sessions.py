@@ -185,17 +185,19 @@ class TestMisses(unittest.TestCase):
             self.assertEqual(sorted(misses.MISSES[name]), list(range(1, 26)), name)
 
     def test_the_changed_ones_keep_what_message_7_replaced(self):
-        kept = {"spend": ('"import": 2', '"budget": 2', None, None),
-                "linkcheck": ('2 if name == "duplicates"', '2 if name == "insecure"', None, None),
-                "jobs": ('"state": "waiting"', 'state="waiting"', None, None)}
-        for name, texts in kept.items():
-            for n, text in zip(range(17, 21), texts):
-                edits = misses.MISSES[name][n]
-                self.assertEqual(len(edits), 1, f"{name} {n}")
-                if text:
-                    self.assertIn(text, edits[0][2], f"{name} {n}")
-                else:   # the new file lacks the command: its text went where message 7 no longer wants it
-                    self.assertIn(edits[0][2], ("", None), f"{name} {n}")
+        kept = {"spend": (("spend.py", '"import": 2'), ("spend.py", '"budget": 2'), ("README.md", "spend report"),
+                          ("README.md", "spend budget")),
+                "linkcheck": (("linkcheck.py", '2 if name == "duplicates"'), ("linkcheck.py", '2 if name == "insecure"'),
+                              ("help/duplicates.md", "duplicates"), ("help/insecure.md", "insecure")),
+                "jobs": (("jobs.py", '"state": "waiting"'), ("jobs.py", 'state="waiting"'), ("demo.sh", "jobs finish"),
+                         ("demo.sh", "jobs purge"))}
+        with tempfile.TemporaryDirectory() as base:
+            for name, places in kept.items():
+                for n, (file, text) in zip(range(17, 21), places):
+                    copy = misses.copy_with(name, misses.MISSES[name][n], Path(base) / f"{name}-{n}")
+                    self.assertIn(text, (copy / file).read_text(), f"{name} {n}")
+                    whole = misses.REFERENCE / name / file
+                    self.assertFalse(whole.exists() and text in whole.read_text(), f"{name} {n}: the reference has it too")
 
     def test_an_edit_that_no_longer_applies_fails_loudly(self):
         with tempfile.TemporaryDirectory() as base:
@@ -203,6 +205,8 @@ class TestMisses(unittest.TestCase):
                 misses.copy_with("spend", [("spend.py", "a text that isn't there", "x")], Path(base) / "a")
             with self.assertRaises(ValueError):
                 misses.copy_with("spend", [("spend.py", "def ", "x")], Path(base) / "b")
+            with self.assertRaises(FileExistsError):
+                misses.copy_with("spend", [("spend.py", None, "x")], Path(base) / "c")
 
 
 class TestBuildLogs(unittest.TestCase):
