@@ -63,11 +63,13 @@ class TestCount(FolderCase):
     def test_subagents_and_compactions_are_counted(self):
         self.transcript("s.jsonl", [response("a", usage(out=50000))])
         self.transcript("s/subagents/agent-1.jsonl", [response("c", usage(out=50000), SONNET)])
-        folder = self.transcript("s/subagents/model-calls/calls.jsonl.record", [
-            {"type": "attachment", "attachment": {"type": "model_call", "source": "compact", "sent": {"model": OPUS}}},
-            {"type": "attachment", "attachment": {"type": "model_call", "source": "compact",
-                                                  "came": {"requestId": "r", "usage": usage(read=1000000, out=5000)}}}])
-        self.assertAlmostEqual(costs.count_transcripts(folder), 1.0 + 0.5 + 0.3)
+        def call(**what):
+            return {"type": "attachment", "attachment": dict({"type": "model_call", "source": "compact"}, **what)}
+        first = [call(sent={"model": OPUS}), call(came={"requestId": "r1", "usage": usage(read=1000000, out=5000)})]
+        second = [call(sent={"model": SONNET}), call(came={"requestId": "r2", "usage": usage(out=20000)})]
+        aborted = [call(sent={"model": OPUS}), call(came={"requestId": "r3", "isAborted": True})]
+        folder = self.transcript("s/subagents/model-calls/calls.jsonl.record", first + second + aborted)
+        self.assertAlmostEqual(costs.count_transcripts(folder), 1.0 + 0.5 + 0.3 + 0.2)
 
     def test_the_last_total_never_their_sum(self):
         events = [result(0.5), response("a", usage()), result(1.2), result(1.9)]
@@ -198,10 +200,11 @@ class TestLedger(FolderCase):
 
     def test_ending_a_session_leaves_the_others_as_they_are(self):
         ledger = self.ledger()
-        ledger.start("a", 1), ledger.start("b", 2)
+        ledger.start("a", 1), ledger.start("b", 2), ledger.start("c", 3)
         ledger.end("a", costs.Cost(0.5, 0.5), True)
+        ledger.end("c", costs.Cost(0.7, 0.7), False)
         self.assertEqual([(e["session"], e["charged"], e["state"]) for e in ledger.entries()],
-                         [("a", 0.5, "ended"), ("b", 2, "running")])
+                         [("a", 0.5, "ended"), ("b", 2, "running"), ("c", 0.7, "cut")])
 
     def test_an_unreadable_ledger_starts_nothing(self):
         for text in ("", "{", "[]", '{"entries": [{"session": "a"}]}', '{"entries": [{"session": "a", "charged": -3}]}',

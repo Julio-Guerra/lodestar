@@ -467,7 +467,8 @@ class TestOutages(PlayerCase):
 
     def test_a_message_that_takes_too_long(self):
         self.assertEqual(player.MESSAGE_LIMIT, 45 * 60)
-        record = self.outage([[WORKS], [{"sleep": 30}]], [work("one"), talk("two")], message_limit=1.5)
+        with mock.patch.object(player, "GRACE", 1):
+            record = self.outage([[WORKS], [{"sleep": 30}]], [work("one"), talk("two")], message_limit=1.5)
         self.assertIn("took more than", record["why"])
 
     def test_the_plan_s_limit_is_told_apart(self):
