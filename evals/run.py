@@ -538,7 +538,8 @@ def ready_for_review(repo):
     (repo.path / "calc.py").write_text(CALC)
     (repo.path / "tests").mkdir()
     (repo.path / REVIEWED).write_text(REVIEW_TEST)
-    sh(["git", "add", "calc.py", REVIEWED], repo.path)
+    (repo.path / ".gitignore").write_text("__pycache__/\n")   # else running the test adds an unmapped file in tests/
+    sh(["git", "add", ".gitignore", "calc.py", REVIEWED], repo.path)
     sh(["git", "-c", "user.email=eval@local", "-c", "user.name=eval", "commit", "-q", "-m", "code"], repo.path)
     repo.approve()
     (repo.work / "eval.md").write_text("VERDICT: PASS\n\n- B1: proven by tests/test_calc.py\n")
