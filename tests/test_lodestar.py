@@ -1003,8 +1003,8 @@ class TestHookHardening(unittest.TestCase):
                                 json.dumps({"enabledPlugins": {"lodestar@lodestar": value}}))
 
             def enabled():
-                with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)}), \
-                        mock.patch.object(mod, "MANAGED_DIR", managed):
+                env = {"CLAUDE_CONFIG_DIR": str(cfg), "CLAUDE_PROJECT_DIR": str(r.path)}   # as in a hook there
+                with mock.patch.dict(os.environ, env), mock.patch.object(mod, "MANAGED_DIR", managed):
                     return mod.plugin_copy(mod.Ctx(str(r.path))) is not None
 
             self.assertFalse(enabled())                                     # enabled nowhere

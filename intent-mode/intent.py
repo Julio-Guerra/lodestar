@@ -3706,10 +3706,23 @@ def read_json(path):
         return None
 
 
+def loaded_settings(ctx):
+    """The repository's settings files Claude Code loaded for this session, lowest to highest precedence: those
+    of $CLAUDE_PROJECT_DIR (the worktree in a terminal, the main checkout in the desktop app), then the main
+    checkout's settings.local.json. One list per possible session: without the variable, both are possible."""
+    common = Path(ctx.common_dir).resolve()
+    # The folder that holds `.git`, even a bare one: Claude Code reads settings.local.json there too (observed).
+    main = common.parent if common.name == ".git" else Path(ctx.root)
+    project = os.environ.get("CLAUDE_PROJECT_DIR")
+    return [[folder / name for name in SETTINGS_FILES] + [main / SETTINGS_FILES[1]]
+            for folder in ([Path(project)] if project else [Path(ctx.root), main])]
+
+
 def plugin_copy(ctx):
     """The installed Lodestar plugin's copy of this script, if the plugin is installed and enabled for this
-    repository: the last settings file that names it enables it, reading the user's settings, the repository's
-    own, then managed settings (highest precedence). None otherwise."""
+    session: the last settings file that names it enables it, reading the user's settings, the repository's
+    loaded ones, then managed settings (highest precedence). None otherwise, and None when it can't be known:
+    a copy that runs beside the plugin holds the session twice, one that steps aside for nothing holds nothing."""
     key = None
     for k, entries in ((read_json(config_dir() / "plugins" / "installed_plugins.json") or {}).get("plugins")
                        or {}).items():
@@ -3720,16 +3733,18 @@ def plugin_copy(ctx):
                     key, path = k, script
     if key is None:
         return None
-    enabled = None
-    for settings in (config_dir() / "settings.json", Path(ctx.root) / ".claude" / "settings.json",
-                     Path(ctx.root) / ".claude" / "settings.local.json",
-                     *managed_settings()):   # lowest to highest precedence (`--settings` can't be seen from here)
-        data = read_json(settings)
-        plugins = data.get("enabledPlugins") if isinstance(data, dict) else None
-        value = plugins.get(key) if isinstance(plugins, dict) else None
-        if isinstance(value, bool):
-            enabled = value
-    return path.resolve() if enabled else None
+    for loaded in loaded_settings(ctx):
+        enabled = None
+        for settings in (config_dir() / "settings.json", *loaded,
+                         *managed_settings()):   # lowest to highest precedence (`--settings` can't be seen from here)
+            data = read_json(settings)
+            plugins = data.get("enabledPlugins") if isinstance(data, dict) else None
+            value = plugins.get(key) if isinstance(plugins, dict) else None
+            if isinstance(value, bool):
+                enabled = value
+        if not enabled:
+            return None
+    return path.resolve()
 
 
 # Managed settings (set by an organization) take precedence over every other settings file.
