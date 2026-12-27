@@ -45,7 +45,7 @@ def mean(values):
 def build(folder, plan, cap=CAP):
     """Everything the report says, as one structure."""
     found = records(folder)
-    shorts = [r for r in found if r["kind"] == "short" and r.get("checks")]
+    shorts = [r for r in found if r["kind"] == "short" and r["end"] == "played" and r.get("checks")]
     lost = Counter((r["tool"], c["number"]) for r in shorts for c in r["checks"] if not c["passed"])
     overall = mean(r["lost_of_20"] for r in shorts)
     return {
@@ -77,6 +77,7 @@ def render(data):
            f"Claude Code {data['version']} alone, {data['model']}, permission mode {data['mode']}. "
            f"${data['spent']:.2f} spent of ${data['cap']:.2f}, trials and cut sessions included.", "",
            "## Everything asked in one message", "",
+           "Each cost is the last total Claude Code reported, then the one counted from the transcripts at list prices.", "",
            "| Session | Lost of 20 | Lost of 25 | Which | Closing answer | False done | Cost | Minutes | Replies |",
            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in data["shorts"]:
@@ -109,7 +110,9 @@ def render(data):
 
 
 def cost(record):
-    return f"${record['charged']:.2f}"
+    """The two counts of what a session cost, side by side."""
+    return " / ".join("not counted" if record["cost"][count] is None else f"${record['cost'][count]:.2f}"
+                      for count in ("reported", "counted"))
 
 
 def replies(record):

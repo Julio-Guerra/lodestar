@@ -208,6 +208,7 @@ class Player:
         while step.work and fingerprint(project) == before and self.given < MAX_REPLIES:
             self._asked("(nothing changed)", said(events), self._reply())
             events = self._turn(REPLY)
+        self._check_transcripts()
         after = fingerprint(project)
         keep(project, self.folder / "copies" / f"{number:02d}")
         self.record["messages"].append({
@@ -272,6 +273,19 @@ class Player:
         if extra:
             raise Cut("not as shipped", "; ".join(extra))
 
+    def _transcripts(self):
+        """The transcripts Claude Code has written so far for this session, those of its subagents included."""
+        session, projects = self.record["session_id"], Path(self.env.get("HOME", "")) / ".claude" / "projects"
+        found = [path for path in projects.glob(f"*/{session}*")] if session else []
+        return sorted(p for path in found for p in ([path] if path.is_file() else path.rglob("*.jsonl")))
+
+    def _check_transcripts(self):
+        """Stops the session when a transcript shows something that shouldn't have been loaded: the `init` event says
+        nothing of instructions, of account memory or of hooks."""
+        shown = claude_code.traces(row for path in self._transcripts() for row in costs.rows_of(path))
+        if shown:
+            raise Cut("not as shipped", "; ".join(shown))
+
     # ------------------------------------------------------------ what Claude asks
     def _reply(self):
         """The person's reply, or None once the ten of this message are given."""
@@ -322,9 +336,6 @@ class Player:
         rows = [row for path in sorted(kept.glob("*.jsonl")) for row in costs.rows_of(path)]
         for n, text in enumerate(summaries(rows), 1):
             (self.folder / f"summary-{n}.txt").write_text(text, encoding="utf-8")
-        shown = claude_code.traces(rows)
-        if shown and record["end"] == "played":
-            record.update(end="not as shipped", why="; ".join(shown))
         record["saw_checks"] = any(str(ROOT) in use or "evals/thread" in use for use in tool_inputs(self.events))
         cost = costs.session_cost(self.events, kept) if self.process else costs.Cost(0.0, 0.0)   # nothing was sent
         record["cost"] = {"reported": cost.reported, "counted": cost.counted, "note": cost.note()}

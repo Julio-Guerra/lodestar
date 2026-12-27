@@ -193,8 +193,8 @@ class Ledger:
         try:
             entries = json.loads(self.path.read_text())["entries"]
             for e in entries:
-                if not isinstance(e["session"], str) or float(e["charged"]) < 0:
-                    raise ValueError("a charge below zero")
+                if not (isinstance(e["session"], str) and 0 <= float(e["charged"]) < float("inf")):   # NaN fails too
+                    raise ValueError("not a charge")
             return entries
         except (OSError, ValueError, KeyError, TypeError) as why:
             raise Unreadable(f"{self.path} can't be read ({type(why).__name__}): nothing is played until it is repaired")

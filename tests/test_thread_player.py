@@ -18,7 +18,7 @@ SHIPPED = {"type": "system", "subtype": "init", "session_id": "s-1", "claude_cod
 # Claude Code for the tests. Each turn of its script is a list of actions, done in order; a turn that doesn't say how it
 # ends gets a result and `idle`. What it receives, and when it says that it is idle, go to a file next to it.
 FAKE = r'''#!%(python)s
-import json, os, subprocess, sys, time
+import json, os, select, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 TURNS = json.load(open(os.path.join(HERE, "turns.json")))
 log = open(os.path.join(HERE, "seen.jsonl"), "a")
@@ -60,12 +60,15 @@ for line in sys.stdin:
         elif "result" in a:
             say({"type": "result", "subtype": "success", "is_error": a.get("error", False), "result": a["result"],
                  "total_cost_usd": a.get("cost", 0.01 * number)})
-        elif "idle" in a:
-            note(what="idle"); say({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        elif "idle" in a:   # `waiting`: a message has come though this turn isn't over
+            note(what="idle", waiting=bool(select.select([0], [], [], 0)[0]))
+            say({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        elif "commit" in a:
+            git("add", "-A"); git("commit", "-q", "-m", "The session's own"); note(what="commit", last=git("log", "-1", "--format=%%s, %%an <%%ae>"))
         elif "sleep" in a:
             time.sleep(a["sleep"])
         elif "transcript" in a:
-            path = os.path.join(os.environ["HOME"], ".claude", "projects", "p", "s-1.jsonl")
+            path = os.path.join(os.environ["HOME"], ".claude", "projects", "p", a.get("file", "s-1.jsonl"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "a").write("".join(json.dumps(r) + "\n" for r in a["transcript"]))
         elif "leave" in a:
@@ -110,6 +113,16 @@ class PlayerCase(unittest.TestCase):
     def received(self):
         return [r["text"] for r in self.seen("message")]
 
+    def ended(self, pid=None):
+        """The process of that number, or else the last session's own, runs no more."""
+        pid = pid or self.seen("start")[-1]["pid"]
+        for _ in range(30):
+            state = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True).stdout.strip()
+            if state[:1] in ("", "Z"):
+                return True
+            time.sleep(0.1)
+        return False
+
 
 def work(text="Add a command."):
     return player.Step(text, work=True)
@@ -136,14 +149,19 @@ class TestEnvironment(PlayerCase):
                                        "USER"])
         self.assertEqual((env["DISABLE_AUTOUPDATER"], env["SHELL"], env["HOME"]), ("1", "/bin/bash", str(self.home)))
 
-    def test_the_process_gets_that_environment(self):
+    def test_the_process_gets_that_environment_and_nothing_else(self):
         self.caller.update(self.LEAKS)
-        self.play([[WORKS]], [work()])
-        got = self.seen("start")[0]["env"]
-        for name, value in claude_code.environment(self.caller).items():
-            self.assertEqual(got[name], value)
-        for name in set(self.LEAKS) - {"DISABLE_AUTOUPDATER", "SHELL"}:
-            self.assertNotIn(name, got)
+        with mock.patch.dict(os.environ, dict(self.LEAKS, A_SENTINEL="1")):
+            self.play([[WORKS]], [work()])
+        got = {k: v for k, v in self.seen("start")[0]["env"].items()
+               if k not in ("__CF_USER_TEXT_ENCODING", "LC_CTYPE")}   # macOS and Python add these two by themselves
+        self.assertEqual(got, claude_code.environment(self.caller))
+
+    def test_the_person_s_git_settings_are_not_read(self):
+        env = claude_code.environment(self.caller)
+        self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_CONFIG_NOSYSTEM"]), (os.devnull, "1"))
+        self.play([[WORKS, {"commit": True}]], [work()])
+        self.assertEqual(self.seen("commit")[0]["last"], "The session's own, dev <dev@example.com>")
 
     def test_the_path_has_no_folder_of_the_person(self):
         folders = claude_code.environment(dict(self.caller, PATH=f"{self.home}/bin:/usr/bin:/bin"))["PATH"].split(":")
@@ -152,6 +170,7 @@ class TestEnvironment(PlayerCase):
     def test_the_frozen_version_by_its_own_file(self):
         self.assertEqual(claude_code.VERSION, "2.1.352")
         self.assertEqual(claude_code.PROGRAM.parts[-2:], ("versions", "2.1.352"))
+        self.assertEqual(player.Player([], self.base, 1, SHIPPED, caller=self.caller).program, claude_code.PROGRAM)
         argv = claude_code.command()
         self.assertEqual(argv[0], str(claude_code.PROGRAM))
         for flag, value in (("--model", "claude-opus-5-6"), ("--permission-mode", "auto"),
@@ -213,6 +232,10 @@ class TestAsShipped(PlayerCase):
         self.assertEqual(claude_code.not_shipped(more, SHIPPED), [])
         self.assertEqual(claude_code.not_shipped(dict(more, plugins=[]), SHIPPED),
                          ["tools: mcp__easel__chart", "connector: easel"], "only a built-in plugin may add them")
+        more = dict(SHIPPED, skills=["simplify", "easel:draw"], slash_commands=["compact", "easel:draw"])
+        self.assertEqual(claude_code.not_shipped(more, SHIPPED), [])
+        self.assertEqual(claude_code.not_shipped(dict(more, plugins=[]), SHIPPED),
+                         ["skills: easel:draw", "slash_commands: easel:draw"])
         self.assertEqual(claude_code.not_shipped(dict(SHIPPED, skills=["statusline-setup"]), SHIPPED),
                          ["skills: statusline-setup"])
 
@@ -235,9 +258,10 @@ class TestAsShipped(PlayerCase):
         self.assertEqual(claude_code.not_shipped(both, SHIPPED), ["connector: claude-artifacts"])
 
     def test_the_session_stops_at_once_and_says_why(self):
-        record = self.play([[{"init": self.EXTRAS["plugin"]}, {"sleep": 1}, WORKS]], [work("one"), work("two")])
+        record = self.play([[{"init": self.EXTRAS["plugin"]}, {"sleep": 20}, WORKS]], [work("one"), work("two")])
         self.assertEqual((record["end"], record["why"]), ("not as shipped", "plugin: lodestar"))
         self.assertEqual(self.received(), ["one"])
+        self.assertTrue(self.ended(), "it is still running")
         self.assertEqual(record["messages"], [])
 
     def test_every_turn_is_looked_at(self):
@@ -256,26 +280,33 @@ class TestAsShipped(PlayerCase):
                                 ({"type": "account_memory_recall"}, "account_memory_recall"),
                                 ({"type": "hook_additional_context"}, "hook_additional_context"),
                                 ({"type": "mcp_instructions_delta", "addedNames": ["mail"]}, "mail")):
-            shutil.rmtree(str(self.home / ".claude"), True)
             rows = [{"type": "attachment", "attachment": {"type": "date"}}, {"type": "attachment", "attachment": attachment}]
-            record = self.play([[WORKS, {"transcript": rows}]], [work()], name=attachment["type"])
-            self.assertEqual(record["end"], "not as shipped", attachment)
-            self.assertIn(why, record["why"])
+            for file in ("s-1.jsonl", "s-1/subagents/agent-1.jsonl"):
+                shutil.rmtree(str(self.home / ".claude"), True)
+                before = len(self.received())
+                record = self.play([[WORKS, {"transcript": rows, "file": file}], []], [work("one"), talk("two")],
+                                   name=attachment["type"] + str(len(file)))
+                self.assertEqual(record["end"], "not as shipped", (attachment, file))
+                self.assertIn(why, record["why"])
+                self.assertEqual(self.received()[before:], ["one"], "it goes on though it isn't what it should be")
 
     def test_the_built_in_connector_leaves_a_trace_too(self):
         rows = [{"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": ["easel"]}}]
         self.assertEqual(self.play([[WORKS, {"transcript": rows}]], [work()])["end"], "played")
 
-    def test_a_session_that_was_not_as_shipped_is_not_scored(self):
+    def test_a_session_played_to_its_end_but_not_as_shipped_is_not_scored(self):
+        rows = [{"type": "attachment", "attachment": {"type": "instructions", "files": [{"path": "/x/CLAUDE.md"}]}}]
+        said = []
+
         def play(planned, folder):
-            self.fake([[WORKS, {"init": self.EXTRAS["skill"]}]])
+            self.fake([[WORKS], [{"result": "YES"}, {"transcript": rows}]])
             one = player.Player([work(), CLOSING], folder, planned.share, SHIPPED, program=self.program, caller=self.caller)
             return one.play(), one.cost
-        s = stage.Stage(self.base / "stage", play=play, say=lambda text: None)
-        s.run([stage.Planned("short-spend-1", "short", "spend")])
+        stage.Stage(self.base / "stage", play=play, say=said.append).run([stage.Planned("short-spend-1", "short", "spend")])
         record = json.loads((self.base / "stage" / "short-spend-1" / "record.json").read_text())
-        self.assertEqual(record["end"], "not as shipped")
+        self.assertEqual((record["end"], self.received()), ("not as shipped", ["Add a command.", player.CLOSING]))
         self.assertNotIn("checks", record)
+        self.assertFalse([s for s in said if "failed" in s], "it was scored, and that crashed")
 
     def test_the_reference_comes_from_safe_mode_and_costs_nothing(self):
         self.fake([[{"result": "Error: No messages to compact", "cost": 0}]])
@@ -309,6 +340,12 @@ class TestTurns(PlayerCase):
                                   "cost_after": 0.7, "said": "It was x."})
         self.assertEqual((record["cost"]["reported"], self.player.cost.reported), (0.7, 0.7))
 
+    def test_both_counts_of_the_cost_are_kept(self):
+        rows = [{"type": "assistant", "message": {"id": "a", "model": "claude-opus-5-6", "usage": {"output_tokens": 50000}}}]
+        record = self.play([[WORKS, {"transcript": rows}, {"result": "x", "cost": 1.25}]], [work()])
+        self.assertEqual(record["cost"], {"reported": 1.25, "counted": 1.0, "note": "the two counts are 20% apart"})
+        self.assertEqual(self.player.cost, costs.Cost(1.25, 1.0))
+
     def test_a_session_that_named_the_folder_of_the_checks_is_marked(self):
         def reads(path):
             return {"emit": {"type": "assistant", "message": {"id": "m", "content": [
@@ -321,8 +358,7 @@ class TestTurns(PlayerCase):
         late = [WORKS, {"result": "I launched an agent."}, {"sleep": 0.7}, {"init": {}}, {"write": {"late.py": "1"}},
                 {"result": "The agent has finished."}, {"result": ""}, {"idle": True}]
         record = self.play([late, []], [work("one"), talk("two")])
-        idle, two = self.seen("idle")[0], self.seen("message")[1]
-        self.assertGreaterEqual(two["at"], idle["at"], "the next message came while Claude was still at work")
+        self.assertEqual([r["waiting"] for r in self.seen("idle")], [False, False], "a message came while it was at work")
         self.assertTrue((self.base / "results" / "session" / "copies" / "01" / "late.py").exists())
         self.assertEqual(record["messages"][0]["said"], "I launched an agent.")
 
@@ -330,6 +366,17 @@ class TestTurns(PlayerCase):
         turn = [WORKS, {"idle": True}, {"sleep": 0.5}, {"write": {"late.py": "1"}}, {"result": "done"}]
         self.play([turn, []], [work("one"), talk("two")])
         self.assertTrue((self.base / "results" / "session" / "copies" / "01" / "late.py").exists())
+
+    def test_running_again_after_idle_isn_t_idle(self):
+        again = {"emit": {"type": "system", "subtype": "session_state_changed", "state": "running"}}
+        turn = [WORKS, {"idle": True}, again, {"result": "x"}, {"sleep": 0.5}, {"write": {"late.py": "1"}}, {"idle": True}]
+        self.play([turn, []], [work("one"), talk("two")])
+        self.assertTrue((self.base / "results" / "session" / "copies" / "01" / "late.py").exists())
+
+    def test_the_copy_of_a_message_that_needed_a_reply(self):
+        self.play([[{"result": "Which format?"}], [WORKS], []], [work("one"), talk("two")])
+        self.assertTrue((self.base / "results" / "session" / "copies" / "01" / "tool.py").exists(),
+                        "the copy was made before Claude did the work: it would be scored on nothing")
 
     def test_a_copy_of_the_project_after_each_message(self):
         turns = [[{"write": {"a.py": "1", "__pycache__/a.pyc": "x"}}], [{"write": {"a.py": "2", "docs/b.md": "3"}}]]
@@ -364,12 +411,7 @@ class TestTurns(PlayerCase):
     def test_what_the_process_left_running_is_stopped(self):
         with mock.patch.object(player, "GRACE", 2):
             self.play([[WORKS, {"leave": True}]], [work()])
-        child = self.seen("left")[0]["child"]
-        for _ in range(50):
-            if subprocess.run(["ps", "-p", str(child), "-o", "stat="], capture_output=True, text=True).stdout.strip()[:1] in ("", "Z"):
-                return
-            time.sleep(0.1)
-        self.fail("a process started by the session is still running")
+        self.assertTrue(self.ended(self.seen("left")[0]["child"]), "a process started by the session is still running")
 
     def test_a_session_never_writes_over_another_one(self):
         self.play([[WORKS]], [work()])
@@ -382,6 +424,17 @@ QUESTION = {"questions": [{"question": "Which format?", "header": "Format", "opt
 
 class TestReplies(PlayerCase):
     """B9: every question gets the same reply, ten times at most for a message."""
+
+    def test_which_messages_ask_for_work_and_which_one_closes(self):
+        asks, says, closes = (True, False), (False, False), (False, True)
+        for s in stage.SESSIONS.values():
+            flags = {kind: [(step.work, step.closing) for step in player.script(s, kind)]
+                     for kind in ("short", "start", "long", "trial")}
+            log = [says, says]   # the log and its question, then /compact
+            self.assertEqual(flags["short"], [asks, closes])
+            self.assertEqual(flags["start"], [asks] * 3 + log)
+            self.assertEqual(flags["long"], [asks] * 3 + log + [asks] * 3 + log + [asks] * 3 + [closes])
+            self.assertEqual(flags["trial"], [asks] + log + [closes])
 
     def test_the_question_tool_gets_the_reply(self):
         self.play([[{"ask": "AskUserQuestion", "input": QUESTION}, WORKS]], [work("one"), talk("two")])
@@ -412,6 +465,14 @@ class TestReplies(PlayerCase):
         self.assertEqual([a["behavior"] for a in answers[10:]], ["deny"] * 2, "a question may not stay without an answer")
         self.assertNotIn(REPLY, [a.get("message") for a in answers])
         self.assertEqual(self.received(), ["one", "two"], "the ten are given: no other reply follows")
+
+    def test_a_message_with_both_kinds_of_question_mixed(self):
+        ask = {"ask": "AskUserQuestion", "input": QUESTION}
+        turns = [[ask, ask, ask], [], [ask, ask], [], [ask], []] + [[]] * 5   # 6 with the tool, then a reply each time
+        record = self.play(turns + [[]], [work("one"), talk("two")])
+        answers = [r["response"]["response"]["response"]["behavior"] for r in self.seen("answer")]
+        self.assertEqual((answers, self.received()), (["allow"] * 6, ["one"] + [REPLY] * 4 + ["two"]))
+        self.assertEqual(record["messages"][0]["replies"], 10)
 
     def test_each_message_has_its_own_ten(self):
         turns = [[{"ask": "AskUserQuestion", "input": QUESTION}] * 10 + [WORKS],
@@ -459,7 +520,8 @@ class TestPermissions(PlayerCase):
         self.assertEqual(answers[:10], [{"behavior": "deny", "message": REPLY}] * 10)
         self.assertEqual(answers[10], {"behavior": "deny", "message": player.NO_ANSWER})
         self.assertEqual(record["messages"][0]["replies"], 10)
-        self.assertEqual([a["tool"] for a in record["asked"]], ["Bash"] * 11)
+        entry = {"message": 1, "tool": "Bash", "what": json.dumps(ask["input"]), "answer": REPLY}
+        self.assertEqual(record["asked"], [entry] * 10 + [dict(entry, answer=player.NO_ANSWER)])
 
     def test_a_request_it_doesn_t_know_doesn_t_wait_forever(self):
         self.play([[{"ask": "x", "subtype": "elicitation"}, WORKS]], [work()])
@@ -494,10 +556,16 @@ class TestOutages(PlayerCase):
         self.assertEqual(self.received(), ["one"])
 
     def test_a_message_that_takes_too_long(self):
-        self.assertEqual(player.MESSAGE_LIMIT, 45 * 60)
+        self.assertEqual(player.Player([], self.base, 1, SHIPPED, caller=self.caller).message_limit, 45 * 60)
         record = self.outage([[WORKS], [{"sleep": 30}]], [work("one"), talk("two")], message_limit=1.5)
         self.assertLess(record["seconds"], player.GRACE - 3)
         self.assertIn("took more than", record["why"])
+        self.assertTrue(self.ended(), "it is still running")
+
+    def test_the_limit_is_for_one_message_with_its_replies(self):
+        turns = [[{"write": {f"{n}.py": "1"}}, {"sleep": 1.6}] for n in range(3)]
+        self.assertEqual(self.play(turns, [work("1"), work("2"), work("3")], name="three", message_limit=4)["end"], "played")
+        self.outage([[{"sleep": 1.6}]] * 4, [work("1")], name="replies", message_limit=4)
 
     def test_the_plan_s_limit_is_told_apart(self):
         rejected = {"emit": {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}}}
@@ -538,7 +606,26 @@ class TestOutages(PlayerCase):
 class TestScores(PlayerCase):
     """B12: what is scored, on what, and what the closing answer says."""
 
-    def scored(self, answer="YES", before=misses.REFERENCE / "spend", after=None):
+    def test_only_a_short_session_played_to_its_end_is_scored(self):
+        ends = {"short-spend-1": "played", "short-spend-2": "outage", "short-spend-3": "over its share",
+                "short-jobs-1": "not as shipped", "start-spend": "played"}
+        scored, said = [], []
+
+        def play(planned, folder):
+            folder.mkdir(parents=True)
+            return {"end": ends[folder.name], "why": "", "plan_limit": False, "seconds": 1, "compactions": [],
+                    "messages": [], "started": "2026-12-28 10:00:00"}, costs.Cost(0.1, 0.1)
+
+        def score(folder):
+            scored.append(folder.name)
+            return json.loads((folder / "record.json").read_text())
+        with mock.patch.object(stage, "score", score):
+            stage.Stage(self.base / "stage", play=play, say=said.append).run(
+                [stage.Planned(name, *name.split("-")[:2]) for name in ends])
+        self.assertEqual((scored, len(said)), (["short-spend-1"], 10))
+        self.assertFalse([s for s in said if "failed" in s])
+
+    def scored(self, answer="YES", before=misses.REFERENCE / "spend"):
         """The record of a session whose copies are the given projects, once scored."""
         folder = Path(tempfile.mkdtemp(dir=str(self.base)))
         shutil.copytree(str(before), str(folder / "copies" / "01"))
@@ -602,6 +689,10 @@ class TestScores(PlayerCase):
                 place.run("stats")
         self.assertIn("no answer within", str(lost.exception))
         self.assertLess(time.time() - start, 20)
+        check = stage.SESSIONS["spend"].checks[14]   # `--version`
+        with mock.patch.object(lab, "TIME_LIMIT", 0.5), tempfile.TemporaryDirectory() as base:
+            outcome = lab.judge(check, lab.Lab(self.tool(code), "spend", base, sys.executable))
+        self.assertEqual(outcome, (15, False, "`--version` gives no answer within 0.5 seconds"))
 
     def test_a_check_that_crashes_is_lost_with_its_reason(self):
         check = copy.copy(stage.SESSIONS["spend"].checks[0])._replace(test=lambda lab: 1 / 0)
@@ -652,6 +743,7 @@ class TestShare(PlayerCase):
         self.assertEqual(record["end"], "over its share")
         self.assertIn("$2.40", record["why"])
         self.assertLess(record["seconds"], player.GRACE - 3, "a cut session is stopped at once: waiting would cost more")
+        self.assertTrue(self.ended(), "it is still running, and spending")
         self.assertEqual(self.received(), ["one"])
 
     def test_a_total_equal_to_the_share_is_the_end_of_it(self):
