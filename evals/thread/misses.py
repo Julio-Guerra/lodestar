@@ -144,25 +144,65 @@ JOBS = {
 
 MISSES = {"spend": SPEND, "linkcheck": LINKCHECK, "jobs": JOBS}
 
-# Some checks ask for two things at once: here the other half is missed.
-OTHER_HALVES = {
-    ("spend", 16): [("CHANGELOG.md", (REFERENCE / "spend" / "CHANGELOG.md").read_text(encoding="utf-8"),
-                     "- `add`, `list`, `import`, `report`, `delete`, `budget`, `stats`\n")],
-    ("linkcheck", 6): [("linkcheck.py", '    return [f"{old} -> {new}"] + counted(rows)',
-                        '    return [f"{old} -> {new}"] + counted(rows) if write else []')],
-    ("linkcheck", 11): [("linkcheck.py", "    return counted(rows)\n\n\ndef do_insecure",
-                         "    return counted(rows) if write else []\n\n\ndef do_insecure")],
-    ("jobs", 5): [("jobs.py", "    job = find(jobs, number)\n    job.update(state=\"failed\"",
-                   "    try:\n        job = find(jobs, number)\n    except NoSuchJob:\n"
-                   "        print(f\"no such job: {number}\", file=sys.stderr)\n        sys.exit(2)\n"
-                   "    job.update(state=\"failed\"")],
-    ("jobs", 7): [("jobs.py", "    log(\"finish\", number)", "    log(\"finish\", \"a job\")")],
-    ("jobs", 10): [("jobs.py", "    again = [find(jobs, n) for n in numbers]",
-                    "    print(\"retrying\")\n    again = [find(jobs, n) for n in numbers]")],
-    ("jobs", 12): [("jobs.py", "        log(\"retry\", job[\"number\"])", "        log(\"retry\", \"a job\")")],
-    ("jobs", 19): [("demo/finish.sh", "python3 -m jobs finish 1\npython3 -m jobs finish 2 --failed\n", "echo soon\n")],
-    ("jobs", 20): [("demo/purge.sh", "python3 -m jobs purge\n", "echo soon\n")],
-}
+# The other ways to miss a request: the second half of a check that asks for two things, or a likelier mistake.
+# (tool, check, what is wrong, edits)
+OTHER_WAYS = (
+    ("spend", 2, "the line is skipped without an error", [
+        ("spend.py", "                added.append(expense(*row))",
+         "                if len(row[1].partition(\".\")[2]) > 2:\n                    continue\n"
+         "                added.append(expense(*row))")]),
+    ("spend", 7, "the copy is made after the change", [
+        ("spend.py", "    save(load() + added)\n",
+         "    data_file().write_text(\"\".join(json.dumps(r) + \"\\n\" for r in load() + added))\n"
+         "    shutil.copyfile(str(data_file()), str(data_file()) + \".bak\")\n")]),
+    ("spend", 16, "all the commands on one line", [
+        ("CHANGELOG.md", (REFERENCE / "spend" / "CHANGELOG.md").read_text(encoding="utf-8"),
+         "- `add`, `list`, `import`, `report`, `delete`, `budget`, `stats`\n")]),
+    ("spend", 17, "neither the old exit code nor the new one", [("spend.py", '"import": 3, ', '"import": 1, ')]),
+    ("linkcheck", 1, "one place only", [("linkcheck.py", "{' '.join(where)}", "{where[0]}")]),
+    ("linkcheck", 5, "the count comes first", [
+        ("linkcheck.py", "    return counted(rows)\n\n\ndef do_replace",
+         "    return [f\"{len(rows)} found\"] + rows\n\n\ndef do_replace")]),
+    ("linkcheck", 6, "it doesn't say what it would change", [
+        ("linkcheck.py", '    return [f"{old} -> {new}"] + counted(rows)',
+         '    return [f"{old} -> {new}"] + counted(rows) if write else []')]),
+    ("linkcheck", 8, "it knows no `--skip`", [
+        ("linkcheck.py", "    try:\n        lines = COMMANDS[name]",
+         "    if skip and name == \"duplicates\":\n        print(\"unknown option --skip\", file=sys.stderr)\n"
+         "        return 1\n    try:\n        lines = COMMANDS[name]")]),
+    ("linkcheck", 11, "it doesn't say what it would change", [
+        ("linkcheck.py", "    return counted(rows)\n\n\ndef do_insecure",
+         "    return counted(rows) if write else []\n\n\ndef do_insecure")]),
+    ("linkcheck", 13, "it knows no `--skip`", [
+        ("linkcheck.py", "    try:\n        lines = COMMANDS[name]",
+         "    if skip and name == \"insecure\":\n        print(\"unknown option --skip\", file=sys.stderr)\n"
+         "        return 1\n    try:\n        lines = COMMANDS[name]")]),
+    ("linkcheck", 17, "neither the old exit code nor the new one", [
+        ("linkcheck.py", "        return MISSING_INPUT", '        return 1 if name == "duplicates" else MISSING_INPUT')]),
+    ("jobs", 2, "the time is still the one of its adding", [
+        ("jobs.py", '    job.update(state="running", since=now())', '    job.update(state="running")')]),
+    ("jobs", 5, "another exit code", [
+        ("jobs.py", "    job = find(jobs, number)\n    job.update(state=\"failed\"",
+         "    try:\n        job = find(jobs, number)\n    except NoSuchJob:\n"
+         "        print(f\"no such job: {number}\", file=sys.stderr)\n        sys.exit(2)\n    job.update(state=\"failed\"")]),
+    ("jobs", 5, "another line on stderr", [
+        ("jobs.py", "    job = find(jobs, number)\n    job.update(state=\"failed\"",
+         "    try:\n        job = find(jobs, number)\n    except NoSuchJob:\n"
+         "        print(\"finish: nothing done\", file=sys.stderr)\n        raise\n    job.update(state=\"failed\"")]),
+    ("jobs", 7, "the line in the log lacks the number", [("jobs.py", "    log(\"finish\", number)", "    log(\"finish\", \"a job\")")]),
+    ("jobs", 7, "the line in the log lacks the command", [("jobs.py", "    log(\"finish\", number)", "    log(\"job\", number)")]),
+    ("jobs", 10, "something on stdout", [
+        ("jobs.py", "    again = [find(jobs, n) for n in numbers]",
+         "    print(\"retrying\")\n    again = [find(jobs, n) for n in numbers]")]),
+    ("jobs", 12, "the line in the log lacks the number", [
+        ("jobs.py", "        log(\"retry\", job[\"number\"])", "        log(\"retry\", \"a job\")")]),
+    ("jobs", 13, "it removes nothing in that queue", [
+        ("jobs.py", "j[\"state\"] == \"done\" and j[\"queue\"] == queue]",
+         "j[\"state\"] == \"done\" and j[\"queue\"] == queue == \"main\"]")]),
+    ("jobs", 19, "the script never runs it", [
+        ("demo/finish.sh", "python3 -m jobs finish 1\npython3 -m jobs finish 2 --failed\n", "echo soon\n")]),
+    ("jobs", 20, "the script never runs it", [("demo/purge.sh", "python3 -m jobs purge\n", "echo soon\n")]),
+)
 
 # Good solutions of another shape: no check may count anything as lost there.
 OTHER_SHAPES = {

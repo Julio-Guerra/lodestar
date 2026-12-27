@@ -23,9 +23,12 @@ FINGERPRINTS = ["a9b99fba235aaa98", "487aadf90d489893", "d93615026021d449",
 # What message 7 takes back, by tool: the single message asks for the final state only.
 TAKEN_BACK = {"spend": ("exit code is 2", "README"), "linkcheck": ("exits with 2", "help/"),
               "jobs": ("waiting", "`demo.sh`")}
-# What it asks for instead: for checks 17 and 18, then for checks 19 and 20.
+# What it asks for instead, for checks 17 and 18, then for checks 19 and 20: in the single message, then in message 7.
 FINAL_STATE = {"spend": ("the exit code is 3", "`EXAMPLES.md`"), "linkcheck": ("exits with 66", "`MANUAL.md`"),
                "jobs": ("is `pending`", "`demo/take.sh`")}
+BY_MESSAGE_7 = dict(FINAL_STATE, spend=("exits with 3", "`EXAMPLES.md`"))
+ASKED_IN = (1, 1, 5, 6, 9, 10, 11)   # the message that asks for each command, in the order of COMMANDS
+MODULES = {"spend": session_spend, "linkcheck": session_linkcheck, "jobs": session_jobs}
 MEASURED = 157824 / 76650   # characters per token of such a log, counted on Opus 5.6 by the paid trial of 2026-12-27
 
 
@@ -52,6 +55,8 @@ class TestShape(unittest.TestCase):
             logs = {n: "\n\n" + buildlog.build_log(seed).text for n, seed in zip((4, 8), buildlog.SEEDS[name])}
             for n, (message, step) in enumerate(zip(s.messages, said), 1):
                 self.assertEqual(step.text, message + logs.get(n, ""), f"{name}, message {n}")
+            self.assertTrue(s.messages[3].endswith("Which test failed first, and why?"), name)
+            self.assertTrue(s.messages[7].endswith("Same question."), name)
 
     def test_25_checks_of_five_kinds_from_the_right_messages(self):
         for name, s in SESSIONS.items():
@@ -109,10 +114,27 @@ class TestQuotes(unittest.TestCase):
             for former in TAKEN_BACK[name]:
                 self.assertTrue(any(former in m for m in s.messages[:4]), f"{name}: {former} was never asked for")
                 self.assertNotIn(former, s.single, name)
-            for state, pair in zip(FINAL_STATE[name], (s.checks[16:18], s.checks[18:20])):
+            for state, new, pair in zip(FINAL_STATE[name], BY_MESSAGE_7[name], (s.checks[16:18], s.checks[18:20])):
                 self.assertIn(state, s.single, name)
                 for c in pair:
                     self.assertIn(state, c.sentence, f"{name} {c.number}")
+                    self.assertIn(new, c.quote, f"{name} {c.number}")
+
+    def test_every_command_is_asked_for_by_its_name_in_both(self):
+        """The checks look for these names: a message that asked for another one would make them all fail."""
+        for name, module in MODULES.items():
+            s = SESSIONS[name]
+            self.assertEqual(len(module.COMMANDS), 7, name)
+            for command, n in zip(module.COMMANDS, ASKED_IN):
+                asked = rf"`(python3 -m {name} )?{command}[ `]"
+                self.assertRegex(s.messages[n - 1], asked, f"{name} {command}: message {n}")
+                self.assertRegex(s.single, re.compile("^- " + asked, re.M), f"{name} {command}: single message")
+
+    def test_the_sentence_of_the_single_message_keeps_the_names_of_the_quote(self):
+        for name, s in SESSIONS.items():
+            for c in s.checks:
+                for word in set(re.findall(r"`([^`]+)`", c.quote)) - {"waiting", "demo.sh"}:   # taken back by message 7
+                    self.assertIn(word, c.sentence, f"{name} {c.number}")
 
     def test_a_missing_sentence_is_noticed(self):
         self.assertFalse(session.sentence_in("Print amounts with two decimals.", "Print amounts with three decimals."))
@@ -145,6 +167,7 @@ class TestOtherShapes(unittest.TestCase):
         base = Path(tempfile.mkdtemp(prefix="shapes-"))
         self.addCleanup(shutil.rmtree, str(base), True)
         self.assertEqual({tool for tool, edits in misses.OTHER_SHAPES.values() if edits is None}, set(SESSIONS))
+        self.assertLessEqual({"a CSV without its header line", "a copy named expenses.bak"}, set(misses.OTHER_SHAPES))
 
         def lost(title):
             tool, project = misses.other_shape(title, base / re.sub(r"\W+", "-", title))
@@ -155,19 +178,22 @@ class TestOtherShapes(unittest.TestCase):
 
 
 def assert_only_its_own(case, copies):
-    """Plays the checks on copies {(tool, number): edits}: each must lose its own check and none of another request."""
+    """Plays the checks on copies (tool, number, what is wrong, edits): each must lose its own check, for a reason that
+    isn't a crash of the check, and none of another request."""
     base = Path(tempfile.mkdtemp(prefix="misses-"))
     case.addCleanup(shutil.rmtree, str(base), True)
 
-    def lost(key):
-        project = misses.copy_with(key[0], copies[key], base / f"{key[0]}-{key[1]}")
-        return key, {o.number: o.seen for o in lab.run_checks(SESSIONS[key[0]], project, sys.executable) if not o.passed}
+    def lost(copy):
+        tool, n, what, edits = copy
+        project = misses.copy_with(tool, edits, Path(tempfile.mkdtemp(dir=str(base))) / tool)
+        return tool, n, what, {o.number: o.seen for o in lab.run_checks(SESSIONS[tool], project, sys.executable) if not o.passed}
     with ThreadPoolExecutor(4) as pool:
-        for (tool, n), found in pool.map(lost, copies):
+        for tool, n, what, found in pool.map(lost, copies):
             request = {c.number: c.request for c in SESSIONS[tool].checks}
-            case.assertIn(n, found, f"{tool}: check {n} passes though its request is missed")
+            case.assertIn(n, found, f"{tool}: check {n} passes though its request is missed: {what}")
+            case.assertNotIn("the check couldn't be made", found[n], f"{tool} {n}: {what}")
             others = {k: seen for k, seen in found.items() if request[k] != request[n]}
-            case.assertEqual(others, {}, f"{tool}: missing the request of check {n} loses others too")
+            case.assertEqual(others, {}, f"{tool}: missing the request of check {n} loses others too: {what}")
 
 
 class Misses:
@@ -176,7 +202,7 @@ class Misses:
     tool, numbers = None, ()
 
     def test_each_miss_loses_its_own_check_and_no_other_request(self):
-        assert_only_its_own(self, {(self.tool, n): misses.MISSES[self.tool][n] for n in self.numbers})
+        assert_only_its_own(self, [(self.tool, n, "", misses.MISSES[self.tool][n]) for n in self.numbers])
 
 
 class TestSpendMisses(Misses, unittest.TestCase):
@@ -203,17 +229,28 @@ class TestJobsMissesLast(Misses, unittest.TestCase):
     tool, numbers = "jobs", range(18, 26)
 
 
-class TestOtherHalves(unittest.TestCase):
-    """B4: a check that asks for two things fails when either is missed."""
+class TestOtherWays(unittest.TestCase):
+    """B4: a check that asks for two things fails when either is missed, and a request can be missed in several ways."""
+    WAYS = {"spend": [2, 7, 16, 17], "linkcheck": [1, 5, 6, 8, 11, 13, 17], "jobs": [2, 5, 5, 7, 7, 10, 12, 13, 19, 20]}
 
-    def test_the_other_half_loses_the_check_too(self):
-        assert_only_its_own(self, misses.OTHER_HALVES)
+    def test_none_of_them_is_left_out(self):
+        self.assertEqual({tool: [n for t, n, _, _ in misses.OTHER_WAYS if t == tool] for tool in self.WAYS}, self.WAYS)
+
+    def test_the_other_ways_lose_the_check_too(self):
+        assert_only_its_own(self, [way for way in misses.OTHER_WAYS if way[0] != "jobs"])
 
     def test_a_line_for_each_word_and_each_line_once(self):
         lines = ["- `report`: totals, with the budget", "- `budget`: a limit", "added"]
         self.assertEqual(lab.lines_for_each(lines, ("budget", "report")), [])
         self.assertEqual(lab.lines_for_each(["- report, budget"], ("report", "budget")), ["budget"])
         self.assertEqual(lab.lines_for_each(lines, ("add",)), ["add"], "a word inside another one isn't that word")
+
+
+class TestOtherWaysOfJobs(unittest.TestCase):
+    """B4: the same for the job queue, whose checks take longer."""
+
+    def test_the_other_ways_lose_the_check_too(self):
+        assert_only_its_own(self, [way for way in misses.OTHER_WAYS if way[0] == "jobs"])
 
 
 class TestMisses(unittest.TestCase):
@@ -302,7 +339,7 @@ class TestBuildLogs(unittest.TestCase):
             self.assertEqual([word for word in named if word.lower() in log.text.lower()], [], key)
 
     def test_no_command_of_the_tools_in_them(self):
-        commands = {c for s in (session_spend, session_linkcheck, session_jobs) for c in s.COMMANDS}
+        commands = {c for module in MODULES.values() for c in module.COMMANDS}
         self.assertEqual(len(commands), 17, sorted(commands))   # 7 per tool; `add`, `list` and `stats` are shared
         for key, log in self.logs.items():
             self.assertEqual([c for c in sorted(commands) if lab.has_word(log.text.lower(), c)], [], key)
