@@ -722,27 +722,37 @@ class How(Case):
             url, stop = chrome.serve(pathlib.Path(folder, "docs"))
             self.addClassCleanup(stop)
             stands = set()
-            for size in sizes:
-                pages = [self.page(*size, before=FAST, reduced=reduced), self.browser.open(url, width=size[0], height=size[1], before=FAST, reduced=reduced)]
-                self.addCleanup(pages[1].close)
-                # Its top, then its end as far as the page went before. The session plays by itself, so only its place counts, and the new link is left out.
-                tall = pages[1].js("document.getElementById('install').offsetHeight")
-                for place in ("document.getElementById('install').offsetTop", f"document.getElementById('install').offsetTop + {tall} - innerHeight"):
-                    seen = []
-                    for page in pages:
-                        page.js("document.getElementById('extra')?.remove(); document.head.insertAdjacentHTML('beforeend', '<style id=extra>#window > *, #install a[href=\"#how\"] { visibility: hidden !important }</style>')")
-                        self.move(page, page.js(place))
-                        time.sleep(0.2)
-                        seen.append((page.js("(() => { const r = document.getElementById('window').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(); })()"), page.call("Page.captureScreenshot", format="png")["data"]))
-                    self.assertEqual(seen[0][0], seen[1][0], (size, reduced, place, "the session moved"))
-                    self.assertLess(pages[0].js(f"{self.APART}({seen[0][1]!r}, {seen[1][1]!r})"), 3, (size, reduced, place, "it doesn't look as before"))
-                    pages[0].js("document.getElementById('extra').remove()")
-                    self.assertEqual(pages[0].js("look.legible().faint"), [], (size, reduced, place, "the new link is lost on the land"))
-                    if pages[0].js("look.lamp() !== null"):
-                        stands.add(size)
-                self.doCleanups()                # close both pages: GitHub's machines are too slow for a crowd of them
-            self.assertEqual(stands, {size for size in sizes if size[1] >= 900}, "the house wasn't compared where it stands")
+            top, box = "document.getElementById('install').offsetTop", "(() => { const r = document.getElementById('window').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(); })()"
 
+            def look(page, end):
+                """The install screen from its top, then from its end as far as the page went before: where its session is, and a picture. The session plays by itself,
+                so only its place counts, and the new link is left out."""
+                page.js("document.head.insertAdjacentHTML('beforeend', '<style id=extra>#window > *, #install a[href=\"#how\"] { visibility: hidden !important }</style>')")
+                seen = []
+                for place in (0, end):
+                    self.move(page, page.js(top) + place)
+                    time.sleep(0.2)
+                    seen.append((page.js(box), page.call("Page.captureScreenshot", format="png")["data"]))
+                page.js("document.getElementById('extra').remove()")
+                return seen
+
+            for size in sizes:
+                # One page after the other: on Linux, Chrome doesn't draw a page while another one is in front of it.
+                before = self.browser.open(url, width=size[0], height=size[1], before=FAST, reduced=reduced)
+                end = before.js("document.getElementById('install').offsetHeight") - size[1]
+                old = look(before, end)
+                before.close()
+                page = self.page(*size, before=FAST, reduced=reduced)
+                for place, (was, old_picture), (now, picture) in zip(("its top", "its end"), old, look(page, end)):
+                    self.assertEqual(now, was, (size, reduced, place, "the session moved"))
+                    self.assertLess(page.js(f"{self.APART}({picture!r}, {old_picture!r})"), 3, (size, reduced, place, "it doesn't look as before"))
+                for place in (0, end):
+                    self.move(page, page.js(top) + place)
+                    self.assertEqual(page.js("look.legible().faint"), [], (size, reduced, place, "the new link is lost on the land"))
+                    if page.js("look.lamp() !== null"):
+                        stands.add(size)
+                self.doCleanups()
+            self.assertEqual(stands, {size for size in sizes if size[1] >= 900}, "the house wasn't compared where it stands")
 
     def test_the_new_link_leaves_the_install_screen_alone(self):                                       # how B1
         places = """look.texts().filter(e => e.closest("#install") && !e.closest("#window") && look.text(e) !== "How it works").map(e => { const r = e.getBoundingClientRect(); return [look.text(e), r.left, r.top].join(); })"""
