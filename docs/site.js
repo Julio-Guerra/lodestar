@@ -11,10 +11,10 @@ const wide = matchMedia("(min-width: 901px), (min-width: 600px) and (max-height:
 
 /* ---------- The night ---------- */
 const canvas = $("sky"), sky = canvas.getContext("2d"), layer = document.createElement("canvas"), stars = layer.getContext("2d");
-const hero = $("hero"), night = $("night"), stage = $("stage"), dawn = $("dawn"), morning = $("morning"), last = $("install"), head = $("head");
+const hero = $("hero"), night = $("night"), stage = $("stage"), dawn = $("dawn"), morning = $("morning"), last = $("install"), how = $("how"), trails = $("trails"), head = $("head");
 const closing = [...last.querySelectorAll("h2, h3, p")].filter(e => !e.closest("#window"));
 const moments = [...document.querySelectorAll(".moment")], hours = moments.map(m => +m.dataset.hours), count = moments.length;
-let W, H, S, D, full, poleX, poleY, reach, wordsRight, wordsTop, slide, soft, size, leave, left, gone, waits, lines, low, dusk, pole = 1;   // S stays put when a phone's address bar folds away; full reaches under it
+let W, H, S, D, below, room, full, poleX, poleY, reach, wordsRight, wordsTop, slide, soft, size, leave, left, gone, waits, lines, low, dusk, pole = 1;   // S stays put when a phone's address bar folds away; full reaches under it
 
 // The same stars on every visit.
 let seed = 7;
@@ -70,11 +70,13 @@ function measure() {
     return found;
   });
   dusk = night.offsetTop;
+  below = how.offsetTop; room = Math.max(1, onPage(how.querySelector("h2").getBoundingClientRect()).top - below + S - H);   // what comes on the screen before its first words
   low = closing.map(e => onPage(e.getBoundingClientRect()).bottom);
   reach = Math.hypot(Math.max(poleX, W - poleX), Math.max(poleY, H - poleY)) * 1.02;
 }
-// How far the land has sunk. When the last screen is taller than the window, it goes away so words never stay on it.
-const sunk = day => last.offsetHeight > S + 2 ? (full - H * 0.76) * smooth(0, 0.7, day) : 0;
+// How far the land has sunk. When the install screen is taller than the window, it goes away so words never stay on it.
+// Otherwise it goes as the visitor leaves that screen, before the next words come up. past: 0 until then, 1 when they do.
+const sunk = (day, past) => (full - H * 0.76) * Math.max(last.offsetHeight > S + 2 ? smooth(0, 0.7, day) : 0, past);
 const ridgeY = (x, base, height, s) => H - base - height * (Math.sin(x / W * 5.1 * (wide.matches ? 1 : 0.6) + s) * 0.5 +
   Math.sin(x / W * 11.7 + s * 2.3) * 0.22 + Math.sin(x / W * 27 + s * 4) * 0.06);
 function ridge(base, height, s, colour) {
@@ -83,8 +85,8 @@ function ridge(base, height, s, colour) {
   sky.lineTo(W + 6, full + 2); sky.fillStyle = colour; sky.fill();
 }
 
-/* p: the night so far, 0 to 1. pos: moments passed, 0 to 6. time: hours since the first one. day: from morning to full daylight. */
-function draw(p, pos, time, day) {
+/* p: the night so far, 0 to 1. pos: moments passed, 0 to 6. time: hours since the first one. day: from morning to full daylight. past: out of the install screen. */
+function draw(p, pos, time, day, past = 0) {
   const w = wide.matches, c = skyAt(p, day), dim = soft * (1 - smooth(0, 0.13, p)), g = sky.createLinearGradient(0, 0, 0, H);
   sky.setTransform(D, 0, 0, D, 0, 0);
   [[0, 0], [0.45, 0.6], [0.74, 0.88], [0.92, 0.97]].forEach(([high, low], i) => g.addColorStop(high + (low - high) * slide, rgb(i > 1 ? mix(c[i], c[1], dim) : c[i])));
@@ -125,7 +127,7 @@ function draw(p, pos, time, day) {
   const near = mix(c[1], [12, 11, 36], 0.9 - 0.12 * smooth(0.86, 1, p)), far = mix(mix(c[1], c[3], 0.3), [24, 20, 66], 0.62 - 0.22 * smooth(0.86, 1, p));
   root.style.backgroundColor = rgb(c[0]);   // a phone's status bar takes the colour of the sky
   sky.save();
-  sky.translate(0, sunk(day));
+  sky.translate(0, sunk(day, past));
   ridge(H * 0.085, H * 0.075, 1.2, rgb(far));
   const x = W * (w ? 0.8 : 0.76), y = ridgeY(x, H * 0.035, H * 0.06, 3.9) + 3;
   sky.fillStyle = rgb(near); sky.fillRect(x - 19, y - 22, 38, 26); sky.fillRect(x + 9, y - 40, 6, 14);
@@ -142,7 +144,7 @@ function draw(p, pos, time, day) {
 }
 
 const fade = (e, o, shown = "visible") => { e.style.opacity = o; e.style.visibility = o < 0.02 ? "hidden" : shown; };
-let at = scrollY, drawn = -1, place = null, ink = "";
+let at = scrollY, drawn = -1, place = null, spot = null, ink = "";   // place: in the night, spot: in how it works
 function frame() {
   const target = scrollY, still = reduced.matches;
   at = still ? target : at + (target - at) * 0.13;
@@ -172,8 +174,11 @@ function frame() {
     fade(morning, step(Math.min((1 - smooth(w ? 0.14 : 0.01, w ? 0.4 : 0.13, above(dawn))) * (1 - smooth(0.12, 0.42, -above(dawn))), clear(morning, dawn.offsetTop))));
     fade(head, step(1 - smooth(0, 0.06, -above(last))));
     const p = clamp(y / end), day = clamp((y - end) / (last.offsetTop - end)), i = clamp(Math.floor(seen), 0, count - 1);
-    // The last screen's words come out as they rise above the land and the house: dark on dark, they couldn't be read before.
-    const land = H - Math.max(H * 0.145, H * 0.082 + 44) + sunk(day), there = smooth(0.9, 1, (at - end) / (last.offsetTop - end));
+    const under = at + S - below, past = still ? +(under > 1) : clamp(under / room);
+    if (!still && under > 0) trails.setAttribute("transform", `rotate(${(at - below) / S * 24})`);   // the work turns around the intent, which stays put
+    spot = under > S / 2 ? (at - below) / how.offsetHeight : null;
+    // The install screen's words come out as they rise above the land and the house: dark on dark, they couldn't be read before.
+    const land = H - Math.max(H * 0.145, H * 0.082 + 44) + sunk(day, past), there = smooth(0.9, 1, (at - end) / (last.offsetTop - end));
     closing.forEach((e, i) => { e.style.opacity = Math.max(there, step(smooth(0, 24, land - low[i] + at)), 0.1); });
     // The star goes out while words that can be read pass in front of it.
     pole = 1 - Math.max(waits * opening, ...lines.map(({ e, from, to, top, bottom }) => {
@@ -181,7 +186,7 @@ function frame() {
       const near = Math.min(bottom - at - (poleY - 126 * size), poleY + 24 * size - (top - at)) + 4;
       return step(smooth(0, 4, near)) * smooth(0.975, 0.99, e.style.opacity * (e.parentElement === hero ? opening : 1));
     }));
-    draw(p, seen, seen <= 0 ? 0 : hours[i] + ((hours[i + 1] ?? hours[i]) - hours[i]) * clamp(seen - i), day);
+    draw(p, seen, seen <= 0 ? 0 : hours[i] + ((hours[i + 1] ?? hours[i]) - hours[i]) * clamp(seen - i), day, past);
     const wanted = p > 0.925 ? "#141a27" : "#fff";
     if (wanted !== ink) root.style.setProperty("--ink", ink = wanted);
     // The top of the sky brightens later than the rest: the menu turns dark when dark words read better there, black at first, since our ink would be too faint.
@@ -191,13 +196,14 @@ function frame() {
   requestAnimationFrame(frame);
 }
 function relayout() {
-  const screen = S, start = dusk, moment = place;
+  const screen = S, start = dusk, end = below, moment = place, read = spot;
   measure(); drawn = -1;
-  // A turned phone, or a window that changes size, keeps the moment it was showing, wherever the night now starts.
-  if ((S !== screen || dusk !== start) && moment !== null) {
-    scrollTo({ top: night.offsetTop + moment / count * (night.offsetHeight - S), behavior: "instant" });
-    at = scrollY;
-  }
+  const moved = S !== screen || dusk !== start;
+  // A turned phone, or a window that changes size, keeps the moment it was showing, or its place in how it works, wherever they now start.
+  if (moved && moment !== null) scrollTo({ top: night.offsetTop + moment / count * (night.offsetHeight - S), behavior: "instant" });
+  else if ((moved || below !== end) && read !== null) scrollTo({ top: below + read * how.offsetHeight, behavior: "instant" });
+  else return;
+  at = scrollY;
 }
 addEventListener("resize", relayout);
 document.fonts.addEventListener("loadingdone", relayout);   // the words take another place in their own fonts

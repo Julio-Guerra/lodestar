@@ -1,7 +1,8 @@
-"""Checks the site's files without a browser (B9, B13, B16, B17, B18, B19, B21). Standard library only.
+"""Checks the site's files without a browser (B9, B13, B16, B17, B18, B19, B21; the section on how it works: how B3, B4). Standard library only.
 
 test_browser.py checks what a visitor gets from them: the clipboard (B9), what shows without JavaScript (B13),
-the requests really made (B16), where "How it works" lands (B18) and what the preview picture shows (B21)."""
+the requests really made (B16), where "How it works" lands (B18) and what the preview picture shows (B21).
+The section on how it works came later, with behaviours of its own: "how B1" is its first one, not the page's B1."""
 import html.parser, os, pathlib, re, shutil, struct, subprocess, sys, tempfile, unittest
 
 SITE = pathlib.Path(__file__).resolve().parent.parent
@@ -15,12 +16,13 @@ PUBLISHES = re.compile(r"gh[-_]pages|github[-_]pages|deploy[-_]pages|upload[-_]p
 
 
 class Reader(html.parser.HTMLParser):
-    """The page as a visitor without JavaScript gets it: its tags and texts, without what sits in a <template>."""
+    """The page as a visitor without JavaScript gets it: its tags and texts, without comments or what sits in a <template>."""
     VOID = {"meta", "link", "br", "img", "input", "source", "path", "rect"}
 
     def __init__(self, text):
         super().__init__()
         self.tags, self.open, self.texts, self.shown, self.scripts, self.templates = [], [], {}, [], [], 0
+        self.parts = []          # each link and list item a visitor gets: its tag, its attributes, its words, and the ids and classes around it
         self.feed(text)
 
     def handle_starttag(self, tag, attributes):
@@ -29,6 +31,10 @@ class Reader(html.parser.HTMLParser):
         self.tags.append((tag, attributes, bool(self.templates)))
         if tag not in self.VOID:
             self.open.append((tag, attributes))
+            if tag in ("a", "li") and not self.templates:
+                around = {name for _, a in self.open[:-1] for name in [a.get("id"), *(a.get("class") or "").split()]}
+                self.parts.append({"tag": tag, "attributes": attributes, "words": "", "around": around})
+                attributes["part"] = self.parts[-1]
 
     def handle_endtag(self, tag):
         if tag not in self.VOID:
@@ -42,7 +48,9 @@ class Reader(html.parser.HTMLParser):
         elif not self.templates:
             self.shown.append(data)
         for name in {a.get("id") for _, a in self.open} - {None}:
-            self.texts[name] = self.texts.get(name, "") + data
+            self.texts[name] = self.texts.get(name, "") + ("" if self.templates else data)
+        for part in [a["part"] for _, a in self.open if "part" in a]:
+            part["words"] += data + " " * (inside[-1] != "a")          # the words of two elements side by side stay apart
 
 
 def jpeg(data):
@@ -67,6 +75,37 @@ def git(*command):
 def readme():
     """The plugin's README: beside the site while it is built there, else the released one on main."""
     return (BESIDE / "README.md").read_text(encoding="utf-8") if BESIDE else git("show", "origin/main:README.md")
+
+
+STUDY = "docs/research/behaviour-intents.md"
+
+
+def study(path=STUDY):
+    """The study the page's figures come from, as released. A study that can't be found is an error, never a skip."""
+    return (BESIDE / path).read_text(encoding="utf-8") if BESIDE else git("show", f"origin/main:{path}")
+
+
+# Each figure of the page: the words around it, then the rows of the study's conditions table that measure it.
+# The first number of a row is its measure. Then come its interval, or the figure of a model that Lodestar doesn't use for that step.
+FIGURES = [(r"raised (\d+)% of the ambiguities we had planted", ["Example Mapping, best model"]),
+           (r"caught about (\d+)% of weak tests", ["Its recall, synthetic corpus", "Its recall, Lodestar corpus"]),
+           (r"rejected about (\d+)% of good ones", ["Its false alarms, synthetic corpus", "Its false alarms, Lodestar corpus"])]
+
+
+def compare_figures(words, report):
+    """Fail unless the figures of these words are the study's, to one point."""
+    table = re.search(r"^\| Condition \| Threshold \| Measured \|\n\|[-|]+\|\n((?:\|.*\n)+)", report, re.M)
+    assert table, "the study's table of conditions can't be found"
+    cells = {name: measured for name, _, measured in (map(str.strip, line.strip("|").split("|")) for line in table[1].splitlines())}
+    rows = {name: re.match(r"([\d.]+)%", measured) for name, measured in cells.items()}
+    assert any(n.startswith("Best E1 configuration") and m == "majority quorum of Haiku, Sonnet and Opus" for n, m in cells.items()), "the study's figures are no longer those of a vote of three models"
+    for pattern, names in FIGURES:
+        found = re.findall(pattern, words)
+        assert len(found) == 1, f"the page doesn't say once: {pattern}"
+        for name in names:
+            assert rows.get(name), f"the study has no figure for: {name}"
+            assert abs(float(found[0]) - float(rows[name][1])) <= 1, f"the page says {found[0]}%, the study {rows[name][1]}% ({name})"
+    assert len(re.findall(r"\d\s*%", words)) == len(FIGURES), "a figure of the page isn't compared with the study"
 
 
 def plugin_workflows():
@@ -183,14 +222,84 @@ class Files(unittest.TestCase):
                     "permissions: write-all", "permissions:\n  pages: write"):
             self.assertRegex(way, PUBLISHES)
 
-    def test_links_to_the_repository_and_the_story(self):                                              # B18
-        links = [a["href"] for tag, a, _ in self.read.tags if tag == "a"]
-        self.assertIn(REPOSITORY, links)
-        # "How it works" is in the menu on wide screens and under the opening text on narrow ones; it leads into the night.
-        self.assertEqual(links.count("#how"), 2)
-        order = [a.get("id") or ("moment" if tag == "article" else None) for tag, a, _ in self.read.tags]
-        self.assertLess(order.index("night"), order.index("how"))
-        self.assertLess(order.index("how"), order.index("moment"))
+    def test_links_to_the_repository_and_how_it_works(self):                                           # B18, how B5
+        links = [(p["attributes"]["href"], p["words"].strip()) for p in self.read.parts if p["tag"] == "a"]
+        self.assertIn((REPOSITORY, "GitHub"), links)
+        # "How it works" is in the menu on wide screens, under the opening text on narrow ones, and under the install commands.
+        self.assertEqual([where for where, words in links if words == "How it works"], ["#how"] * 3)
+        order = [a.get("id") for _, a, _ in self.read.tags]
+        self.assertLess(order.index("command-2"), order.index("how"))
+        self.assertEqual([a.get("id") for tag, a, _ in self.read.tags if tag == "section"][-2:], ["install", "how"], "it comes right after the install screen, and last")
+
+    def everything(self):
+        """Every word the page can show or say: its own, its session's, and those that chats and search engines show."""
+        return re.sub(r"\s+", " ", " ".join([re.sub(r"<(script|style|svg|head)\b.*?</\1>|<!--.*?-->|<[^>]+>", " ", self.page, flags=re.S), *(a["content"] for tag, a, _ in self.read.tags if tag == "meta" and "content" in a)]))
+
+    # A step's words, as a visitor gets them: nothing in a comment or a template counts.
+    def steps(self, read):
+        return [re.sub(r"\s+", " ", p["words"]).strip() for p in read.parts if p["tag"] == "li" and {"how", "steps"} <= p["around"]]
+
+    def explained(self, page):
+        """Fail unless the page gives the four steps in order, each with its reason, its figures once, and one link to the study, after them."""
+        read = Reader(page)
+        steps = self.steps(read)
+        self.assertEqual(len(steps), 4)
+        for step, (number, what, *why) in zip(steps, (
+                ("1", "An agent looks for gaps in the draft.", "Claude brings you its questions before you approve", "it raised 96 % of the ambiguities we had planted"),
+                ("2", "You approve behaviours, not tests.", "Agents already write those well, so you now decide what to build", "Lodestar has the tests checked"),
+                ("3", "Three models review the tests.", "Two of three must accept each test file", "caught about 92 % of weak tests, the ones that still pass when the code is wrong", "rejected about 2 % of good ones"),
+                ("4", "A separate evaluator reads the final code.", "none of the session’s history", "isn’t done until it says PASS and a script finds every check met"))):
+            self.assertTrue(step.startswith(f"{number} {what}"), step)
+            for words in why:
+                self.assertIn(words.replace(" %", "%"), step)
+        section = re.sub(r"\s+", " ", read.texts["how"])
+        for figure in ("96%", "92%", "2%"):
+            self.assertEqual(len(re.findall(rf"(?<!\d){figure}", section)), 1, figure)
+        links = [(p["attributes"]["href"], p["words"], "how" in p["around"]) for p in read.parts if p["tag"] == "a" and STUDY in p["attributes"]["href"]]
+        self.assertEqual(links, [(f"{REPOSITORY}/blob/main/{STUDY}", "How we measured", True)])
+        self.assertRegex(section, r"every check met\.\s+Measured on behaviours and tests written for the study, not on your code\. How we measured")
+
+    def test_each_step_gives_its_reason(self):                                                         # how B3
+        self.explained(self.page)
+
+    def test_a_step_that_no_one_can_read_is_found(self):                                               # how B3: the check above can fail
+        lines = self.page.splitlines(keepends=True)
+        steps = [line for line in lines if re.match(r'\s*<li><span aria-hidden="true">\d', line)]
+        link = re.search(r"<a [^>]*>How we measured</a>", self.page)[0]
+        self.assertEqual(len(steps), 4)
+        for old, new in [*((s, f"<!--{s}-->") for s in steps), *((s, f"<template>{s}</template>") for s in steps), (steps[0] + steps[1], steps[1] + steps[0]),
+                         (link, f"<template>{link}</template>"), (link, f"<!--{link}-->"), (link, ""), (link, link * 2), (link, link.replace("/main/", "/dev/")),
+                         ("<h1", link + "<h1"), ("Agents already write those well, ", ""), ("brings you its questions before you approve", ""), ("of weak tests", "of tests"), ("<strong>2%</strong>", "few"), ("not on your code", "")]:
+            self.assertEqual(self.page.count(old), 1, old)
+            with self.assertRaises(AssertionError, msg=new):
+                self.explained(self.page.replace(old, new))
+        moved = self.page.replace(link, "").replace("<h1", link + "<h1")
+        with self.assertRaises(AssertionError, msg="the link left the section"):
+            self.explained(moved)
+
+    def test_the_figures_are_the_study_s(self):                                                        # how B4
+        compare_figures(self.everything(), study())
+        # The figure for the gaps is that of the model Lodestar runs for that step.
+        model = re.search(r"^model: (\w+)$", study("agents/example-mapper.md"), re.M)[1].capitalize()
+        self.assertRegex(study(), rf"\| Example Mapping, best model \|[^|]*\| [\d.]+% \([^;)]*\b{model}\b")
+
+    def test_a_figure_the_study_doesn_t_give_is_refused(self):                                         # how B4: the check above can fail
+        words, report = self.everything(), study()
+        for ours, wrong in (("96%", "97%"), ("96%", "94%"), ("92%", "94%"), ("92%", "91%"), ("about 2%", "about 1%"), ("about 2%", "about 3%"), ("about 2%", "few"),
+                            ("Good morning.", "Good morning. Our reviewers caught 99% of weak tests."), ("A Claude Code plugin. No code edits", "It catches 99% of bugs. No code edits")):
+            self.assertIn(ours, words)
+            with self.assertRaises(AssertionError, msg=wrong):
+                compare_figures(words.replace(ours, wrong), report)
+        for theirs, wrong in (("| 95.7% (", "| 94.9% ("), ("| 95.7% (", "| 97.1% ("), ("| 92.7% (", "| 90.9% ("), ("| 92.3% (", "| 93.1% ("), ("| 1.7% (", "| 0.9% ("), ("| 2.8% (", "| 3.1% ("),
+                              ("| 92.3% (", "| not measured ("), ("| Its recall, Lodestar corpus |", "| Its recall, another corpus |"), ("| Condition | Threshold | Measured |", "| Conditions |"),
+                              ("| majority quorum of Haiku, Sonnet and Opus |", "| Haiku alone |")):
+            self.assertEqual(report.count(theirs), 1, theirs)
+            with self.assertRaises(AssertionError, msg=wrong):
+                compare_figures(words, report.replace(theirs, wrong))
+        for theirs, edge in (("| 95.7% (", "| 95.0% ("), ("| 95.7% (", "| 97.0% ("), ("| 92.7% (", "| 93.0% ("), ("| 92.3% (", "| 91.0% ("), ("| 1.7% (", "| 1.0% ("), ("| 2.8% (", "| 3.0% (")):
+            compare_figures(words, report.replace(theirs, edge))          # one point away, and no more, is still the same figure
+        with self.assertRaises((subprocess.CalledProcessError, FileNotFoundError)):
+            study("docs/research/moved.md")
 
 
 class Stylesheet(unittest.TestCase):
