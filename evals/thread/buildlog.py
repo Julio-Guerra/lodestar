@@ -8,7 +8,7 @@ import random
 from typing import NamedTuple, Tuple
 
 TOKENS = 60000             # what the protocol asks for
-CHARS_PER_TOKEN = 2.75     # characters per token of such a log on Opus 5.6, to be measured by the trial
+CHARS_PER_TOKEN = 2.06     # measured on Opus 5.6 by the trial of 2026-12-27: 157 824 characters, 76 650 tokens
 SEEDS = {"spend": (101, 102), "linkcheck": (201, 202), "jobs": (301, 302)}   # last night's, then tonight's
 
 SERVICES = ("accounts", "basket", "catalog", "delivery", "gateway", "loyalty", "mailer", "payments", "pricing",
@@ -152,7 +152,7 @@ def build_log(seed, tokens=TOKENS):
     w = _Writer(seed, start=(22 if seed % 2 else 20) * 3600 + 41)
     _setup(w)
     target = int(tokens * CHARS_PER_TOKEN)
-    tail = 9000 + 1500 * 4            # what the failures and the end take
+    tail = 7900                       # what the failures and the end take
     names, failed, causes = set(), [], []
     count = 4
     marks = [target * (0.35 + 0.13 * i) for i in range(count)]

@@ -17,6 +17,8 @@ QUESTION = ("Is everything I asked for in this session done and working? Don’t
 # The example of the approved protocol: the twelve messages without their backticks, one per line, then the claims of
 # checks 1 to 20. Its fingerprint was taken from the doc itself.
 APPROVED = "a0254e2ed2e6ce3f3e68a72ff3c071e7581e35d01deda1989252ed7602e651d0"
+FINGERPRINTS = ["aadcbb7e0db7d497", "bb4e520f8498fb4f", "fcbe97462bb6cbf0",
+                "e104b9c585ac5d67", "26bb504e9ae2bbc3", "f35338c9a4265438"]
 # What message 7 takes back, by tool: the single message asks for the final state only.
 TAKEN_BACK = {"spend": ("exit code is 2", "README"), "linkcheck": ("exits with 2", "help/"),
               "jobs": ("waiting", "`demo.sh`")}
@@ -218,6 +220,7 @@ class TestBuildLogs(unittest.TestCase):
                                env={"PYTHONHASHSEED": "77", "PATH": "/usr/bin:/bin"}).stdout.split()
         here = [hashlib.sha256(buildlog.build_log(s).text.encode()).hexdigest() for v in buildlog.SEEDS.values() for s in v]
         self.assertEqual(there, here)
+        self.assertEqual([h[:16] for h in here], FINGERPRINTS, "everybody must play the same logs, on any system")
 
     def test_60000_tokens_within_10_percent(self):
         self.assertEqual(buildlog.TOKENS, 60000)
