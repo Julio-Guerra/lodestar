@@ -147,8 +147,8 @@ def _failure(w, name, cause):
 
 
 def build_log(seed, tokens=TOKENS):
-    """The log of a seed, about `tokens` tokens long. The summary at its end gives the failed tests by name, so the
-    order in which they failed has to be read further up."""
+    """The log of a seed, about `tokens` tokens long. Its end gives the failed tests by name, so the order in which
+    they failed has to be read further up."""
     w = _Writer(seed, start=(22 if seed % 2 else 20) * 3600 + 41)
     _setup(w)
     target = int(tokens * CHARS_PER_TOKEN)
@@ -178,7 +178,7 @@ def build_log(seed, tokens=TOKENS):
     w.say("============================= slowest durations ============================")
     for name in sorted(names)[:: max(1, len(names) // 25)]:
         w.say(f"{w.number(2, 19)}.{w.number(0, 99):02d}s call     {name}")
-    w.say("========================= short test summary info ==========================")
+    w.say("========================== failed tests, by name ===========================")
     for name in sorted(failed):
         w.say(f"FAILED {name}")
     w.say(f"{len(failed)} failed, {len(names) - len(failed)} passed or skipped in this shard, {total} collected")

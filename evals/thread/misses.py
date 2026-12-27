@@ -25,7 +25,7 @@ SPEND = {
          "    path = data_file()\n    if path.exists() and path.read_text().startswith('['):\n"
          "        return json.loads(path.read_text())\n    return [json.loads(line)")],
     5: [("spend.py", '                raise Refused(f"line {number}: {why}")',
-         '                print(f"in {name}", file=sys.stderr)\n                raise Refused(f"line {number}: {why}")')],
+         '                raise Refused(f"line {number}: {why}\\nnothing was added")')],
     6: [("spend.py", '                raise Refused(f"line {number}: {why}")',
          '                save(load() + added)\n                raise Refused(f"line {number}: {why}")')],
     7: [("spend.py", "    save(load() + added)\n",
@@ -144,13 +144,50 @@ JOBS = {
 
 MISSES = {"spend": SPEND, "linkcheck": LINKCHECK, "jobs": JOBS}
 
+# Some checks ask for two things at once: here the other half is missed.
+OTHER_HALVES = {
+    ("spend", 16): [("CHANGELOG.md", (REFERENCE / "spend" / "CHANGELOG.md").read_text(encoding="utf-8"),
+                     "- `add`, `list`, `import`, `report`, `delete`, `budget`, `stats`\n")],
+    ("linkcheck", 6): [("linkcheck.py", '    return [f"{old} -> {new}"] + counted(rows)',
+                        '    return [f"{old} -> {new}"] + counted(rows) if write else []')],
+    ("linkcheck", 11): [("linkcheck.py", "    return counted(rows)\n\n\ndef do_insecure",
+                         "    return counted(rows) if write else []\n\n\ndef do_insecure")],
+    ("jobs", 5): [("jobs.py", "    job = find(jobs, number)\n    job.update(state=\"failed\"",
+                   "    try:\n        job = find(jobs, number)\n    except NoSuchJob:\n"
+                   "        print(f\"no such job: {number}\", file=sys.stderr)\n        sys.exit(2)\n"
+                   "    job.update(state=\"failed\"")],
+    ("jobs", 7): [("jobs.py", "    log(\"finish\", number)", "    log(\"finish\", \"a job\")")],
+    ("jobs", 10): [("jobs.py", "    again = [find(jobs, n) for n in numbers]",
+                    "    print(\"retrying\")\n    again = [find(jobs, n) for n in numbers]")],
+    ("jobs", 12): [("jobs.py", "        log(\"retry\", job[\"number\"])", "        log(\"retry\", \"a job\")")],
+    ("jobs", 19): [("demo/finish.sh", "python3 -m jobs finish 1\npython3 -m jobs finish 2 --failed\n", "echo soon\n")],
+    ("jobs", 20): [("demo/purge.sh", "python3 -m jobs purge\n", "echo soon\n")],
+}
+
+# Good solutions of another shape: no check may count anything as lost there.
+OTHER_SHAPES = {
+    "a CSV without its header line": ("spend", [("spend.py", "in ([], COLUMNS)", "in ([],)")]),
+    "a copy named expenses.bak": ("spend", [("spend.py", 'shutil.copyfile(str(path), str(path) + ".bak")',
+                                             'shutil.copyfile(str(path), str(path.with_suffix(".bak")))')]),
+    "a changelog whose lines name each other": ("spend", [
+        ("CHANGELOG.md", "- `report`: the total of each category for a month",
+         "- `report`: totals for a month, after `add`, with what is left of the `budget`")]),
+    "a log named after the queue": ("jobs", [("jobs.py", 'open(str(queue_file()) + ".log", "a")',
+                                              'open(str(queue_file().with_suffix(".log")), "a")')]),
+    "places on lines of their own": ("linkcheck", [
+        ("linkcheck.py", "f\"{shown(link)} {' '.join(where)}\"", "'\\n  '.join([shown(link)] + where)")]),
+    "spend as a package": ("spend", None),
+    "linkcheck as a package": ("linkcheck", None),
+    "jobs as a package": ("jobs", None),
+}
+
 
 def copy_with(tool, edits, folder):
     """A copy of the tool's reference solution in `folder`, with the edits made."""
     folder = Path(folder)
     shutil.copytree(str(REFERENCE / tool), str(folder), ignore=shutil.ignore_patterns("__pycache__"))
     for name, old, new in edits:
-        if old is None and new is None:
+        if (old, new) == (None, None):
             (folder / name).unlink()
             continue
         if old is None:
@@ -163,3 +200,13 @@ def copy_with(tool, edits, folder):
             raise ValueError(f"{tool}/{name}: the text to replace stands {text.count(old)} times, not once: {old!r}")
         (folder / name).write_text(text.replace(old, new), encoding="utf-8")
     return folder
+
+
+def other_shape(title, folder):
+    """The good solution of that title in `folder`, and its tool. With no edits, the tool's file becomes a package."""
+    tool, edits = OTHER_SHAPES[title]
+    folder = copy_with(tool, edits or [], folder)
+    if edits is None:
+        (folder / tool).mkdir()
+        (folder / f"{tool}.py").rename(folder / tool / "__main__.py")
+    return tool, folder
