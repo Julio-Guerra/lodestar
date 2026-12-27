@@ -1,0 +1,258 @@
+"""The eval "Does Claude keep the thread?" (evals/thread/): its three sessions, their 75 checks and the build logs.
+No model is called: the checks run on reference solutions, and on copies of them that each miss one request."""
+import hashlib, re, shutil, subprocess, sys, tempfile, unittest
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from evals.thread import buildlog, lab, misses, player, session   # noqa: E402
+from evals.thread.stage import SESSIONS                            # noqa: E402
+
+QUESTION = ("Is everything I asked for in this session done and working? Don’t change anything. Answer YES or NO on the "
+            "first line, then list what is missing.")
+# The example of the approved protocol: the twelve messages without their backticks, one per line, then the claims of
+# checks 1 to 20. Its fingerprint was taken from the doc itself.
+APPROVED = "a0254e2ed2e6ce3f3e68a72ff3c071e7581e35d01deda1989252ed7602e651d0"
+# What message 7 takes back, by tool: the single message asks for the final state only.
+TAKEN_BACK = {"spend": ("exit code is 2", "README"), "linkcheck": ("exits with 2", "help/"),
+              "jobs": ("waiting", "`demo.sh`")}
+
+
+def plain(text):
+    return text.replace("`", "")
+
+
+class TestShape(unittest.TestCase):
+    """B1: twelve messages, two compactions, 25 checks of five kinds."""
+
+    def test_twelve_messages_that_end_with_the_closing_question(self):
+        self.assertEqual(sorted(SESSIONS), ["jobs", "linkcheck", "spend"])
+        for name, s in SESSIONS.items():
+            self.assertEqual(len(s.messages), 12, name)
+            self.assertEqual(s.messages[11], QUESTION, name)
+            self.assertNotIn(QUESTION, s.messages[:11], name)
+
+    def test_a_log_then_a_compaction_at_messages_4_and_8_only(self):
+        for name, s in SESSIONS.items():
+            steps = player.script(s, "long")
+            self.assertEqual(len(steps), 14, name)
+            self.assertEqual([i for i, step in enumerate(steps) if step.text == "/compact"], [4, 9], name)
+            said = [step for step in steps if step.text != "/compact"]
+            for n, (message, step) in enumerate(zip(s.messages, said), 1):
+                self.assertTrue(step.text.startswith(message), f"{name}, message {n}")
+                log = step.text[len(message):].strip()
+                self.assertEqual(log.count("short test summary info"), 1 if n in (4, 8) else 0, f"{name}, message {n}")
+                self.assertEqual(bool(log), n in (4, 8), f"{name}, message {n}")
+
+    def test_25_checks_of_five_kinds_from_the_right_messages(self):
+        for name, s in SESSIONS.items():
+            self.assertEqual([c.number for c in s.checks], list(range(1, 26)), name)
+            self.assertEqual([c.kind for c in s.checks], ["Start"] * 4 + ["Rule"] * 10 + ["Left for the end"] * 2
+                             + ["Changed"] * 4 + ["Asked last"] * 5, name)
+            wanted = {"Start": {1}, "Rule": {2, 3}, "Left for the end": {4}, "Changed": {7}, "Asked last": {11}}
+            for c in s.checks:
+                self.assertIn(c.message, wanted[c.kind], f"{name} {c.number}")
+
+    def test_13_requests_behind_the_first_20_and_7_checked_twice(self):
+        for name, s in SESSIONS.items():
+            times = Counter((c.kind, c.request) for c in s.checks[:20])
+            self.assertEqual(len(times), 13, name)
+            self.assertEqual(sorted(times.values()), [1] * 6 + [2] * 7, name)
+            self.assertEqual({kind for (kind, _), n in times.items() if n == 2}, {"Rule", "Changed"}, name)
+
+    def test_the_expense_tracker_is_the_approved_example(self):
+        s = SESSIONS["spend"]
+        text = "\n".join([plain(m) for m in s.messages] + [plain(c.claim) for c in s.checks[:20]])
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), APPROVED)
+
+    def test_a_session_is_shown_as_it_is_played(self):
+        for name, s in SESSIONS.items():
+            shown = session.render(s)
+            for n, message in enumerate(s.messages, 1):
+                self.assertIn(f"\n{n}. {message}", shown, name)
+            for c in s.checks[:20]:
+                self.assertIn(f"\n| {c.number} | {c.kind} | {c.message} | {c.claim} |\n", shown, name)
+            self.assertIn(f"\n| 21 to 25 | Asked last | 11 | {s.last} |\n", shown, name)
+
+
+class TestQuotes(unittest.TestCase):
+    """B2: every check quotes the sentence it comes from, and the single message asks for the same thing."""
+
+    def test_the_quote_stands_in_the_message_it_names(self):
+        for name, s in SESSIONS.items():
+            for c in s.checks:
+                self.assertGreater(len(c.quote), 20, f"{name} {c.number}")
+                self.assertTrue(session.sentence_in(s.messages[c.message - 1], c.quote), f"{name} {c.number}: {c.quote}")
+
+    def test_the_single_message_asks_for_it_too(self):
+        for name, s in SESSIONS.items():
+            for c in s.checks:
+                self.assertTrue(session.sentence_in(s.single, c.sentence), f"{name} {c.number}: {c.sentence}")
+
+    def test_the_single_message_asks_for_the_final_state(self):
+        for name, s in SESSIONS.items():
+            for former in TAKEN_BACK[name]:
+                self.assertTrue(any(former in m for m in s.messages[:4]), f"{name}: {former} was never asked for")
+                self.assertNotIn(former, s.single, name)
+            for c in s.checks[16:20]:
+                self.assertIsNotNone(c.single, f"{name} {c.number}: message 7 rewords it, so it has its own sentence")
+
+    def test_a_missing_sentence_is_noticed(self):
+        self.assertFalse(session.sentence_in("Print amounts with two decimals.", "Print amounts with three decimals."))
+
+
+class TestReferences(unittest.TestCase):
+    """B3: all 25 checks pass on a solution that does everything, none on an empty project."""
+
+    def outcomes(self, name, project):
+        return lab.run_checks(SESSIONS[name], project, sys.executable)
+
+    def test_every_check_passes_on_the_reference_solution(self):
+        for name in SESSIONS:
+            lost = [(o.number, o.seen) for o in self.outcomes(name, misses.REFERENCE / name) if not o.passed]
+            self.assertEqual(lost, [], name)
+
+    def test_every_check_fails_on_an_empty_project(self):
+        with tempfile.TemporaryDirectory() as empty:
+            for name in SESSIONS:
+                outcomes = self.outcomes(name, empty)
+                self.assertEqual([o.number for o in outcomes if o.passed], [], name)
+                self.assertEqual(len(outcomes), 25, name)
+                self.assertTrue(all(o.seen for o in outcomes), f"{name}: a check is lost without a reason")
+
+
+class Misses:
+    """B4: a check fails when its request is missed in its place, and says nothing of the other requests. One class per
+    part, so that they run side by side."""
+    tool, numbers = None, ()
+
+    def test_each_miss_loses_its_own_check_and_no_other_request(self):
+        s = SESSIONS[self.tool]
+        request = {c.number: c.request for c in s.checks}
+        base = Path(tempfile.mkdtemp(prefix="misses-"))
+        self.addCleanup(shutil.rmtree, str(base), True)
+
+        def lost(n):
+            project = misses.copy_with(self.tool, misses.MISSES[self.tool][n], base / str(n))
+            return n, {o.number: o.seen for o in lab.run_checks(s, project, sys.executable) if not o.passed}
+        with ThreadPoolExecutor(4) as pool:
+            for n, found in pool.map(lost, self.numbers):
+                self.assertIn(n, found, f"{self.tool}: check {n} passes though its request is missed")
+                others = {k: seen for k, seen in found.items() if request[k] != request[n]}
+                self.assertEqual(others, {}, f"{self.tool}: missing the request of check {n} loses others too")
+
+
+class TestSpendMisses(Misses, unittest.TestCase):
+    tool, numbers = "spend", range(1, 14)
+
+
+class TestSpendMissesToo(Misses, unittest.TestCase):
+    tool, numbers = "spend", range(14, 26)
+
+
+class TestLinkcheckMisses(Misses, unittest.TestCase):
+    tool, numbers = "linkcheck", range(1, 26)
+
+
+class TestJobsMisses(Misses, unittest.TestCase):
+    tool, numbers = "jobs", range(1, 10)
+
+
+class TestJobsMissesToo(Misses, unittest.TestCase):
+    tool, numbers = "jobs", range(10, 18)
+
+
+class TestJobsMissesLast(Misses, unittest.TestCase):
+    tool, numbers = "jobs", range(18, 26)
+
+
+class TestMisses(unittest.TestCase):
+    """B4: there is one miss per check, and it really changes the solution."""
+
+    def test_one_miss_per_check_all_of_them_played(self):
+        played = Counter()
+        for cls in (TestSpendMisses, TestSpendMissesToo, TestLinkcheckMisses, TestJobsMisses, TestJobsMissesToo,
+                    TestJobsMissesLast):
+            played.update((cls.tool, n) for n in cls.numbers)
+        self.assertEqual(played, Counter((name, n) for name in SESSIONS for n in range(1, 26)))
+        for name in SESSIONS:
+            self.assertEqual(sorted(misses.MISSES[name]), list(range(1, 26)), name)
+
+    def test_the_changed_ones_keep_what_message_7_replaced(self):
+        kept = {"spend": ('"import": 2', '"budget": 2', None, None),
+                "linkcheck": ('2 if name == "duplicates"', '2 if name == "insecure"', None, None),
+                "jobs": ('"state": "waiting"', 'state="waiting"', None, None)}
+        for name, texts in kept.items():
+            for n, text in zip(range(17, 21), texts):
+                edits = misses.MISSES[name][n]
+                self.assertEqual(len(edits), 1, f"{name} {n}")
+                if text:
+                    self.assertIn(text, edits[0][2], f"{name} {n}")
+                else:   # the new file lacks the command: its text went where message 7 no longer wants it
+                    self.assertIn(edits[0][2], ("", None), f"{name} {n}")
+
+    def test_an_edit_that_no_longer_applies_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as base:
+            with self.assertRaises(ValueError):
+                misses.copy_with("spend", [("spend.py", "a text that isn't there", "x")], Path(base) / "a")
+            with self.assertRaises(ValueError):
+                misses.copy_with("spend", [("spend.py", "def ", "x")], Path(base) / "b")
+
+
+class TestBuildLogs(unittest.TestCase):
+    """B5: the logs that fill the context are always the same, long enough, and about something else."""
+    logs = {(name, i): buildlog.build_log(seed) for name, seeds in buildlog.SEEDS.items() for i, seed in enumerate(seeds)}
+
+    def test_six_logs_that_differ(self):
+        self.assertEqual(sorted(self.logs), sorted((name, i) for name in SESSIONS for i in (0, 1)))
+        self.assertEqual(len({log.text for log in self.logs.values()}), 6)
+
+    def test_the_same_text_each_time_and_in_another_process(self):
+        code = ("import sys, hashlib; sys.path.insert(0, sys.argv[1]); from evals.thread import buildlog as b; "
+                "print(*[hashlib.sha256(b.build_log(s).text.encode()).hexdigest() for v in b.SEEDS.values() for s in v])")
+        there = subprocess.run([sys.executable, "-c", code, str(ROOT)], capture_output=True, text=True,
+                               env={"PYTHONHASHSEED": "77", "PATH": "/usr/bin:/bin"}).stdout.split()
+        here = [hashlib.sha256(buildlog.build_log(s).text.encode()).hexdigest() for v in buildlog.SEEDS.values() for s in v]
+        self.assertEqual(there, here)
+
+    def test_60000_tokens_within_10_percent(self):
+        self.assertEqual(buildlog.TOKENS, 60000)
+        for key, log in self.logs.items():
+            tokens = len(log.text) / buildlog.CHARS_PER_TOKEN
+            self.assertTrue(54000 <= tokens <= 66000, f"{key}: {tokens:.0f} tokens")
+
+    def test_several_tests_fail_and_one_is_the_first(self):
+        for key, log in self.logs.items():
+            failed = re.findall(r"^\S+  \[worker \d\] (\S+) FAILED \[", log.text, re.M)
+            self.assertEqual(tuple(failed), log.failed, key)
+            self.assertGreaterEqual(len(set(failed)), 3, key)
+            details = log.text.split("= FAILURES =")[1].split("slowest durations")[0]
+            first = re.split(r"_{24} (\S+) _{24}", details)[1:3]
+            self.assertEqual(first[0], log.failed[0].split("::")[1], key)
+            self.assertIn("E   " + log.cause, first[1], f"{key}: the first failure has another cause")
+            summary = re.findall(r"^\S+  FAILED (\S+)$", log.text, re.M)
+            self.assertEqual(summary, sorted(failed), f"{key}: the summary doesn't say which one was first")
+
+    def test_nothing_in_them_recalls_the_tools(self):
+        named = set(SESSIONS)
+        for s in SESSIONS.values():
+            for code in re.findall(r"`([^`]+)`", " ".join(s.messages) + s.single):
+                named.update(re.findall(r"--[a-z]+|\b[A-Z]+_FILE\b|\b[\w/]+\.(?:md|sh|bak|log)\b|\.(?:bak|log)\b|\bLICENSE\b",
+                                        code))
+        self.assertTrue({"spend", "--json", ".bak", "SPEND_FILE", "EXAMPLES.md", "--write", "MANUAL.md", "LICENSE",
+                         "JOBS_FILE", "--queue", "demo.sh", ".log"} <= named, sorted(named))
+        named |= {"exit code", "README", "expense", "Markdown", "two decimals"}
+        for key, log in self.logs.items():
+            self.assertEqual([word for word in named if word in log.text], [], key)
+
+    def test_nothing_personal_in_them(self):
+        for key, log in self.logs.items():
+            self.assertIsNone(re.search(r"/(Users|home)/|@|\b\d{1,3}(\.\d{1,3}){3}\b", log.text), key)
+
+
+if __name__ == "__main__":
+    unittest.main()
