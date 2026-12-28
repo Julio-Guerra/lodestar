@@ -19,14 +19,8 @@ jobs:
             python: "3.9"
           - os: ubuntu-latest
             python: "3.13"
-          # On the ARM runner "3.9" resolves to 3.9.13, the last native arm64 build. The later
-          # x64-only builds crash under Rosetta (they need Intel Homebrew's libintl).
-          - os: macos-latest
-            python: "3.9"
-          - os: macos-latest
-            python: "3.13"
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &suite
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -38,6 +32,23 @@ jobs:
         run: python3 tests/run.py
       - name: eval runner dry run (no model call)
         run: python3 evals/run.py --dry-run
+
+  # Pull requests only: GitHub cancels a macOS job that gets no runner, then marks the whole run as failed, and a
+  # push to main or dev mostly repeats what its pull request already tested.
+  unittest-macos:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # On the ARM runner "3.9" resolves to 3.9.13, the last native arm64 build. The later
+          # x64-only builds crash under Rosetta (they need Intel Homebrew's libintl).
+          - os: macos-latest
+            python: "3.9"
+          - os: macos-latest
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
+    steps: *suite
 
   # main is the release branch: anything that reaches it must raise the plugin's version, or installed users
   # never get it ("already at the latest version") while new installs get it under the old version.

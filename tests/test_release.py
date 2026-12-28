@@ -175,10 +175,72 @@ class TestWorkflows(unittest.TestCase):
         self.assertIsNotNone(on, "test.yml's on: block")
         push = re.search(r"^  push:\n((?:    .*\n)+)", on.group(1), re.M)
         self.assertIsNotNone(push, "test.yml: push must list its branches")
-        self.assertEqual(re.findall(r"\b(main|dev)\b", push.group(1)), ["main", "dev"])
+        self.assertEqual(push.group(1), "    branches: [main, dev]\n")   # no other branch, no paths filter
         self.assertIn("  pull_request:", on.group(1))
         ci = flat(section((ROOT / "CONTRIBUTING.md").read_text(), "Pull requests"))
         self.assertIn("pushes to `main` and `dev`", ci)
+
+    def steps(self, job):
+        """A job's steps, following a YAML alias (`steps: *name`) to the list it repeats."""
+        alias = re.search(r"^    steps: \*(\S+)\n", job, re.M)
+        if alias:
+            m = re.search(rf"^    steps: &{re.escape(alias.group(1))}\n((?:      .*\n)+)", self.test, re.M)
+        else:
+            m = re.search(r"^    steps:(?: &\S+)?\n((?:      .*\n)+)", job, re.M)
+        self.assertIsNotNone(m, "the job's steps")
+        return m.group(1)
+
+    def assert_matrix(self, job, pairs):
+        """The job runs exactly these (os, python) pairs, all to the end, on that os and with that Python."""
+        self.assertRegex(job, r"(?m)^    runs-on: \$\{\{ matrix\.os \}\}$")
+        self.assertIn("python-version: ${{ matrix.python }}", self.steps(job))
+        strategy = re.search(r"^    strategy:\n((?:      .*\n)+)", job, re.M)
+        self.assertIsNotNone(strategy, "the job's strategy")
+        entries = "".join(f'          - os: {system}\n            python: "{python}"\n' for system, python in pairs)
+        self.assertEqual(self.uncommented(strategy.group(1)),
+                         "      fail-fast: false\n      matrix:\n        include:\n" + entries)
+
+    def uncommented(self, text):
+        return re.sub(r"(?m)^ *#.*\n", "", text)
+
+    def test_ci_runs_on_every_pull_request_and_push_to_main_and_dev(self):
+        """B1, B2: no branch or path filter keeps the suite from running."""
+        on = re.search(r"^on:\n(.*?)^jobs:", self.test, re.M | re.S).group(1)
+        self.assertEqual(self.uncommented(on), "  push:\n    branches: [main, dev]\n"
+                                               "  pull_request:\n    types: [opened, synchronize, reopened]\n")
+
+    def test_linux_runs_on_every_event_under_the_names_the_ruleset_requires(self):
+        """B1, B2: Linux with Python 3.9 and 3.13, on pushes and pull requests alike."""
+        job = self.job(self.test, "unittest")
+        self.assert_matrix(job, [("ubuntu-24.04", "3.9"), ("ubuntu-latest", "3.13")])
+        self.assertNotRegex(job, r"(?m)^    (if|name|needs):")   # skipped, renamed or waiting: the PR can't merge
+        self.assertIn("run: python3 tests/run.py\n", self.steps(job))
+        self.assertNotIn("if:", self.steps(job))
+
+    def test_macos_runs_on_pull_requests_only(self):
+        """B1, B2: GitHub cancels a macOS job that gets no runner and marks the run failed, so a push starts none."""
+        job = self.job(self.test, "unittest-macos")
+        self.assertEqual(re.findall(r"^    if: (.*)$", job, re.M), ["github.event_name == 'pull_request'"])
+        self.assertNotRegex(job, r"(?m)^    needs:")              # skipped with the job it waits for
+        self.assert_matrix(job, [("macos-latest", "3.9"), ("macos-latest", "3.13")])
+        self.assertEqual(self.steps(job), self.steps(self.job(self.test, "unittest")))
+        self.assertNotIn("continue-on-error", self.test)          # a real macOS failure still shows on the PR
+
+    def test_no_other_job_uses_macos(self):
+        """B1: neither another job of test.yml nor another workflow brings macOS back on a push."""
+        rest = self.test.replace(self.job(self.test, "unittest-macos"), "").replace("  unittest-macos:\n", "")
+        others = [p.read_text() for p in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")) if p.name != "test.yml"]
+        self.assertGreaterEqual(len(others), 2)                   # release.yml and pr-title.yml at least
+        for text in [rest] + others:
+            self.assertNotIn("macos", self.uncommented(text).lower())
+
+    def test_contributing_says_macos_is_tested_on_pull_requests_only(self):
+        """B3: what CI runs on macOS, and why."""
+        ci = flat(section((ROOT / "CONTRIBUTING.md").read_text(), "Pull requests"))
+        self.assertIn("The macOS tests run on pull requests only", ci)
+        why = ci.split("The macOS tests run on pull requests only", 1)[1].split(". ", 1)[0]
+        self.assertIn("no macOS machine", why)
+        self.assertIn("marks the whole run as failed", why)
 
     def test_a_title_edit_does_not_rerun_the_matrix(self):
         # An `edited` run of test.yml (unittest skipped) became the commit's latest run and hid the full one,
