@@ -40,7 +40,7 @@ This repository is Lodestar, a Claude Code plugin published as open source: hook
   - A regression is fixed, or explained and agreed with the maintainer, before the PR is ready. A scenario that fails on both sides is not this change's regression, but say so.
   - Put the comparison (pass counts per side, the scenarios that differ, cost) in the PR description. The reports stay out of git (`evals/results/` ignores them) unless a doc cites one.
   - Real runs cost tokens (about 3 USD for a full run): ask the maintainer's agreement once, when you plan the run. `python3 evals/run.py --dry-run` is free.
-- **No promise the code doesn't keep:** when behaviour changes, update the README and the docs in `docs/` (above all `docs/limitations.md`) in the same change. There is no changelog file: say what changed and why in the commit message (and the PR description); release notes are written on GitHub at release time.
+- **No promise the code doesn't keep:** when behaviour changes, update the README and the docs in `docs/` (above all `docs/limitations.md`) in the same change. There is no changelog file: say what changed and why in the commit message (and the PR description); the release notes are built from the PR titles and each description's **Outcome** line, so write that line for users.
 
 ## 5. Git
 

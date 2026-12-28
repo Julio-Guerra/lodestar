@@ -68,7 +68,7 @@ PRs are squash-merged, so the PR title becomes the commit on `dev`, and release-
 | `!` after the type (`feat!:`) | breaking: minor before 1.0, then major. Put it in the title: only the title survives the squash merge |
 | `docs:`, `test:`, `ci:`, `refactor:`, `build:`, `chore:` | none on its own: it waits for the next release |
 
-There is no changelog file (it conflicted on every merge): the PR title and description say what changed and why, and the release notes are built from the titles.
+There is no changelog file (it conflicted on every merge): the PR title and description say what changed and why, and the release notes are built from the titles and from the **Outcome** line of each description's TL;DR. Write that line for users: it is published as is.
 
 ## Website
 
@@ -84,9 +84,9 @@ The site the README links to lives on its own branch, `gh-pages`, apart from `de
 
 How a release happens (`.github/workflows/release.yml`):
 
-1. On every push to `dev`, release-please keeps a release PR open against `dev`. It raises `version` in `.claude-plugin/plugin.json` and `.release-please-manifest.json` according to the PR titles since the last release, and its description is the release notes. The release PR is refreshed on every push to `dev`, even one that leaves the notes unchanged (a `test:` or `ci:` PR), so its branch and CI always match what would ship (`always-update` in `release-please-config.json`).
-2. When you decide to stop adding to the release, review the notes (edit the PR description if needed) and merge the release PR.
-3. release-please tags that commit `vX.Y.Z` and creates the GitHub release. The workflow then checks the version went up and fast-forwards `main` to it, never forcing: if `main` has diverged from `dev`, the job fails and you fix `main` by hand.
+1. On every push to `dev`, release-please keeps a release PR open against `dev`. It raises `version` in `.claude-plugin/plugin.json` and `.release-please-manifest.json` according to the PR titles since the last release, and its description is the release notes. The workflow then rewrites that description (`.github/scripts/enrich_release_notes.py`): under each PR's title it adds the PR's **Outcome**, with breaking changes first and the update commands last. A PR without an Outcome, or with one that starts with "n/a", keeps its title alone, and if the script fails, release-please's plain notes stay and the release isn't blocked. The release PR is refreshed on every push to `dev`, even one that leaves the notes unchanged (a `test:` or `ci:` PR), so its branch and CI always match what would ship (`always-update` in `release-please-config.json`).
+2. When you decide to stop adding to the release, review the notes and merge the release PR, once the `release` workflow has finished on the last push: merged earlier, it can publish the plain notes. To correct a note, edit the **Outcome** of the original PR, even merged, then re-run the last `release` workflow run (or wait for the next push to `dev`). An edit made in the release PR itself is lost at the next push to `dev`.
+3. release-please tags that commit `vX.Y.Z` and creates the GitHub release with that description as its notes; add an introduction there by hand if you want one. The workflow then checks the version went up and fast-forwards `main` to it, never forcing: if `main` has diverged from `dev`, the job fails and you fix `main` by hand.
 
 To try `dev` before a release, run it from a clone with `claude --plugin-dir .`: no install and no version bump needed.
 
