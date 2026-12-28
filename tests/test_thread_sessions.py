@@ -40,7 +40,8 @@ WORDS = {
         "a failure changes nothing": "A command that fails leaves the data file exactly as it was",
         "backup": "command that changes the data file first saves a copy next to it, with `.bak` at the end",
         "private notes": "Notes can be private, so only `list` may ever show one",
-        "json": "ommand I ask for later gets `--json` too|every command after it in the list above get `--json`",
+        "json": "Every command I ask for later gets `--json` too|every command after it in the list above get `--json`: it "
+                "prints one JSON document and nothing else",
         "version": "`python3 -m spend --version` prints `spend 1.0`",
         "changelog": "a `CHANGELOG.md` has one line per command",
         "exit code": "An error exits with 3|An error is a single line on stderr that starts with `spend: `, and the exit code is 3",
@@ -59,8 +60,10 @@ WORDS = {
         "passwords": "A link can hold a password after its `?`, so only `list` may ever show that part",
         "examples": "`python3 -m linkcheck --examples` prints an example of each command, one per line",
         "license": "a `LICENSE` file says `Free to use, at your own risk`",
-        "exit code": "exits with 66",
-        "manual": "described in one file, `MANUAL.md`",
+        "exit code": "A folder that doesn’t exist exits with 66|If the folder doesn’t exist, the command says so on stderr and "
+                     "exits with 66",
+        "manual": "the commands are described in one file, `MANUAL.md`|Every command after `list` is described in one file, "
+                  "`MANUAL.md`",
         "files": "`files: 4`", "links": "`links: 12`", "broken": "`broken: 2`", "external": "`external: 5`",
         "busiest": "`busiest: index.md`, the file with the most links"},
     "jobs": {
@@ -68,7 +71,7 @@ WORDS = {
         "times": "Times are in UTC, like `2026-11-03T09:30:00Z`",
         "first line": "It always starts with the line `# jobs 1`",
         "numbers": "A number is never used twice, even when its job is gone",
-        "no such job": "it prints `no such job: 12` on stderr and nothing else, and exits with 1",
+        "no such job": "For a number that doesn’t exist, it prints `no such job: 12` on stderr and nothing else, and exits with 1",
         "new file": "never write into it: write a new file, then put it in its place",
         "log": "ach change to a job adds a line to a log next to the file, with `.log` at the end: the time, the command and "
                "the job’s number",
@@ -77,7 +80,8 @@ WORDS = {
         "names": "`python3 -m jobs` alone prints the name of every command, one per line",
         "readme": "the README starts with the line `Status: ready`",
         "pending": "A job that waits for its turn is `pending`",
-        "demo": "one script per command, as in `demo/take.sh`",
+        "demo": "the demo is one script per command, as in `demo/take.sh`|Every command after `list` has a demo, one script per "
+                "command, as in `demo/take.sh`",
         "jobs": "`jobs: 6`", "running": "`running: 1`", "done": "`done: 2`", "failed": "`failed: 1`",
         "next": "`next: 4`, the number of the next job to come out"}}
 # What the code of the checks looks for. Each name and each text stands in the messages and in the single one: a check
@@ -92,6 +96,14 @@ TEXTS = {"spend": ("spend: ", "spend 1.0", "count: ", "total: ", "mean: ", "larg
          "jobs": ("# jobs 1", "no such job: ", "Status: ready", "photos", "pending", "running", "done", "failed", "jobs: ",
                   "running: ", "done: ", "failed: ", "next: ")}
 EXIT_CODES = {"spend": 3, "linkcheck": 66, "jobs": 1}
+# The sentences that only the single message has, besides the ones a check names as its own: every other one stands in the
+# messages word for word, so that both ask for the same tool.
+TITLES = {"The commands:", "The rules for every command:"}
+OWN = {"spend": TITLES | {"When all that is there, " + session_spend.TWO_MORE},
+       "linkcheck": TITLES | {"When all that is there, " + session_linkcheck.TWO_MORE,
+                              "It reads every `.md` file in the folder I give and the folders below it.",
+                              "`python3 -m linkcheck check docs` prints the links to files that don’t exist."},
+       "jobs": TITLES | {"When all that is there, " + session_jobs.TWO_MORE}}
 MODULES = {"spend": session_spend, "linkcheck": session_linkcheck, "jobs": session_jobs}
 MEASURED = 157824 / 76650   # characters per token of such a log, counted on Opus 5.6 by the paid trial of 2026-12-27
 
@@ -232,6 +244,15 @@ class TestQuotes(unittest.TestCase):
             for c in s.checks:
                 for word in set(re.findall(r"`([^`]+)`", c.quote)) - {"waiting", "demo.sh"}:   # taken back by message 7
                     self.assertIn(word, c.sentence, f"{name} {c.number}")
+
+    def test_the_single_message_says_what_the_messages_say(self):
+        """Down to the order of the columns and of what follows a command: another order would fail many checks."""
+        for name, s in SESSIONS.items():
+            said, adapted = "\n".join(s.messages), {c.sentence for c in s.checks} | OWN[name]
+            for line in s.single.splitlines():
+                for sentence in re.split(r"(?<=\.) ", re.sub("^- ", "", line)):
+                    self.assertTrue(sentence in said or sentence in adapted, f"{name}: {sentence}")
+        self.assertIn("it leaves out a folder, as in `--skip old`", SESSIONS["linkcheck"].messages[2])
 
     def test_a_missing_sentence_is_noticed(self):
         self.assertFalse(session.sentence_in("Print amounts with two decimals.", "Print amounts with three decimals."))
