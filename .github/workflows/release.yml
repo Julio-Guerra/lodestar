@@ -2,6 +2,8 @@ name: release
 # dev takes day-to-day work; main is the release branch users install from. release-please keeps a release PR open
 # against dev that raises `version` in .claude-plugin/plugin.json and lists the release notes. Merging it tags vX.Y.Z
 # and creates the GitHub release; this workflow then fast-forwards main to that commit (never forced).
+# release-please publishes the release PR's description as the release notes, so the last steps add each PR's Outcome
+# to that description. They come last and may fail: the plain notes then stay, and no release waits for them.
 on:
   push:
     branches: [dev]
@@ -35,3 +37,15 @@ jobs:
           python3 .github/scripts/check_version_bump.py origin/main "$SHA"
           git merge-base --is-ancestor origin/main "$SHA"
           git push origin "$SHA:refs/heads/main"
+      - if: ${{ steps.release.outputs.pr }}
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+      - name: add each PR's outcome to the release notes
+        if: ${{ steps.release.outputs.pr }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          RELEASE_PR: ${{ fromJSON(steps.release.outputs.pr).number }}
+        run: python3 .github/scripts/enrich_release_notes.py "$RELEASE_PR"

@@ -6,7 +6,7 @@ Keep it short: a trivial PR can answer a section in one line or "n/a". HTML comm
 
 ## TL;DR
 <!-- Written or vetted by the human author, not pasted from the agent. A reviewer should be able to stop here. -->
-- **Outcome:** <!-- what is different once merged, for users or maintainers; not the title again -->
+- **Outcome:** <!-- what is different once merged, for users or maintainers; not the title again. Published in the release notes -->
 - **Risk:** <!-- low | medium | high: what breaks if this is wrong --> · rollback: <!-- how to undo it -->
 - **Review focus:** <!-- the files or areas to read first, and the feedback you want -->
 - **Human check:** <!-- what you verified yourself: read the whole diff / ran it locally / reviewed the agent's summary only -->
