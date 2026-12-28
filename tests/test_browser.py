@@ -1,7 +1,7 @@
-"""Plays the page in a real Chrome (B1 to B16, B18, B20, B21; the section on how it works, which has behaviours of its own: how B1 to B8). Tests run side by side, each in its own process with its own Chrome.
+"""Plays the site in a real Chrome (the landing page: B1 to B16, B18, B20, B21; its section on how it works, with behaviours of its own: how B1 to B8; the documentation, with its own too: docs B1, B7 to B11, B13, B15 and B16). Tests run side by side, each in its own process with its own Chrome.
 
 Usage: python3 tests/test_browser.py [class or class.test ...]"""
-import base64, concurrent.futures, io, json, os, pathlib, subprocess, sys, tarfile, tempfile, threading, time, unittest
+import base64, concurrent.futures, gzip, io, json, os, pathlib, sys, tempfile, threading, time, unittest
 
 sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(pathlib.Path(__file__).resolve().parent.parent)]
 import chrome, preview
@@ -52,9 +52,9 @@ window.look = {
   all() { return [...document.body.querySelectorAll("*")].filter(e => !e.closest("template, script, style, svg, [data-when][hidden]") && look.own(e).length); },
   // Those with a place on the page, seen or not.
   texts() { return look.all().filter(e => e.getClientRects().length); },
-  // Those without one, except the few left out on purpose: one of the three "How it works" links, and what makes no sense with JavaScript or without.
+  // Those without one, except the few left out on purpose: one of the three "How it works" links, the menu's GitHub on a narrow screen, and what makes no sense with JavaScript or without.
   missing() {
-    const may = ["How it works", ...document.documentElement.classList.contains("js") ? ["Read"] : ["Play", "Gaps", "Approval", "Tests", "Mutants", "Reviews", "Evaluator", "Copy", "Copy"]];
+    const may = ["How it works", ...matchMedia("(min-width: 901px), (min-width: 600px) and (max-height: 560px)").matches ? [] : ["GitHub"], ...document.documentElement.classList.contains("js") ? ["Read"] : ["Play", "Gaps", "Approval", "Tests", "Mutants", "Reviews", "Evaluator", "Copy", "Copy"]];
     if (!document.querySelector("#log > [data-approved]")) may.push("You approved this.");
     return look.all().filter(e => !e.getClientRects().length).map(look.text).filter(t => { const i = may.findIndex(m => t === m || t.startsWith(m + " ")); if (i < 0) return true; may.splice(i, 1); return false; });
   },
@@ -143,12 +143,12 @@ window.look = {
     return out.sort((p, q) => q - p)[Math.floor(out.length * 0.02)] || 0;
   },
   // How well the ring around the focused element shows, from pictures with the ring and without: its weakest side.
-  async ring(shown, hidden) {
-    const change = await look.change(shown, hidden), r = document.activeElement.getBoundingClientRect(), c = getComputedStyle(document.activeElement);
+  async ring(shown, hidden, e = document.activeElement, lost = 0) {      // lost: how many sides may be, where the ring crosses other words
+    const change = await look.change(shown, hidden), r = e.getClientRects()[0], c = getComputedStyle(e);
     const middle = parseFloat(c.outlineOffset) + parseFloat(c.outlineWidth) / 2, left = r.left - middle, right = r.right + middle, top = r.top - middle, bottom = r.bottom + middle;
     // Fifteen points along a side. Three may be lost, where the ring crosses a letter of its own colour.
     const side = (x1, y1, x2, y2) => Array.from({ length: 15 }, (_, i) => { const t = 0.15 + i * 0.05, x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t; return change(x, y); }).sort((p, q) => p - q)[3];
-    return Math.min(side(left, top, right, top), side(right, top, right, bottom), side(left, bottom, right, bottom), side(left, top, left, bottom));
+    return [side(left, top, right, top), side(right, top, right, bottom), side(left, bottom, right, bottom), side(left, top, left, bottom)].sort((p, q) => p - q)[lost];
   },
   // The lowest contrast of an element's text against every colour behind it: a panel, a gradient's ends, or each pixel of the sky.
   // The page needs no see-through colour, for its text or behind it, so one counts as unreadable instead of being measured as if it were solid.
@@ -607,11 +607,22 @@ class Install(Case):
     def test_the_project_and_how_it_works_are_one_link_away(self):                                     # B18, how B5
         for width, height in ((320, 568), (600, 800), (844, 390), (1440, 900)):
             page = self.page(width, height)
-            self.assertTrue(page.js(f"[...document.querySelectorAll('header a')].some(a => a.href === {REPOSITORY!r} && look.seen(a) === 1)"), width)
+            # Where "How it works" leaves the menu, GitHub leaves it too, and stays at the end of the page.
+            self.assertEqual(page.js(f"[...document.querySelectorAll('header a')].some(a => a.href === {REPOSITORY!r} && look.seen(a) === 1)"), (width, height) in ((844, 390), (1440, 900)), width)
             how = "[...document.links].filter(a => a.textContent === 'How it works' && look.seen(a) === 1)"
             self.assertEqual(page.js(how + ".length"), 1, width)
             self.tap(page, "How it works", how + "[0]")
             How.at_the_top(self, page, (width, height))
+
+    def test_the_documentation_is_one_link_away(self):                                                 # docs B1
+        for width, height in ((320, 360), (390, 844), (600, 800), (844, 390), (1440, 900), (2560, 1440)):
+            for place, link, words in (("0", "header a", "Docs"), ("document.getElementById('commands').getBoundingClientRect().top + scrollY - 100", "#commands p a", "documentation"), ("document.documentElement.scrollHeight", "#how a", "Documentation")):
+                page = self.page(width, height, touch=width < 900, before=FAST)
+                page.scroll(page.js(place))
+                self.tap(page, words, f"[...document.querySelectorAll({link!r})].find(a => a.textContent === {words!r})")
+                page.until(f"location.href === {self.url + 'docs/'!r} && document.readyState === 'complete'", 10)
+                self.assertEqual(page.js("document.querySelector('h1').innerText.trim()"), "Documentation", (width, height, words))
+                self.doCleanups()
 
     def test_a_turned_phone_stays_on_the_install_screen(self):                                         # docs B13
         self.turned((390, 844), (320, 568), (412, 915))
@@ -660,7 +671,7 @@ class How(Case):
               ["You send a message", "Claude is reminded to update the intent first if you change the task."],
               ["Claude edits code", "Its edit tools are refused until you approve the intent."],
               ["Claude tries to finish", "The checks run. If something is missing, Claude goes back to work. If it is stuck, it asks you."]]
-    LINKS = ["How it works", "How we measured", "Try it", "GitHub"]
+    LINKS = ["How it works", "How we measured", "Try it", "Documentation", "GitHub"]
     # The smallest windows, phones both ways, tablets, both sides of each change of layout, and the largest screen.
     EVERY = ((320, 360), (320, 568), (390, 844), (600, 360), (719, 561), (720, 561), (768, 1024), (844, 390), (1024, 768), (1239, 700), (1241, 700), (1280, 560), (1440, 900), (2560, 600), (2560, 1440))
     RING = "getComputedStyle(document.querySelector('.points')).display === 'grid'"
@@ -737,62 +748,10 @@ class How(Case):
         # The same words, brought up over the land while it still stands.
         self.assertLess(self.broken(page, "#how { transform: translateY(-220px) }", lambda: page.js(self.BEHIND)), 0.4)
 
-    # The page as it was published just before this section came. The comparison below only proves that the section left the install screen alone:
-    # take it away, with the line that fetches this commit in check.yml, the day that screen changes on purpose.
-    BEFORE = "2744965007c15722c63cb10d3dca18b90e58893e"
-
     # The largest difference between two pictures of the screen, each square of 20 pixels being one average colour.
     APART = """(async (...pair) => { const [a, b] = await Promise.all(pair.map(async data => { const i = new Image(); i.src = "data:image/png;base64," + data; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext("2d"), out = []; c.drawImage(i, 0, 0);
       for (let y = 0; y + 20 <= i.height; y += 20) for (let x = 0; x + 20 <= i.width; x += 20) { const d = c.getImageData(x, y, 20, 20).data; for (let k = 0; k < 3; k++) { let sum = 0; for (let n = k; n < d.length; n += 4) sum += d[n]; out.push(sum / 400); } } return out; }));
       return a.length === b.length ? Math.max(...a.map((v, i) => Math.abs(v - b[i]))) : 255; })"""
-
-    def test_the_install_screen_looks_as_before(self):                                                 # how B1
-        # In three of these windows, 1194 to 1240 high, the screen just fits: a few pixels more, and its land would go away.
-        self.as_before(((320, 568), (390, 844), (844, 390), (390, 1240), (768, 1200), (834, 1194), (901, 900), (1440, 700), (1440, 900), (1920, 1080)), reduced=True)
-
-    def test_the_install_screen_looks_as_before_with_motion(self):                                     # how B1
-        self.as_before(((390, 844), (768, 1200), (901, 900), (1440, 900)), reduced=False)
-
-    def as_before(self, sizes, reduced):
-        with tempfile.TemporaryDirectory(prefix="lodestar-before-") as folder:
-            old = subprocess.run(["git", "archive", self.BEFORE, "docs"], cwd=chrome.DOCS.parent, capture_output=True)
-            self.assertEqual(old.returncode, 0, f"the page as it was is needed: git fetch --depth=1 origin {self.BEFORE}")
-            with tarfile.open(fileobj=io.BytesIO(old.stdout)) as archive:
-                archive.extractall(folder)
-            url, stop = chrome.serve(pathlib.Path(folder, "docs"))
-            self.addClassCleanup(stop)
-            stands = set()
-            top, box = "document.getElementById('install').offsetTop", "(() => { const r = document.getElementById('window').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(); })()"
-
-            def look(page, end):
-                """The install screen from its top, then from its end as far as the page went before: where its session is, and a picture. The session plays by itself,
-                so only its place counts, and the new link is left out."""
-                page.js("document.head.insertAdjacentHTML('beforeend', '<style id=extra>#window > *, #install a[href=\"#how\"] { visibility: hidden !important }</style>')")
-                seen = []
-                for place in (0, end):
-                    self.move(page, page.js(top) + place)
-                    time.sleep(0.2)
-                    seen.append((page.js(box), page.call("Page.captureScreenshot", format="png")["data"]))
-                page.js("document.getElementById('extra').remove()")
-                return seen
-
-            for size in sizes:
-                # One page after the other: on Linux, Chrome doesn't draw a page while another one is in front of it.
-                before = self.browser.open(url, width=size[0], height=size[1], before=FAST, reduced=reduced)
-                end = before.js("document.getElementById('install').offsetHeight") - size[1]
-                old = look(before, end)
-                before.close()
-                page = self.page(*size, before=FAST, reduced=reduced)
-                for place, (was, old_picture), (now, picture) in zip(("its top", "its end"), old, look(page, end)):
-                    self.assertEqual(now, was, (size, reduced, place, "the session moved"))
-                    self.assertLess(page.js(f"{self.APART}({picture!r}, {old_picture!r})"), 3, (size, reduced, place, "it doesn't look as before"))
-                for place in (0, end):
-                    self.move(page, page.js(top) + place)
-                    self.assertEqual(page.js("look.legible().faint"), [], (size, reduced, place, "the new link is lost on the land"))
-                    if page.js("look.lamp() !== null"):
-                        stands.add(size)
-                self.doCleanups()
-            self.assertEqual(stands, {size for size in sizes if size[1] >= 900}, "the house wasn't compared where it stands")
 
     def test_the_new_link_leaves_the_install_screen_alone(self):                                       # how B1
         places = """look.texts().filter(e => e.closest("#install") && !e.closest("#window") && look.text(e) !== "How it works").map(e => { const r = e.getBoundingClientRect(); return [look.text(e), r.left, r.top].join(); })"""
@@ -1101,7 +1060,7 @@ class Sizes(Case):
                                 ("#window { min-height: 0 !important; height: 300px }", "is cut by the box around it"),
                                 ("body > div { z-index: 10 !important }", "is covered"),
                                 ("#acts { position: relative; z-index: -1 }", "can't be pressed"),
-                                ("#commands p a { pointer-events: none }", 'README on GitHub" can\'t be pressed'),
+                                ("#commands p a { pointer-events: none }", 'documentation" can\'t be pressed'),
                                 ("[data-copy] { margin-right: -60px }", "leaves its card"),
                                 ("#view { flex: none !important; height: 40px }", "can't be read"),
                                 ("#window::after { content: ''; position: absolute; width: 3000px; height: 1px } #window { overflow: visible }", "scrolls sideways"),
@@ -1283,13 +1242,13 @@ class Everyone(Case):
             page.press("Tab")
             order.append(page.js("document.activeElement.id || document.activeElement.textContent.trim()"))
             self.assertGreaterEqual(self.ring(page), 3, f"no visible focus on {order[-1]}")
-        self.assertEqual(order, ["Lodestar", "GitHub", "Try it", "How it works", "view"])
+        self.assertEqual(order, ["Lodestar", "Docs", "Try it", "How it works", "view"])
 
     def test_the_keyboard_alone_is_enough(self):                                                       # B14, how B7
-        self.keyboard(["Lodestar", "How it works", "GitHub", "Try it"], 1440, 900)
+        self.keyboard(["Lodestar", "How it works", "Docs", "GitHub", "Try it"], 1440, 900)
 
     def test_the_keyboard_alone_is_enough_on_a_phone(self):                                            # B14, how B7
-        self.keyboard(["Lodestar", "GitHub", "Try it"], 390, 844)
+        self.keyboard(["Lodestar", "Docs", "Try it"], 390, 844)
 
     def keyboard(self, menu, *size):
         page, order = self.page(*size, before=FAST), []
@@ -1326,7 +1285,7 @@ class Everyone(Case):
         for link in How.LINKS:                   # to the end of the page
             tab_to(link)
         self.assertEqual(order, [*menu, "view", "Per API key", "Per IP address", "Approve", "Let it code anyway",
-                                 "Approve", "Install it", "Play again", "Copy", "Copy", "README on GitHub", *How.LINKS])
+                                 "Approve", "Install it", "Play again", "Copy", "Copy", "documentation", *How.LINKS])
         page.js("[...document.querySelectorAll('#acts button')][1].focus()")
         self.restart(page, lambda: page.press("Enter"))
 
@@ -1526,6 +1485,544 @@ class Contrast(Case):
 
     def test_on_the_shortest_wide_screen(self):                                                        # B15, how B8
         self.check(600, 360, 1)
+
+
+class Documentation(Case):
+    """The four pages under docs/docs, built by docs.py. Their behaviours are "docs B1" to "docs B16"; test_docs.py checks their words and files."""
+    PAGES = ("", "guide.html", "reference.html", "limitations.html")
+    EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "Notification", "Stop"]
+    # A table's rows are blocks where the page's column is less than 40 times the size of its text: below 672 pixels, usually. The template changes at 960 and 1220 pixels: one size on each side.
+    EVERY = ((320, 568), (390, 844), (671, 900), (673, 900), (844, 390), (959, 800), (961, 800), (1219, 800), (1221, 800), (1440, 900), (2560, 1440))
+    HEAD = "document.querySelector('.md-header').getBoundingClientRect().bottom"
+
+    def docs(self, name="", width=1280, height=800, **options):
+        page = self.page(width, height, where="docs/" + name, touch=width < 900, **options)
+        return page
+
+    # ---------- docs B9: any width, and text twice as large ----------
+    WIDE = """(() => {
+      const out = [], W = document.documentElement.clientWidth, name = e => e.localName + " \\"" + look.text(e).slice(0, 40) + "\\"", within = document.querySelector("article");
+      if (document.documentElement.scrollWidth > W) out.push("the page scrolls sideways: " + document.documentElement.scrollWidth + " > " + W);
+      for (const e of [...within.querySelectorAll("*")].filter(e => look.own(e).length || e.localName === "img")) {
+        if (!e.getClientRects().length || e.closest("thead") && getComputedStyle(e.closest("thead")).position === "absolute") continue;
+        const boxes = e.localName === "img" ? [e.getBoundingClientRect()] : look.own(e).flatMap(n => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; });
+        let box = null; for (let n = e; n !== within; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowX)) box = n;      // the outermost box that scrolls
+        const scrolls = !!box, port = scrolls ? box.getBoundingClientRect() : { left: 0, right: W };
+        if (scrolls && (port.left < -0.5 || port.right > W + 0.5)) out.push(name(e) + ": its box leaves the screen");
+        if (scrolls && box.querySelector("table")) { if (box.scrollWidth > box.clientWidth + 1) out.push("a table scrolls sideways"); }
+        else if (scrolls && box.localName !== "code") { if (box.scrollWidth > box.clientWidth + 1) out.push(name(e) + ": something else than code scrolls sideways"); }
+        if (!scrolls && boxes.some(b => b.left < -0.5 || b.right > W + 0.5)) out.push(name(e) + " leaves the screen");
+      }
+      for (const table of within.querySelectorAll("table")) {
+        const rows = [...table.querySelectorAll("tbody tr")], names = [...table.querySelectorAll("th")].map(look.text), small = within.getBoundingClientRect().width <= 40 * parseFloat(getComputedStyle(within).fontSize), room = within.getBoundingClientRect().width;
+        if (names.some(n => !n) || !rows.length) out.push("a table without names or rows");
+        for (const row of rows) {
+          const cells = [...row.children].map(c => c.getBoundingClientRect());
+          if (small) {
+            for (let i = 1; i < cells.length; i++) if (cells[i].top < cells[i - 1].bottom - 0.5 || Math.abs(cells[i].left - cells[0].left) > 1) out.push(name(row) + ": its cells aren't one under the other");
+            if (cells.some(c => c.width < room - 3 * parseFloat(getComputedStyle(document.documentElement).fontSize))) out.push(name(row) + " doesn't take the whole width");
+            [...row.children].forEach((c, i) => { const said = getComputedStyle(c, "::before").content; if (names.length > 2 && i ? said !== JSON.stringify(names[i] + ": ") : !["none", "normal"].includes(said)) out.push(name(c) + ": the name of its column is " + said); });
+          } else if (cells.some(c => Math.abs(c.top - cells[0].top) > 1)) out.push(name(row) + " isn't a row");
+        }
+        const heads = [...table.querySelectorAll("th")].every(h => h.getBoundingClientRect().height > 10 && getComputedStyle(h.closest("thead")).position !== "absolute");
+        if (heads === small) out.push("the names of the columns are " + (small ? "there twice" : "missing"));
+      }
+      return [...new Set(out)];
+    })()"""
+
+    def test_nothing_scrolls_sideways_and_rows_become_blocks(self):                                    # docs B9
+        for name in self.PAGES:
+            page = self.docs(name, 320, 568)
+            for size in self.EVERY:
+                page.resize(*size, touch=size[0] < 900)
+                time.sleep(0.2)
+                self.assertEqual(page.js(self.WIDE), [], (name, size))
+
+    def test_every_width_between(self):                                                                # docs B9
+        for name in self.PAGES:
+            page, found = self.docs(name, 320, 700), {}
+            for width in range(320, 2561, 40):
+                page.resize(width, 700)
+                wide = page.js("document.documentElement.scrollWidth")
+                if wide > width:
+                    found[width] = wide
+            self.assertEqual(found, {}, name)
+
+    def test_text_twice_as_large(self):                                                                # docs B9
+        for name in self.PAGES:
+            for way in ("Chrome's setting", "text alone"):
+                page = self.docs(name, 320, 568)
+                for size in ((320, 568), (390, 844), (844, 390), (1280, 800), (2560, 1440)):
+                    page.resize(*size, touch=size[0] < 900)
+                    if way == "text alone":
+                        page.js("document.querySelectorAll('[data-was]').forEach(e => { e.style.fontSize = ''; })")
+                        page.js("(() => { const all = [...document.querySelectorAll('article, article *')].map(e => [e, parseFloat(getComputedStyle(e).fontSize)]); for (const [e, s] of all) { e.style.fontSize = 2 * s + 'px'; e.dataset.was = s; } })()")
+                    else:
+                        usual = page.js("parseFloat(getComputedStyle(document.querySelector('article p')).fontSize)")
+                        page.call("Page.setFontSizes", fontSizes={"standard": 32, "fixed": 26})
+                        self.assertGreaterEqual(page.js("parseFloat(getComputedStyle(document.querySelector('article p')).fontSize)"), 30, usual)
+                    time.sleep(0.2)
+                    self.assertEqual(page.js(self.WIDE), [], (name, way, size))
+                self.doCleanups()
+
+    def test_a_page_that_is_too_wide_is_found(self):                                                   # docs B9: the checks above can fail
+        page = self.docs("reference.html", 390, 844)
+        self.assertEqual(page.js(self.WIDE), [])
+        for style, says in (("article p { width: 500px }", "the page scrolls sideways"), ("article { overflow: clip } article p { width: 500px }", "leaves the screen"), ("article table td { display: table-cell !important }", "aren't one under the other"),
+                            ("article td::before { content: none !important }", "the name of its column"), ("article thead { position: static !important; height: auto !important; clip-path: none !important }", "there twice"),
+                            ("article td { width: 200px !important }", "the whole width"), ("article li { width: 700px } article ul { overflow-x: auto }", "something else than code"),
+                            ("article table { display: block !important; width: 600px !important; max-width: none !important }", "a table scrolls sideways")):
+            self.assertTrue(any(says in f for f in self.broken(page, style, lambda: page.js(self.WIDE))), (style, self.broken(page, style, lambda: page.js(self.WIDE))))
+        page.resize(1280, 800)
+        self.assertEqual(page.js(self.WIDE), [])
+        for style, says in (("article thead { position: absolute }", "missing"), ("article td { display: block }", "isn't a row")):
+            self.assertTrue(any(says in f for f in self.broken(page, style, lambda: page.js(self.WIDE))), style)
+
+    def test_code_too_wide_scrolls_in_its_box(self):                                                   # docs B9: with a finger, then with the keyboard alone
+        wide = "[...document.querySelectorAll('article pre code')].find(c => c.scrollWidth > c.clientWidth + 40)"
+        page = self.docs("reference.html", 390, 844)
+        page.js(wide + ".scrollIntoView({block: 'center', behavior: 'instant'})")
+        time.sleep(0.4)
+        x, y = page.js(f"(() => {{ const r = {wide}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+        page.finger(x, y, across=-150)
+        time.sleep(0.5)
+        self.assertGreater(page.js(wide + ".scrollLeft"), 60)
+        self.assertEqual(page.js("scrollX"), 0)
+        page = self.docs("reference.html", 673, 800)
+        page.js(wide + ".closest('.highlight').previousElementSibling.setAttribute('tabindex', '-1')")
+        page.js(wide + ".closest('.highlight').previousElementSibling.focus()")
+        for _ in range(6):
+            page.press("Tab")
+            if page.js(f"document.activeElement === {wide}"):
+                break
+        self.assertTrue(page.js(f"document.activeElement === {wide}"), "the keyboard can't reach the code")
+        for _ in range(4):
+            page.press("ArrowRight")
+        time.sleep(0.5)
+        self.assertGreater(page.js(wide + ".scrollLeft"), 20)
+
+    # ---------- docs B10: contrast and focus ----------
+    # Every line of words on the screen, against the pixels behind it: from a picture without the words. The template's ink is see-through, so it is mixed with each colour behind.
+    FAINT = """(async (bare, least, root = document) => { const i = new Image(); i.src = "data:image/png;base64," + bare; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext("2d"); c.drawImage(i, 0, 0);
+      const k = i.width / innerWidth, probe = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true }), measured = [], faint = [];
+      const parse = colour => { probe.clearRect(0, 0, 1, 1); probe.fillStyle = colour; probe.fillRect(0, 0, 1, 1); const d = probe.getImageData(0, 0, 1, 1).data; return { rgb: [d[0], d[1], d[2]], a: d[3] / 255 }; };
+      // The search is in a part of the page of its own, which the page's list of texts doesn't reach.
+      for (const e of root === document ? look.texts() : [...root.querySelectorAll("*:not(style)")].filter(e => look.own(e).length && e.getClientRects().length)) {
+        if (e.closest(root === document ? "dialog, option, noscript, [aria-hidden=true]" : "[aria-hidden=true]") || look.seen(e) < 0.02) continue;
+        const ink = parse(getComputedStyle(e).color), solid = ink.a * look.seen(e);
+        for (const n of look.own(e)) { const r = document.createRange(); r.selectNodeContents(n); for (const own of r.getClientRects()) {
+          const box = e.closest("pre code")?.getBoundingClientRect() || { left: 0, right: innerWidth }, b = { left: Math.max(own.left, box.left), right: Math.min(own.right, box.right), top: own.top, bottom: own.bottom, width: Math.min(own.right, box.right) - Math.max(own.left, box.left), height: own.height };      // code too wide goes on beyond its box
+          const x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2, over = root.elementsFromPoint(x, y)[0];
+          if (b.width < 2 || b.top < 0 || b.bottom > innerHeight || b.left < 0 || b.right > innerWidth || !over || !(over === e || e.contains(over) || over.contains(e))) continue;
+          const d = c.getImageData(Math.floor(b.left * k), Math.floor(b.top * k), Math.max(1, Math.floor(b.width * k)), Math.max(1, Math.floor(b.height * k))).data, known = new Set(); let worst = 99;
+          for (let p = 0; p < d.length; p += 4) { const key = d[p] << 16 | d[p + 1] << 8 | d[p + 2]; if (known.has(key)) continue; known.add(key); const behind = [d[p], d[p + 1], d[p + 2]]; worst = Math.min(worst, look.ratio(ink.rgb.map((v, j) => v * solid + behind[j] * (1 - solid)), behind)); }
+          measured.push(look.text(e)); if (worst < least) faint.push(e.localName + "." + e.className + " \\"" + look.text(e).slice(0, 40) + "\\": " + worst.toFixed(2));
+        } }
+      }
+      return { measured: [...new Set(measured)], faint: [...new Set(faint)] }; })"""
+    NO_WORDS = "* , *::before, *::after { color: transparent !important; text-decoration-color: transparent !important; transition: none !important } svg { visibility: hidden !important }"
+
+    def faint(self, page, least=4.5):
+        bare = self.broken(page, self.NO_WORDS, lambda: page.call("Page.captureScreenshot", format="png")["data"])
+        time.sleep(0.3)                          # the words take their colour back
+        return page.js(f"{self.FAINT}({bare!r}, {least})")
+
+    def read_through(self, name, width, height, dark):
+        page, measured, faint, y = self.docs(name, width, height, dark=dark, reduced=True), set(), {}, 0
+        self.assertEqual(page.js("document.body.dataset.mdColorScheme"), "slate" if dark else "default")
+        end = page.js("document.documentElement.scrollHeight - innerHeight")
+        while True:
+            page.js(f"scrollTo({{top: {y}, behavior: 'instant'}})")
+            time.sleep(0.25)
+            now = self.faint(page)
+            measured.update(now["measured"])
+            faint.update({f: y for f in now["faint"]})
+            if y >= end:
+                break
+            y = min(end, y + height * 0.8)
+        self.assertEqual(faint, {}, (name, width, dark))
+        self.assertEqual([t for t in page.js("[...document.querySelectorAll('article *')].filter(e => look.own(e).length && look.seen(e) && !e.closest('thead')).map(look.text)") if t not in measured], [], (name, width, dark, "never measured"))
+
+    def test_every_word_stands_out_on_the_light_theme(self):                                           # docs B10
+        for name in self.PAGES:
+            self.read_through(name, 1280, 1000, False)
+
+    def test_every_word_stands_out_on_the_dark_theme(self):                                            # docs B10
+        for name in self.PAGES:
+            self.read_through(name, 1280, 1000, True)
+
+    def test_every_word_stands_out_on_a_phone(self):                                                   # docs B10
+        for name in ("", "limitations.html"):
+            for dark in (False, True):
+                self.read_through(name, 390, 844, dark)
+
+    def test_every_word_of_the_long_pages_stands_out_on_a_phone(self):                                 # docs B10
+        for name, dark in (("guide.html", False), ("reference.html", True)):
+            self.read_through(name, 390, 1600, dark)
+
+    def test_the_menu_and_the_search_stand_out(self):                                                  # docs B10: what opens over the page
+        for dark in (False, True):
+            page = self.docs("reference.html", 390, 844, dark=dark, reduced=True)
+            self.press_menu(page)
+            now = self.faint(page)
+            self.assertEqual(now["faint"], [], dark)
+            for words in ("Overview", "Guide", "Limitations", "Lodestar's home page"):
+                self.assertIn(words, now["measured"])
+            page = self.docs("", 1280, 900, dark=dark, reduced=True)
+            self.search(page, "evaluator")
+            page.js(f"{self.ROOT}.querySelector('ol').parentElement.scrollTo(0, 0)")
+            page.js(f"{self.ROOT}.append(Object.assign(document.createElement('style'), {{ id: 'bare', textContent: {self.NO_WORDS!r} }}))")
+            time.sleep(0.4)
+            bare = page.call("Page.captureScreenshot", format="png")["data"]
+            page.js(f"{self.ROOT}.getElementById('bare').remove()")
+            time.sleep(0.4)
+            now = page.js(f"{self.FAINT}({bare!r}, 4.5, {self.ROOT})")
+            self.assertEqual(now["faint"], [], (dark, "the search"))
+            self.assertGreater(len(now["measured"]), 10)
+
+    def test_a_faint_word_is_found(self):                                                              # docs B10: the checks above can fail
+        page = self.docs("", 1280, 900, reduced=True)
+        self.assertEqual(self.faint(page)["faint"], [])
+        for style in ("article p { color: rgb(0 0 0 / 0.4) !important }", "article p { opacity: 0.5 }", "article p { background: #777 }", "article a { color: #ff9a2e !important }", ".md-nav { opacity: 0.4 }"):
+            page.js(f"document.head.insertAdjacentHTML('beforeend', {'<style id=faint>' + style + '</style>'!r})")
+            if "article a" in style:
+                page.js("document.querySelector('article a[href]').scrollIntoView({block: 'center', behavior: 'instant'})")
+            time.sleep(0.4)
+            self.assertNotEqual(self.faint(page)["faint"], [], style)
+            page.js("document.getElementById('faint').remove()")
+
+    def test_the_keyboard_shows_where_it_is(self):                                                     # docs B10
+        self.tab_through("", 1280, 900, False, 20)
+
+    def test_the_keyboard_shows_where_it_is_on_the_dark_theme(self):                                   # docs B10
+        self.tab_through("", 1280, 900, True, 20)
+
+    def test_the_keyboard_shows_where_it_is_in_a_page_on_a_phone(self):                                # docs B10: the contents are closed there
+        self.tab_through("limitations.html", 390, 844, False, 15)
+
+    def test_the_keyboard_shows_where_it_is_in_the_guide(self):                                        # docs B10
+        self.tab_through("guide.html", 1280, 900, False, 35)
+
+    def test_the_keyboard_shows_where_it_is_in_the_reference(self):                                    # docs B10
+        self.tab_through("reference.html", 1280, 900, True, 35)
+
+    def test_the_keyboard_shows_where_it_is_in_the_reference_on_a_phone(self):                         # docs B10: its code fills the screen from side to side
+        self.tab_through("reference.html", 390, 844, True, 30)
+
+    def test_the_keyboard_opens_and_walks_the_menu_of_a_phone(self):                                   # docs B10
+        page, met = self.docs("limitations.html", 390, 844, reduced=True), []
+        for _ in range(3):
+            page.press("Tab")
+            if page.js("document.activeElement.textContent.includes('Navigation')"):
+                break
+        page.press("Enter")
+        time.sleep(0.6)
+        for _ in range(7):
+            page.press("Tab")
+            time.sleep(0.3)
+            met.append(page.js("look.text(document.activeElement)"))
+            self.assertGreaterEqual(self.ring_of(page), 3, met)
+            if met[-1] == "Lodestar's home page":
+                break
+        self.assertEqual([m for m in met if m in ("Overview", "Guide", "Reference", "Limitations", "Lodestar's home page")], ["Overview", "Guide", "Reference", "Limitations", "Lodestar's home page"], met)
+
+    def tab_through(self, name, width, height, dark, least):
+        page, met = self.docs(name, width, height, dark=dark, reduced=True), []
+        for _ in range(100):
+            page.press("Tab")
+            time.sleep(0.3)
+            here = page.js("(() => { const e = document.activeElement, r = e.getBoundingClientRect(); return e === document.body ? null : [e.localName + ' ' + (look.text(e).slice(0, 30) || e.getAttribute('aria-label') || e.title || e.className), r.width, r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth]; })()")
+            if here is None or met and here[0] == met[0]:       # once around
+                break
+            met.append(here[0])
+            self.assertTrue(here[2], (name, width, here, "the focus is out of the screen"))
+            self.assertGreaterEqual(self.ring_of(page), 3, (name, width, dark, here[0], "no visible focus"))
+        self.assertGreaterEqual(len(met), least, met)
+        self.assertTrue(any("Guide" in m for m in met) or width < 900, met)
+        if name == "reference.html":             # its code, too wide for its box, takes the focus, and has a button to copy it
+            self.assertTrue(any(m.startswith("code ") for m in met) and any(m.startswith("button Copy") for m in met), met)
+
+    # How far a place's colours are from what they are with a style that takes the mark away, in the search's own part of the page: the hundredth of its pixels that changed most.
+    MARK = """(async (shown, hidden, box) => { const [a, b] = await Promise.all([shown, hidden].map(async data => { const i = new Image(); i.src = "data:image/png;base64," + data; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext("2d"); c.drawImage(i, 0, 0); return c.getImageData(...box).data; }));
+      const all = []; for (let p = 0; p < a.length; p += 4) all.push(Math.max(...[0, 1, 2].map(j => Math.abs(a[p + j] - b[p + j])))); return all.sort((p, q) => q - p)[Math.floor(all.length / 100)]; })"""
+
+    def marked(self, page, element, style, planted=""):
+        """How much the mark on this element of the search changes the screen: 0 when nothing shows where the keyboard is."""
+        def picture():
+            time.sleep(0.3)
+            return page.call("Page.captureScreenshot", format="png")["data"]
+        def styled(name, text):
+            page.js(f"{self.ROOT}.append(Object.assign(document.createElement('style'), {{ id: {name!r}, textContent: {text!r} }}))")
+        styled("planted", planted)
+        shown = picture()
+        styled("without", style)
+        hidden = picture()
+        page.js(f"['planted', 'without'].forEach(id => {self.ROOT}.getElementById(id).remove())")
+        box = page.js(f"(() => {{ const r = {element}.getBoundingClientRect(); return [Math.floor(r.left) - 5, Math.floor(r.top) - 5, Math.ceil(r.width) + 10, Math.ceil(r.height) + 10]; }})()")
+        return page.js(f"{self.MARK}({shown!r}, {hidden!r}, {box})")
+
+    def test_the_keyboard_shows_where_it_is_in_the_search(self):                                       # docs B10
+        focused, chosen = f"{self.ROOT}.activeElement", f"{self.ROOT}.querySelector('[role=option][aria-selected=true]')"
+        no_ring, no_block = "* { outline: none !important; box-shadow: none !important }", "[role=option]::before { opacity: 0 !important }"
+        for dark in (False, True):
+            page = self.docs("", 1280, 900, dark=dark, reduced=True)
+            for _ in range(8):
+                page.press("Tab")
+                if page.js("document.activeElement.className.includes('md-search__button')"):
+                    break
+            page.press("Enter")
+            page.until(f"{focused}?.localName === 'input'", 5)
+            page.call("Input.insertText", text="evaluator")
+            page.until(chosen, 5)
+            first = page.js(chosen + ".id")
+            page.press("ArrowDown")
+            page.until(f"{chosen}.id !== {first!r}", 5)
+            self.assertGreater(self.marked(page, chosen, no_block), 8, (dark, "the chosen result looks like the others"))
+            self.assertLess(self.marked(page, chosen, no_block, planted=no_block), 3, "the check can fail")
+            met = []
+            for _ in range(3):                   # around the search: its two buttons, then the box again
+                page.press("Tab")
+                met.append(page.js(focused + ".getAttribute('aria-label')"))
+                self.assertGreater(self.marked(page, focused, no_ring), 60, (dark, met))
+                self.assertLess(self.marked(page, focused, no_ring, planted=no_ring), 3, "the check can fail")
+            self.assertEqual(met, ["Filters", "Close search", "Search"], dark)
+
+    def test_a_focus_without_a_ring_is_found(self):                                                    # docs B10: the check above can fail
+        page = self.docs("", 1280, 900, reduced=True)
+        for _ in range(6):
+            page.press("Tab")
+        self.assertGreaterEqual(self.ring_of(page), 3)
+        for style in (".focus-visible { outline: none !important }", ".focus-visible { outline-color: #eee !important }"):
+            page.js(f"document.head.insertAdjacentHTML('beforeend', {'<style id=hidden-ring>html ' + style + '</style>'!r})")
+            self.assertLess(self.ring_of(page), 3, style)
+            page.js("document.getElementById('hidden-ring').remove()")
+
+    def ring_of(self, page):
+        """How well the ring around the focused element shows."""
+        def picture():
+            return page.call("Page.captureScreenshot", format="png")["data"]
+        time.sleep(0.15)
+        # One side may cross other words. A link over two lines has no side where it goes on.
+        # The theme's button is a hidden box and its label: the template draws the ring around the label.
+        return page.js("look.ring({!r}, {!r}, document.activeElement.type === 'radio' ? [...document.querySelectorAll('[data-md-component=palette] label')].find(l => look.seen(l)) : document.activeElement, document.activeElement.getClientRects().length > 1 ? 2 : 1)".format(
+            picture(), self.broken(page, "html .focus-visible, html :focus-visible, html [data-md-component=palette]:has(.focus-visible) label { outline-color: transparent !important }", picture)))
+
+    # ---------- docs B7 and B8: links, menu, sections ----------
+    def press_menu(self, page):
+        page.finger(*page.js("(() => { const e = [...document.querySelectorAll('.md-header [for=__drawer], .md-header button')].find(e => look.seen(e) && e.getBoundingClientRect().left < 60), r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()"))
+        time.sleep(0.6)
+
+    def test_a_link_to_a_section_shows_its_title(self):                                                # docs B7, edge case
+        for width, height in ((390, 844), (844, 390), (1280, 800)):
+            for scripts in (True, False):
+                for where in ("guide.html#specs-in-the-repository", "reference.html#intentmd-format-behaviour-flow", "#hooks", "limitations.html#reviewers"):
+                    page = self.docs(where, width, height, scripts=scripts, reduced=True)
+                    time.sleep(0.2)
+                    top, bottom, head = page.js(f"(() => {{ const r = document.querySelector(':target').getBoundingClientRect(); return [r.top, r.bottom, {self.HEAD}]; }})()")
+                    self.assertGreaterEqual(top, head - 1, (width, scripts, where, "the title is under the header"))
+                    self.assertLess(top, head + 80, (width, scripts, where, "the title is far from the top"))
+                    self.doCleanups()
+
+    def test_a_link_between_documents_is_followed(self):                                               # docs B7
+        for start, link, ends in (("reference.html", "guide.html#migrating", "guide.html#migrating-from-the-copy-based-kit"), ("guide.html", "limitations.html", "limitations.html"), ("guide.html", "reference.html#intentmd", "reference.html#intentmd-format-behaviour-flow")):
+            page = self.docs(start, 1280, 800, reduced=True)
+            self.tap_on(page, f"document.querySelector('article a[href*=\"{link}\"]')")
+            page.until(f"location.href === {self.url + 'docs/' + ends!r} && document.readyState === 'complete'", 10)
+
+    def tap_on(self, page, element):
+        """Press an element as a visitor does, away from the header that stays on top."""
+        page.js(element + ".scrollIntoView({block: 'center', behavior: 'instant'})")
+        time.sleep(0.3)
+        x, y = page.js(f"(() => {{ const r = {element}.getClientRects()[0]; return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+        if page.js("navigator.maxTouchPoints > 0"):
+            page.finger(x, y)
+        else:
+            page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="mouse")
+
+    def test_the_menu_leads_everywhere_and_marks_this_page(self):                                      # docs B8
+        items = "[...document.querySelectorAll('.md-nav--primary > .md-nav__list > li > a')].filter(a => look.seen(a) && a.getBoundingClientRect().left >= 0 && a.getBoundingClientRect().right <= innerWidth)"
+        for width, height, scripts in ((1280, 800, True), (390, 844, True), (320, 568, True), (390, 844, False), (1280, 800, False)):
+            page = self.docs("guide.html", width, height, scripts=scripts, reduced=True)
+            if width < 900:
+                self.assertEqual(page.js(items + ".length"), 0)
+                self.press_menu(page)
+            self.assertEqual(page.js(items + ".map(look.text)"), ["Overview", "Guide", "Reference", "Limitations", "Lodestar's home page"], (width, scripts))
+            colours = page.js(items + ".map(a => getComputedStyle(a).color)")
+            self.assertEqual([colours.count(c) for c in colours], [4, 1, 4, 4, 4], (width, scripts, "this page isn't marked"))
+            x, y = page.js(f"(() => {{ const r = {items}[2].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+            page.finger(x, y) if width < 900 else page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="mouse")
+            page.until(f"location.href === {self.url + 'docs/reference.html'!r} && document.readyState === 'complete'", 10)
+            self.doCleanups()
+
+    def test_the_contents_lead_to_each_section(self):                                                  # docs B8
+        for width, height in ((1280, 800), (390, 844)):
+            page = self.docs("", width, height, reduced=True)
+            if width < 900:
+                self.tap_corner(page)
+            contents = "[...document.querySelectorAll('.md-nav--secondary a[href^=\"#\"], [data-md-component=toc] a[href^=\"#\"]')].filter(a => look.seen(a) && a.getBoundingClientRect().width)"
+            names = page.js(contents + ".map(look.text)")
+            self.assertEqual([n for n in dict.fromkeys(names) if n in ("A task, start to finish", "Commands", "Hooks", "Turn it off")], ["A task, start to finish", "Commands", "Hooks", "Turn it off"], (width, names))
+            x, y = page.js(f"(() => {{ const r = {contents}.find(a => look.text(a) === 'Commands').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; }})()")
+            page.finger(x, y) if width < 900 else page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="mouse")
+            page.until("location.hash === '#commands'", 5)
+
+    def tap_corner(self, page):
+        """The round button that opens the contents on a phone."""
+        x, y = page.js("(() => { const e = [...document.querySelectorAll('button, label')].filter(e => look.seen(e)).map(e => e.getBoundingClientRect()).find(r => r.top > innerHeight * 0.8 && r.right > innerWidth * 0.8); return [e.left + e.width / 2, e.top + e.height / 2]; })()")
+        page.finger(x, y)
+        time.sleep(0.6)
+
+    # ---------- docs B11: light, from the site, and whole without JavaScript ----------
+    def test_a_visit_is_light_and_all_from_the_site(self):                                             # docs B11
+        for name in (None, *self.PAGES):                 # None: the landing page
+            page = self.page(1280, 800) if name is None else self.docs(name)
+            page.js("scrollTo(0, document.documentElement.scrollHeight)")
+            if name is not None:
+                self.search(page, "evaluator")
+            time.sleep(0.5)
+            asked = {e["request"]["url"].split("#")[0] for e in page.seen("Network.requestWillBeSent")}
+            asked = {u for u in asked if not u.startswith(("data:", "blob:"))}
+            self.assertGreater(len(asked), 5)
+            self.assertEqual([u for u in asked if not u.startswith(self.url)], [], name)
+            weight = 0
+            for url in asked:
+                path = chrome.DOCS / (url[len(self.url):] + ("index.html" if url.endswith("/") else ""))
+                data = path.read_bytes()
+                weight += len(data) if path.suffix in (".png", ".jpg", ".woff2") else len(gzip.compress(data, 6))        # as GitHub Pages sends them
+            self.assertGreater(weight, 60_000, name)
+            self.assertLessEqual(weight, 500 * 1024, name)
+
+    def test_without_javascript_everything_is_there(self):                                             # docs B11
+        for name in self.PAGES:
+            for width, height in ((390, 844), (1280, 800)):
+                whole, plain = self.docs(name, width, height), self.docs(name, width, height, scripts=False)
+                words = "[...document.querySelectorAll('article *')].filter(e => look.own(e).length && look.seen(e) === 1 && !e.closest('button')).map(look.text)"
+                self.assertGreater(len(plain.js(words)), 20)
+                self.assertEqual(plain.js(words), whole.js(words), (name, width))
+                shown = plain.js("[...document.querySelectorAll('article img')].filter(e => look.seen(e)).map(e => [e.src.split('/').pop(), e.complete && e.naturalWidth > 0 && e.getBoundingClientRect().height > 100])")
+                self.assertEqual(shown, [["task-light.svg#only-light", True], ["hooks-light.svg#only-light", True]] if not name else [])
+                self.doCleanups()
+
+    def test_a_printed_page_has_everything(self):                                                      # docs B11, edge case
+        for name in ("", "reference.html"):
+            page = self.docs(name)
+            words = "[...document.querySelectorAll('article h1, article h2, article p, article li, article td, article pre code, article img')].filter(e => look.seen(e)).length"
+            before = page.js(words)
+            page.call("Emulation.setEmulatedMedia", media="print")
+            time.sleep(0.3)
+            self.assertEqual(page.js(words), before, name)
+
+    # ---------- docs B15: the search ----------
+    ROOT = "[...document.querySelectorAll('*')].find(e => e.shadowRoot).shadowRoot"
+
+    def search(self, page, words):
+        """Type in the search box and give what it lists, as (title, page, address)."""
+        if not page.js(f"!!({self.ROOT}?.querySelector('dialog[open]'))".replace(".shadowRoot?", "?.shadowRoot?")):
+            page.js("document.querySelector('.md-search__button').click()")
+            page.until(f"{self.ROOT}.querySelector('dialog[open] input')".replace(").shadowRoot", ")?.shadowRoot"), 5)
+        page.js(f"(() => {{ const i = {self.ROOT}.querySelector('input'); i.focus(); i.select(); }})()")
+        page.call("Input.insertText", text=words)
+        time.sleep(0.8)
+        # It lists ten at first, then more as the visitor goes down.
+        said = page.js(f"{self.ROOT}.querySelector('[role=status]').textContent").split()[0]
+        total = int(said) if said.isdigit() else 0          # "No results"
+        for _ in range(40):
+            if page.js(f"{self.ROOT}.querySelectorAll('ol > li[role=presentation]').length") >= total:
+                break
+            page.call("Input.dispatchMouseEvent", type="mouseWheel", x=page.js("innerWidth / 2"), y=page.js("innerHeight / 2"), deltaX=0, deltaY=900)
+            time.sleep(0.2)
+        return page.js(f"[...{self.ROOT}.querySelectorAll('ol a, ol [href]')].map(a => decodeURI(new URL(a.getAttribute('href'), location.href).href))")
+
+    # The sections that hold a word, or one that starts with it, read from the pages themselves: their address on the site.
+    HOLD = """(words => { const out = [], held = new RegExp("(?<![A-Za-z0-9])" + words.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&"), "i"); let at = ""; for (const e of document.querySelectorAll("article h1, article h2, article h3, article p, article li, article td, article th, article pre")) {
+      if (/^H/.test(e.tagName)) at = e.tagName === "H1" ? "" : "#" + e.id; if (held.test(e.textContent) && !out.includes(at)) out.push(at); } return out; })"""
+
+    def finds(self, *words):
+        pages = {name: self.docs(name) for name in self.PAGES}
+        for asked in words:
+            wanted = {self.url + "docs/" + name + at for name, page in pages.items() for at in page.js(f"{self.HOLD}({asked!r})")}
+            self.assertTrue(wanted, asked)
+            page = pages[""]
+            found = {a.split("?")[0] + ("#" + a.split("#")[1] if "#" in a and "?" in a else "") for a in self.search(page, asked)}
+            found = {a.replace("/docs/index.html", "/docs/") for a in found}
+            self.assertEqual(wanted - found, set(), (asked, "sections that hold it aren't listed", sorted(found)))
+        self.assertEqual([e["request"]["url"] for e in pages[""].seen("Network.requestWillBeSent") if not e["request"]["url"].startswith((self.url, "blob:", "data:"))], [])
+
+    def test_the_search_finds_commands_settings_and_files(self):                                       # docs B15
+        self.finds("/lodestar:intent", "/lodestar:close", "/lodestar:insights", "INTENT_MODE", "INTENT_MAX_BLOCKS", "test-map.json", "needs-human", "INTENT.md")
+
+    def test_the_search_finds_hooks_and_plain_words(self):                                             # docs B15
+        self.finds("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "Notification", "Stop", "evaluator", "sandbox", "backlog", "desktop notification")
+
+    def test_the_search_finds_what_lodestar_shows_and_what_sticks_to_a_sign(self):                    # docs B15: a message as the reader copies it, then words written <branch>, <script>, …
+        self.finds("Lodestar: loading the intent", "Lodestar: briefing the subagent", "Lodestar: checking done conditions", "branch", "script", "version", "model", "name")
+
+    def test_choosing_a_result_leads_to_its_section(self):                                             # docs B15
+        for width, height in ((1280, 800), (390, 844)):
+            page = self.docs("", width, height)
+            self.search(page, "INTENT_MAX_BLOCKS")
+            chosen = f"[...{self.ROOT}.querySelectorAll('ol a')].find(a => a.href.endsWith('#settings-environment-variables'))"
+            page.js(chosen + ".scrollIntoView({block: 'center', behavior: 'instant'})")
+            time.sleep(0.4)
+            x, y = page.js(f"(() => {{ const r = {chosen}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+            page.finger(x, y) if width < 900 else page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="mouse")
+            page.until("location.pathname.endsWith('/reference.html') && location.hash === '#settings-environment-variables' && document.readyState === 'complete'", 10)
+            page.js(LOOK + "; 1")
+            time.sleep(0.5)
+            top = page.js("document.getElementById('settings-environment-variables').getBoundingClientRect().top")
+            self.assertTrue(0 < top < height / 2, (width, top))
+
+    # ---------- docs B16: the diagrams, and the theme ----------
+    def test_the_diagrams_can_be_read(self):                                                           # docs B16
+        for size in ((320, 568), (390, 844), (844, 390), (1280, 800), (2560, 1440)):
+            for dark in (False, True):
+                page = self.docs("", *size, dark=dark)
+                theme = "dark" if dark else "light"
+                shown = page.js("[...document.querySelectorAll('article img')].filter(e => look.seen(e)).map(e => { const r = e.getBoundingClientRect(); return [e.src.split('/').pop().split('#')[0], r.width / e.naturalWidth, r.left >= 0 && r.right <= innerWidth, e.alt.length > 100]; })")
+                self.assertEqual([[name, inside, alt] for name, _, inside, alt in shown], [[f"task-{theme}.svg", True, True], [f"hooks-{theme}.svg", True, True]], (size, dark))
+                # The seven hooks come one under the other, in the order of a session.
+                boxes = page.js(f"""(async () => {{ const box = document.createElement("div"); box.innerHTML = await (await fetch("diagrams/hooks-{theme}.svg")).text(); document.body.append(box);
+                  const all = [...box.querySelectorAll("g.node")].map(e => {{ const r = e.getBoundingClientRect(); return [r.top, r.bottom, e.textContent.trim().split(/\\s+/).pop()]; }}); box.remove(); return all.sort((a, b) => a[0] - b[0]); }})()""")
+                self.assertEqual([next((e for e in self.EVENTS if name.endswith(e)), name) for *_, name in boxes], self.EVENTS)
+                for (_, bottom, _), (top, _, name) in zip(boxes, boxes[1:]):
+                    self.assertGreater(top, bottom, name)
+                for name, scale, *_ in shown:
+                    # The smallest letters of the drawing, in its own pixels.
+                    letters = page.js(f"""(async () => {{ const box = document.createElement("div"); box.innerHTML = await (await fetch("diagrams/{name}")).text(); document.body.append(box);
+                      const all = [...box.querySelectorAll("text, tspan")].filter(e => look.own(e).length).map(e => parseFloat(getComputedStyle(e).fontSize)); box.remove(); return [all.length, Math.min(...all)]; }})()""")
+                    self.assertGreater(letters[0], 8, name)
+                    self.assertGreaterEqual(letters[1] * scale, 12, (size, name))
+                self.doCleanups()
+
+    def test_the_words_of_the_diagrams_stand_out(self):                                                # docs B10, B16
+        # Drawn alone on the page's own colour: each text against what is behind it, a box or the page, or a line.
+        for dark in (False, True):
+            page = self.docs("", 1280, 2000, dark=dark)
+            for name in ("task", "hooks"):
+                page.js(f"""(async () => {{ const svg = await (await fetch("diagrams/{name}-{'dark' if dark else 'light'}.svg")).text(); document.getElementById("alone")?.remove();
+                  document.body.insertAdjacentHTML("beforeend", "<div id=alone style='position:fixed;inset:0;z-index:99;background:var(--md-default-bg-color)'>" + svg + "</div>"); }})()""")
+                bare = self.broken(page, "#alone text, #alone tspan { fill: transparent !important }", lambda: page.call("Page.captureScreenshot", format="png")["data"])
+                worst = page.js("""(async bare => { const i = new Image(); i.src = "data:image/png;base64," + bare; await i.decode(); const c = new OffscreenCanvas(i.width, i.height).getContext("2d"); c.drawImage(i, 0, 0);
+                  return [...document.querySelectorAll("#alone text")].filter(t => t.textContent.trim()).map(t => { const r = t.getBoundingClientRect(), ink = look.colour(getComputedStyle(t.querySelector("tspan tspan") || t).fill), d = c.getImageData(r.left, r.top, r.width, r.height).data, all = [];
+                    for (let p = 0; p < d.length; p += 4) all.push(look.ratio(ink, [d[p], d[p + 1], d[p + 2]])); all.sort((a, b) => a - b); return [t.textContent.trim(), all[Math.floor(all.length * 0.1)]]; }); })(%r)""" % bare)      # a line may cross a tenth of a label's box
+                self.assertGreater(len(worst), 6)
+                for words, ratio in worst:
+                    self.assertGreaterEqual(ratio, 4.5, (name, dark, words))
+
+    def test_the_theme_follows_the_system_then_the_visitor(self):                                      # docs B10, B16
+        scheme = "document.body.dataset.mdColorScheme"
+        shown = "[...document.querySelectorAll('article img')].filter(e => look.seen(e)).map(e => e.src.split('#only-')[1])"
+        for dark in (False, True):
+            page = self.docs("", 1280, 800, dark=dark)
+            first, other = ("slate", "default") if dark else ("default", "slate")
+            self.assertEqual((page.js(scheme), page.js(shown)), (first, ["dark" if dark else "light"] * 2))
+            self.assertEqual(page.js("look.light(look.colour(getComputedStyle(document.body).backgroundColor)) < 0.2"), dark)
+            x, y = page.js("(() => { const r = [...document.querySelectorAll('[data-md-component=palette] label')].find(l => look.seen(l)).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+            page.call("Input.synthesizeTapGesture", x=x, y=y, gestureSourceType="mouse")
+            page.until(f"{scheme} === {other!r}", 5)
+            self.assertEqual(page.js(shown), ["light" if dark else "dark"] * 2)
+            page.call("Page.navigate", url=self.url + "docs/limitations.html")
+            page.until(f"location.pathname.endsWith('limitations.html') && document.readyState === 'complete' && {scheme} === {other!r}", 10)      # and it is remembered
 
 
 class Preview(Case):

@@ -12,11 +12,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: the plugin's branches, for the README's commands the page repeats and the workflows that must not publish it
+      - name: the plugin's branches, for the documents the site repeats and the workflows that must not publish it
         run: git fetch --depth=1 origin main:refs/remotes/origin/main dev:refs/remotes/origin/dev
-      - name: the page before the section on how it works, which must have left the install screen alone
-        run: git fetch --depth=1 origin 2744965007c15722c63cb10d3dca18b90e58893e
       - run: python3 tests/test_static.py
       - run: python3 build.py --check
-      - name: play the page in Chrome
+      - run: python3 docs.py --check
+      - run: python3 tests/test_docs.py
+      - name: play the site in Chrome
         run: python3 tests/test_browser.py

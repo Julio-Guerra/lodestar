@@ -1,0 +1,37 @@
+/* The little that Lodestar changes in Zensical's template: its orange, in a shade that reads well on each theme, and tables on a narrow screen. */
+[data-md-color-primary=custom] { --md-primary-fg-color: #a83607; --md-typeset-a-color: #a83607; }
+[data-md-color-accent=custom] { --md-accent-fg-color: #a83607; --md-accent-fg-color--transparent: #a8360714; }
+[data-md-color-scheme=slate][data-md-color-primary=custom] { --md-primary-fg-color: #ff9a2e; --md-typeset-a-color: #ff9a2e; }
+[data-md-color-scheme=slate][data-md-color-accent=custom] { --md-accent-fg-color: #ff9a2e; --md-accent-fg-color--transparent: #ff9a2e1a; }
+
+.md-typeset img[src*="diagrams/"] { margin: 1.2rem auto 1.6rem; }
+.md-typeset img[src$="#only-light"] { display: block; }
+[data-md-color-scheme=default] .md-typeset img[src$="#only-dark"], [data-md-color-scheme=slate] .md-typeset img[src$="#only-light"] { display: none; }
+[data-md-color-scheme=slate] .md-typeset img[src$="#only-dark"] { display: block; }
+
+/* A name in a table stays whole while there is room. */
+.md-typeset table:not([class]) code { word-break: normal; overflow-wrap: break-word; }
+
+/* One row, one block, where there is room for fewer than 40 letters' widths: a phone, or a text enlarged alone. The names of the columns stay for screen readers, and show in the cells when there are three or more. */
+@media screen { .md-content__inner { container-type: inline-size; } }
+@container (max-width: 40em) {
+  .md-typeset .md-typeset__table { display: block; }
+  .md-typeset table:not([class]), .md-typeset table:not([class]) :is(tbody, tr, td) { display: block; width: auto; min-width: 0; }
+  .md-typeset table:not([class]) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .md-typeset table:not([class]) tr { padding: 0.6rem 0.8rem; }
+  .md-typeset table:not([class]) tr + tr { border-top: 0.05rem solid var(--md-typeset-table-color); }
+  .md-typeset table:not([class]) td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  .md-typeset table:not([class]) td + td { margin-top: 0.3rem; }
+  .md-typeset table:not([class]) td[data-name]::before { content: attr(data-name) ": "; font-weight: 700; }
+  .md-typeset table:not([class]) code { overflow-wrap: anywhere; }
+}
+
+/* The keyboard's place, as clear everywhere. The theme's button is a hidden box: its label shows it. */
+.focus-visible, :focus-visible, [data-md-component=palette]:has(.focus-visible) label { outline: 0.1rem solid var(--md-accent-fg-color) !important; outline-offset: 0.1rem !important; }
+/* The menus cut what goes over their edge, and on a phone code fills the screen from side to side. */
+.md-nav .focus-visible, .md-nav :focus-visible, .md-typeset pre code.focus-visible, .md-typeset pre code:focus-visible { outline-offset: -0.1rem !important; }
+.md-nav .md-logo.focus-visible { outline-offset: 0.1rem !important; }
+/* On a phone, the contents open when the keyboard enters them: the template would leave the focus on links that can't be seen. */
+.md-sidebar--secondary:has(.focus-visible) .md-sidebar__inner { opacity: 1 !important; pointer-events: auto !important; }
+/* With the menu open, the keyboard doesn't go behind it first. */
+#__drawer:checked ~ .md-header :is([data-md-component="palette"], [data-md-component="search-toggle"]) { visibility: hidden; }

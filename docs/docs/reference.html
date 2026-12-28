@@ -1,0 +1,1273 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Lodestar’s commands, agents, hooks, options, settings and files, and the format of each file.">
+      
+      
+      
+        <link rel="canonical" href="https://julio-guerra.github.io/lodestar/docs/reference.html">
+      
+      
+      
+      
+        <link rel="prev" href="./guide.html">
+      
+      
+        <link rel="next" href="./limitations.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="./logo.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Reference - Lodestar</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="./assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="./assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="./extra.css">
+    
+    <script>__md_scope=new URL(".",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://julio-guerra.github.io/lodestar/docs/reference.html">
+  <meta property="og:title" content="Reference - Lodestar">
+  <meta property="og:description" content="Lodestar’s commands, agents, hooks, options, settings and files, and the format of each file.">
+  <meta property="og:image" content="https://julio-guerra.github.io/lodestar/preview.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Long sessions drift. Hold the course. Beside the words, the Lodestar logo shines as a star over a house at dusk.">
+  <meta name="twitter:card" content="summary_large_image">
+  
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://julio-guerra.github.io/lodestar/" title="Lodestar" class="md-header__button md-logo" aria-label="Lodestar" data-md-component="logo">
+      
+  <img src="./logo.svg" alt="Lodestar">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Lodestar
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Reference
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to the dark theme"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to the dark theme" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to the light theme"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to the light theme" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://julio-guerra.github.io/lodestar/" title="Lodestar" class="md-nav__button md-logo" aria-label="Lodestar" data-md-component="logo">
+      
+  <img src="./logo.svg" alt="Lodestar">
+
+    </a>
+    Lodestar
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./guide.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="reference.html" class="md-nav__link md-nav__link--active" aria-current="page">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Install
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Agents
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hooks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Hooks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plugin-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Plugin options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-line-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Status line (optional)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#disable" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Disable
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings-environment-variables" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Settings (environment variables)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-in-claudeworkbranch" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Files in <code>.claude/work/&lt;branch&gt;/</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#intentmd-format-behaviour-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>INTENT.md</code> format (behaviour flow)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#test-mapjson-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>test-map.json</code> format
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reviews-reviews" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reviews (<code>reviews/</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mutation-reports-mutants" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Mutation reports (<code>.mutants/</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#metrics-metricsjsonl" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Metrics (<code>.metrics.jsonl</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#criteriajson-format-criteria-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>criteria.json</code> format (criteria flow)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./limitations.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Limitations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://julio-guerra.github.io/lodestar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lodestar's home page
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#install" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Install
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Agents
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hooks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Hooks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plugin-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Plugin options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-line-optional" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Status line (optional)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#disable" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Disable
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#settings-environment-variables" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Settings (environment variables)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-in-claudeworkbranch" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Files in <code>.claude/work/&lt;branch&gt;/</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#intentmd-format-behaviour-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>INTENT.md</code> format (behaviour flow)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#test-mapjson-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>test-map.json</code> format
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reviews-reviews" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reviews (<code>reviews/</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mutation-reports-mutants" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Mutation reports (<code>.mutants/</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#metrics-metricsjsonl" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Metrics (<code>.metrics.jsonl</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#criteriajson-format-criteria-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>criteria.json</code> format (criteria flow)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="reference">Reference</h1>
+<p>This page describes Lodestar 0.2.0.</p>
+<h2 id="install">Install</h2>
+<p>Requirements: Claude Code, <code>python3</code> (3.9 or later), <code>git</code>. Local sessions only (not claude.ai/code cloud sessions).</p>
+<p>In Claude Code:</p>
+<pre class="highlight"><code>/plugin marketplace add Julio-Guerra/lodestar
+/plugin install lodestar@lodestar</code></pre>
+<p>The plugin is active in every session started in a git repository; outside one it does nothing. In your repositories it only writes <code>.claude/work/&lt;branch&gt;/</code> and one line, <code>.claude/work/</code>, in <code>.git/info/exclude</code>: the working files are never committed.</p>
+<p>To try it from a clone without installing: <code>claude --plugin-dir /path/to/lodestar</code>.</p>
+<p>Coming from the copy-based kit installed with <code>install.sh</code>: see <a href="guide.html#migrating-from-the-copy-based-kit">Migrating</a>.</p>
+<h2 id="commands">Commands</h2>
+<p>In Claude Code (type them with the <code>lodestar:</code> prefix: a plain <code>/intent</code> isn't promised to work):</p>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">Command</th>
+<th role="columnheader">What it does</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td role="cell"><code>/lodestar:intent</code></td>
+<td role="cell">shows the intent in force</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>/lodestar:intent &lt;change&gt;</code></td>
+<td role="cell">updates the intent with the change you describe (approval prompt)</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>/lodestar:insights</code></td>
+<td role="cell">prints this task's local metrics digest (readable part, then JSON), to paste to the maintainer or keep in the PR description</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>/lodestar:close</code></td>
+<td role="cell">closes the task: deletes the working folder when it is marked done with nothing left to settle; otherwise checks compliance, proposes what to keep, sorts what is left of the backlog and marks it done, for the next <code>/lodestar:close</code> (or archiving, in a desktop-app worktree), which only deletes the working folder. The backlog is best sorted before the evaluator: each item carries a <code>[proposed: ROADMAP.md|next brief|issue|drop]</code> the human confirms in one answer, and <code>close</code>'s refusal lists undecided items grouped by proposal. A change limited to the root <code>ROADMAP.md</code> keeps the evaluator's PASS (<code>.eval-seal</code>) and the cached check (<code>.check-cache</code>). Both runs show the insights digest</td>
+</tr>
+</tbody>
+</table>
+<p>In a terminal, with <code>&lt;script&gt;</code> = <code>~/.claude/plugins/cache/lodestar/lodestar/&lt;version&gt;/intent-mode/intent.py</code> (the session-start text shows the exact path):</p>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">Command</th>
+<th role="columnheader">What it does</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td role="cell"><code>python3 &lt;script&gt; check</code></td>
+<td role="cell">runs each distinct <code>verify</code> (or <code>## Checks</code>) command once, checks the flow's other done conditions and the verdict, and ends with the stage list; exit 0 = done</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>python3 &lt;script&gt; status</code></td>
+<td role="cell">shows the branch, the working folder, whether the intent is approved, and what was changed or deleted outside Lodestar, if anything</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>python3 &lt;script&gt; lint</code></td>
+<td role="cell">quality of the intent; exit 1 on a placeholder</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>python3 &lt;script&gt; approve</code></td>
+<td role="cell">approves an intent you edited yourself (type <code>YES</code>; refused to Claude)</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>python3 &lt;script&gt; restore</code></td>
+<td role="cell">puts back the approved <code>INTENT.md</code> and <code>criteria.json</code> where they were changed or deleted without approval; the text it replaces is kept as <code>.approved/&lt;name&gt;.replaced</code> (then <code>.replaced-2</code>…, never overwritten). Exit 1 when a file has no usable copy. Claude may run it: it can only bring back what you approved</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>python3 &lt;script&gt; mutants &lt;test-file&gt;</code></td>
+<td role="cell">behaviour flow: mutation report for one mapped test file (see <a href="#mutation-reports-mutants">Mutation reports</a>); exit 1 when the file isn't mapped, the baseline is broken or the run fails</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>python3 &lt;script&gt; insights</code></td>
+<td role="cell">the insights digest, as <code>/lodestar:insights</code> shows it; always exits 0</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>python3 &lt;script&gt; close</code></td>
+<td role="cell">refuses uncommitted work, reruns the whole check, deletes the working folder, then says how to remove the task branch (type <code>YES</code>, or <code>--yes</code> where nobody can type; refused to Claude through its shell). <code>--if-finished</code> (what <code>/lodestar:close</code> runs): closes only a task marked done, reuses <code>check</code>'s stored result, and exits 0 with "Not closed" and the reason when it doesn't close</td>
+</tr>
+</tbody>
+</table>
+<p><code>check</code>'s stage list, one line per stage, just above the verdict line: <code>[done]</code>, <code>[pending]</code> or <code>[failing]</code>, then the stage and a count. Behaviour flow: draft, Example Mapping (informative), approval, tests, reviews (<code>4/6 files accepted</code>), mutants, checks, trace (M, L), evaluator. Criteria flow: approval, checks, trace, evaluator.</p>
+<p><code>evals/compare_insights.py</code> (in a clone) merges several digests and prints median and mean per flow: approvals, restarts, review rounds, tokens, time to done, reviewer agreement per model pair.</p>
+<h2 id="agents">Agents</h2>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">Agent</th>
+<th role="columnheader">Model</th>
+<th role="columnheader">Writes</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td role="cell"><code>intent-evaluator</code></td>
+<td role="cell" data-name="Model">the session's</td>
+<td role="cell" data-name="Writes"><code>eval.md</code> (both flows)</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>intent-implementer</code></td>
+<td role="cell" data-name="Model">the session's</td>
+<td role="cell" data-name="Writes">code and tests for the behaviours or criteria it is given, and <code>test-map.json</code> entries; never reviews</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>example-mapper</code></td>
+<td role="cell" data-name="Model"><code>sonnet</code>, fixed</td>
+<td role="cell" data-name="Writes"><code>mapping.md</code> (behaviour flow)</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>test-reviewer-haiku</code>, <code>test-reviewer-sonnet</code>, <code>test-reviewer-opus</code></td>
+<td role="cell" data-name="Model"><code>haiku</code>, <code>sonnet</code>, <code>opus</code>, fixed</td>
+<td role="cell" data-name="Writes"><code>reviews/&lt;model&gt;/</code> (behaviour flow)</td>
+</tr>
+</tbody>
+</table>
+<p>Launching an agent whose model is fixed with another <code>model</code> (a full id or <code>inherit</code> included) through the Agent or Task tool is refused; launching it without one is allowed.</p>
+<h2 id="hooks">Hooks</h2>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">Event</th>
+<th role="columnheader">What Lodestar does</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td role="cell"><code>SessionStart</code></td>
+<td role="cell">injects the method's short core (the full <code>METHOD.md</code> is read on demand), where the task stands and the intent in force, within a 9,000-character budget: a file that doesn't fit is cut with a notice naming it</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>UserPromptSubmit</code></td>
+<td role="cell">recalls the intent's state</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>PreToolUse</code> (edit tools, Bash)</td>
+<td role="cell">refuses code before approval, asks for approval of the source of truth, guards the kit's files</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>PreToolUse</code> (<code>Agent</code>, <code>Task</code>)</td>
+<td role="cell">refuses a fixed-model agent launched with another model</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>PostToolUse</code></td>
+<td role="cell">records approvals, seals verdicts, mappings and reviews, records agent runs in the metrics</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>SubagentStart</code></td>
+<td role="cell">gives the subagent the flow, the approved behaviours (or criteria) and the open done conditions as <code>additionalContext</code></td>
+</tr>
+<tr role="row">
+<td role="cell"><code>Notification</code> (<code>permission_prompt</code>, <code>idle_prompt</code>, <code>agent_needs_input</code>)</td>
+<td role="cell">a desktop notification through <code>terminalSequence</code> (OSC 777), preceded by the terminal bell only when the <code>bell</code> option is on</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>Stop</code></td>
+<td role="cell">runs the check and holds the session until it is green, or hands back to you</td>
+</tr>
+</tbody>
+</table>
+<p>Every hook sets a <code>statusMessage</code> for the spinner (<code>Lodestar: checking done conditions</code>). A refusal, a held Stop or a hand-back also gives you a one-line <code>systemMessage</code>. A held Stop exits 2 with a JSON <code>decision: block</code>, whose <code>reason</code> is the full report Claude gets (also written to stderr).</p>
+<h2 id="plugin-options">Plugin options</h2>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">Option</th>
+<th role="columnheader">Default</th>
+<th role="columnheader">Effect</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td role="cell"><code>bell</code></td>
+<td role="cell" data-name="Default">off</td>
+<td role="cell" data-name="Effect">also rings the terminal bell with each desktop notification (a session needs you, or was handed back to you). A plugin <code>userConfig</code> option: Claude Code asks for it when the plugin is enabled and passes it to the hooks as <code>CLAUDE_PLUGIN_OPTION_BELL</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="status-line-optional">Status line (optional)</h2>
+<p><code>intent-mode/statusline.py</code> prints one line: flow, size and the next blocking condition (<code>behaviours · L · reviews: 4/6 files accepted</code>), read from the last check kept in <code>.check-cache</code> (it never runs one, so it can be stale until the next Stop or <code>check</code>). A plugin can't set your status line: add it to <code>~/.claude/settings.json</code> yourself, with the plugin's real folder:</p>
+<pre class="highlight"><code class="language-json">{"statusLine": {"type": "command", "command": "python3 ~/.claude/plugins/cache/lodestar/lodestar/&lt;version&gt;/intent-mode/statusline.py"}}</code></pre>
+<h2 id="disable">Disable</h2>
+<ul>
+<li>For one session: <code>INTENT_MODE=off claude</code></li>
+<li>For one repository: <code>mkdir -p .claude/work &amp;&amp; touch .claude/work/OFF</code> (Claude's edit tools ask you first; its shell isn't stopped)</li>
+<li>Everywhere: disable or uninstall Lodestar from the <code>/plugin</code> menu.</li>
+</ul>
+<h2 id="settings-environment-variables">Settings (environment variables)</h2>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">Variable</th>
+<th role="columnheader">Default</th>
+<th role="columnheader">Effect</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td role="cell"><code>INTENT_MODE</code></td>
+<td role="cell" data-name="Default">on</td>
+<td role="cell" data-name="Effect"><code>off</code> disables Lodestar</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>INTENT_MAX_BLOCKS</code></td>
+<td role="cell" data-name="Default">5</td>
+<td role="cell" data-name="Effect">restarts by the Stop hook, with no code change, before handing back to you</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>INTENT_MAX_TOTAL</code></td>
+<td role="cell" data-name="Default">4 × <code>INTENT_MAX_BLOCKS</code></td>
+<td role="cell" data-name="Effect">restarts in total since your last message, before handing back to you</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>INTENT_TEST_TIMEOUT</code></td>
+<td role="cell" data-name="Default">900</td>
+<td role="cell" data-name="Effect">max seconds per <code>verify</code> command, which is then stopped with everything it started</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>INTENT_MUTANT_TIMEOUT</code></td>
+<td role="cell" data-name="Default">60</td>
+<td role="cell" data-name="Effect">max seconds per mutant run (the unmutated baseline gets 5 times as long); a mutant past it counts as killed</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>INTENT_MUTANT_MAX</code></td>
+<td role="cell" data-name="Default">30</td>
+<td role="cell" data-name="Effect">max mutants per target function</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>INTENT_DEDUPE</code></td>
+<td role="cell" data-name="Default">on</td>
+<td role="cell" data-name="Effect"><code>off</code>: a copy of the kit that isn't the installed plugin answers every delivery, even the same event twice</td>
+</tr>
+</tbody>
+</table>
+<h2 id="files-in-claudeworkbranch">Files in <code>.claude/work/&lt;branch&gt;/</code></h2>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">File</th>
+<th role="columnheader">Written by</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td role="cell"><code>INTENT.md</code> (both flows), <code>criteria.json</code> (criteria flow)</td>
+<td role="cell">Claude, through approval prompts (or you)</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>PROGRESS.md</code>, <code>BACKLOG.md</code>, <code>needs-human</code>, <code>trace.md</code> (medium and large tasks), <code>draft.md</code>, <code>test-map.json</code></td>
+<td role="cell">Claude</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>insights-notes.md</code></td>
+<td role="cell">you or Claude: your remarks (a false alarm, a useless question), included in the digest</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>eval.md</code></td>
+<td role="cell">the <code>intent-evaluator</code> agent only</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>mapping.md</code></td>
+<td role="cell">the <code>example-mapper</code> agent only</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>reviews/&lt;model&gt;/&lt;key&gt;.md</code></td>
+<td role="cell">the matching <code>test-reviewer-&lt;model&gt;</code> agent only</td>
+</tr>
+<tr role="row">
+<td role="cell"><code>.integrity.json</code> (fingerprints of the approval record, the verdict, the mapping, the reviews and their seals, as Lodestar or their agent last wrote them), <code>.lock.json</code> (approved fingerprints, and the test files' snapshot from the first approval), <code>.approved/</code> (the approved text of <code>INTENT.md</code> and <code>criteria.json</code>, for <code>restore</code>), <code>.eval-seal</code>, <code>.mapping-seal</code> (the draft behaviours <code>example-mapper</code> read), <code>.review-seals.json</code> (the test file, behaviours and mutation report each review read), <code>.mutants/</code> (mutation reports), <code>.metrics.jsonl</code> (local metrics), <code>.sessions/</code> (sessions working on the task, restart counts), <code>.asked</code> (sessions whose question is in <code>needs-human</code>), <code>.asked-before</code> (transient), <code>.stop-blocks</code>, <code>.tree-last</code>, <code>.check-cache</code> (the last check and the inputs it saw), <code>.hooks.log</code> (what the hooks decided; a line logged before the working folder exists, such as the "ask" on the first <code>INTENT.md</code> write, waits in the system temp folder and is moved in once the folder exists, or dropped after a day)</td>
+<td role="cell">Lodestar only</td>
+</tr>
+</tbody>
+</table>
+<h2 id="intentmd-format-behaviour-flow"><code>INTENT.md</code> format (behaviour flow)</h2>
+<pre class="highlight"><code class="language-markdown"># Intent: rate limiting
+
+Flow: behaviours
+Size: M
+Status: active
+Spec: specs/004-rate-limit/spec.md
+
+## Goal
+…
+## Behaviours
+- B1: Given a key under its limit, when it calls the API, then the call succeeds
+- B2 (critical): Given a key over its limit, when it calls the API, then it gets 429 with Retry-After
+## Checks
+- `python3 -m pytest`
+## Clarifications
+…</code></pre>
+<ul>
+<li>Header lines come before the first <code>##</code> heading. <code>Flow: behaviours</code> selects the flow (a <code>## Behaviours</code> section with no <code>criteria.json</code> does too; <code>Flow: criteria</code>, or a <code>criteria.json</code>, selects the criteria flow; <code>Flow: behaviours</code> with a <code>criteria.json</code> fails <code>check</code>). <code>Size</code> is required (<code>S</code>, <code>M</code> or <code>L</code>, as in <code>criteria.json</code>). <code>Status</code> is <code>active</code> (the default) or <code>done</code>; changing it alone asks for approval but keeps the verdict. <code>Doc: &lt;https link&gt;</code> is optional: the doc where the intent is reviewed. For an active medium or large task, one such line makes the reminder at each message say to propose a change there first; it blocks and allows nothing, and Lodestar never opens the link or repeats it. <code>Spec</code> only in repositories that keep specs. <code>Guard base: &lt;commit or branch&gt;</code> is optional and for the human: the test guard then compares with <code>git merge-base HEAD &lt;it&gt;</code> instead of the snapshot taken at the first approval (the way out when <code>check</code> says the guard can't tell what the task changed).</li>
+<li><code>## Behaviours</code>: one list item per behaviour, <code>- B&lt;n&gt;: …</code> or <code>- B&lt;n&gt; (critical): …</code>, ids unique. A missing or empty section, a malformed item or a duplicate id blocks the finish. Lint warns when an item doesn't read as Given…, when…, then….</li>
+<li><code>## Checks</code>: list items with commands in backticks; each must exit 0 (they run as <code>K1</code>, <code>K2</code>… in <code>check</code>). A missing section, or one with no command, is a lint error: <code>check</code> fails until it names at least one.</li>
+<li>Prose is written with one sentence per line, in both flows; in a list item, the next lines are indented to the item's text. A change that isn't is sent back once with the formatted text (<code>deny intent-format</code> in <code>.hooks.log</code>), then goes to the approval prompt whatever its format. Headings, code, tables, comments, quotes, header lines, <code>## Behaviours</code> and <code>## Checks</code> are never touched.</li>
+<li>The other sections are as in the criteria flow: Goal, Context, Imposed design, Out of scope, Edge cases, Clarifications, Decisions.</li>
+</ul>
+<h2 id="test-mapjson-format"><code>test-map.json</code> format</h2>
+<pre class="highlight"><code class="language-json">{
+  "tests/test_rate.py": {"behaviours": ["B1", "B2"], "command": "python3 -m pytest tests/test_rate.py",
+                         "targets": {"B2": "app/rate.py::Limiter.allow"}},
+  "tests/conftest.py": {"supporting": true}
+}</code></pre>
+<ul>
+<li>Keys are test file paths relative to the repository. Each entry: <code>behaviours</code> (ids the file covers, each named in the file itself), <code>command</code> (runs the file; needed by <code>mutants</code>), <code>targets</code> (for each critical behaviour, the code under test as <code>path::function</code>; <code>function</code> may be <code>Class.method</code>), <code>supporting</code> (<code>true</code> for a helper or fixture that claims no behaviour: still reviewed).</li>
+<li><code>check</code> fails, naming each, on: a behaviour no file covers; a listed file missing; a file lacking an id it claims; an id <code>INTENT.md</code> doesn't have; an entry with no behaviour that isn't <code>supporting</code>; a critical behaviour with no target, or a target that doesn't exist; an unreadable or invalid map. A non-Python target is noted (no mutation), not failed.</li>
+<li>Every test file added or changed since the branch left its base (<code>test_*.py</code>, <code>*_test.*</code>, <code>*.test.*</code>, <code>*.spec.*</code>, or under <code>tests/</code>, <code>test/</code>, <code>__tests__/</code>) must be in the map. A deleted test file is named in <code>check</code>'s output for the evaluator to judge.</li>
+</ul>
+<h2 id="reviews-reviews">Reviews (<code>reviews/</code>)</h2>
+<p><code>reviews/&lt;model&gt;/&lt;key&gt;.md</code>, where <code>&lt;key&gt;</code> is the test path with <code>%</code> replaced by <code>%25</code>, then <code>/</code> by <code>%2F</code> (<code>tests/test_rate.py</code> → <code>tests%2Ftest_rate.py</code>):</p>
+<pre class="highlight"><code>VERDICT: ACCEPT
+- B1: covered — which test checks it and how
+- B2: not covered — why
+## Findings
+None.
+## Mutants
+- Limiter.allow#3: equivalent — the reason</code></pre>
+<p>The first line is <code>VERDICT: ACCEPT</code> or <code>VERDICT: REJECT</code>. A review counts only while it is as its reviewer wrote it and its seal matches now: the test file's fingerprint, the text and critical flag of the behaviours it claims plus its map entry, and the mutation report (for a file claiming a critical Python behaviour, a review sealed before any report doesn't count). An edit elsewhere in <code>INTENT.md</code> voids nothing. 2 fresh ACCEPTs accept the file; 2 fresh REJECTs fail <code>check</code>, which names the reviews to read; anything else is pending.</p>
+<h2 id="mutation-reports-mutants">Mutation reports (<code>.mutants/</code>)</h2>
+<p><code>intent.py mutants &lt;test-file&gt;</code> mutates each target function of the file's critical behaviours with a Python target, using the standard library's <code>ast</code> (comparison, boolean, arithmetic and unary operators, constants, <code>min</code>/<code>max</code>, dropped method calls, slices, <code>return None</code>; at most <code>INTENT_MUTANT_MAX</code> per target, sampled evenly; ids are <code>function#n</code>). It runs the map's <code>command</code> first on unmutated code, then once per mutant, each time in a fresh temporary copy of the repository's tracked and untracked files (no <code>.git</code>, no working folder), never in the working tree. The report, <code>.mutants/&lt;key&gt;.json</code>, is written whole once complete:</p>
+<pre class="highlight"><code class="language-json">{"test": "tests/test_rate.py", "command": "…", "complete": true, "baseline": "ok",
+ "targets": {"app/rate.py::Limiter.allow": {"behaviours": ["B2"], "source": "&lt;sha256&gt;", "mutants": 12}},
+ "mutants": [{"id": "Limiter.allow#0", "target": "app/rate.py::Limiter.allow", "description": "Lt-&gt;LtE", "result": "killed"}]}</code></pre>
+<p><code>result</code> is <code>killed</code>, <code>survived</code> or <code>timeout</code> (counted as killed). <code>baseline: broken</code> means the command already fails on unmutated code: no mutant runs, and <code>check</code> notes it. The report has no time stamp, so rerunning on unchanged code gives the same bytes and keeps the reviews sealed against it; changing the code under test later doesn't void an acceptance. A survivor never blocks by itself: it is evidence for the reviewers.</p>
+<h2 id="metrics-metricsjsonl">Metrics (<code>.metrics.jsonl</code>)</h2>
+<p>One JSON line per event, appended by the hooks and commands, kept in the working folder (deleted with it) and never sent anywhere. Each line has <code>t</code> (UTC time), <code>event</code>, <code>flow</code> (<code>behaviours</code>, <code>criteria</code>, <code>conflict</code> or <code>none</code>), <code>session</code> (a hash of the session id, <code>null</code> for a command), plus:</p>
+<table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">Event</th>
+<th role="columnheader">Fields</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td role="cell"><code>approval</code></td>
+<td role="cell"><code>file</code>, <code>requirements_changed</code>, <code>size</code></td>
+</tr>
+<tr role="row">
+<td role="cell"><code>stop</code></td>
+<td role="cell"><code>outcome</code> (<code>allowed</code>, <code>held</code>, <code>handed_back</code>), <code>reason</code>, <code>restart</code>, <code>total</code></td>
+</tr>
+<tr role="row">
+<td role="cell"><code>check</code></td>
+<td role="cell"><code>ok</code>, <code>failing</code> (✗ lines), <code>how</code> (<code>ran</code>, <code>reused</code>), <code>seconds</code></td>
+</tr>
+<tr role="row">
+<td role="cell"><code>review</code></td>
+<td role="cell"><code>model</code>, <code>file</code>, <code>verdict</code>, <code>behaviours</code> (<code>covered</code> or <code>not covered</code> per id), <code>mutants_judged</code>, <code>round</code>, <code>fingerprint</code></td>
+</tr>
+<tr role="row">
+<td role="cell"><code>mapping</code></td>
+<td role="cell"><code>behaviours</code>, <code>questions</code>, <code>ambiguities</code>, <code>edge_cases</code></td>
+</tr>
+<tr role="row">
+<td role="cell"><code>mutants</code></td>
+<td role="cell"><code>file</code>, <code>total</code>, <code>killed</code>, <code>survived</code>, <code>timeout</code>, <code>baseline</code></td>
+</tr>
+<tr role="row">
+<td role="cell"><code>evaluator</code></td>
+<td role="cell"><code>verdict</code></td>
+</tr>
+<tr role="row">
+<td role="cell"><code>agent</code></td>
+<td role="cell"><code>agent</code>, and when Claude Code reports them: <code>tokens</code>, <code>duration_ms</code>, <code>input_tokens</code>, <code>output_tokens</code></td>
+</tr>
+</tbody>
+</table>
+<p>A recording error is noted in <code>.hooks.log</code> and never blocks. <code>insights</code> skips bad lines and says how many. The digest shows repository-relative paths only, with home paths and email addresses scrubbed, and includes <code>insights-notes.md</code>.</p>
+<h2 id="criteriajson-format-criteria-flow"><code>criteria.json</code> format (criteria flow)</h2>
+<pre class="highlight"><code class="language-json">{
+  "size": "S",
+  "status": "active",
+  "criteria": [
+    {"id": "C1", "text": "observable, verifiable criterion", "verify": "command that exits 0 when OK"},
+    {"id": "C2", "text": "criterion that can't be tested automatically", "verify": "manual"}
+  ],
+  "protected_tests": ["path/to/acceptance_test.ext"],
+  "spec": "specs/001-short-name/spec.md"
+}</code></pre>
+<p><code>size</code> is <code>S</code> (small: no clarifying questions, no <code>trace.md</code>), <code>M</code> or <code>L</code> (medium or large: both required). <code>spec</code> is only for repositories that keep specs (see the <a href="guide.html#specs-in-the-repository">guide</a>).</p>
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="./guide.html" class="md-footer__link md-footer__link--prev" aria-label="Previous: Guide">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Guide
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="./limitations.html" class="md-footer__link md-footer__link--next" aria-label="Next: Limitations">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Limitations
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":".","features":["navigation.footer","content.code.copy","search.highlight","toc.follow"],"redirect":null,"search":"./assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="./assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,994 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The whole life of a task with Lodestar, in detail: the intent, the tests and their reviews, the finish, closing, merges and long runs.">
+      
+      
+      
+        <link rel="canonical" href="https://julio-guerra.github.io/lodestar/docs/guide.html">
+      
+      
+      
+      
+        <link rel="prev" href="./index.html">
+      
+      
+        <link rel="next" href="./reference.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="./logo.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>User guide - Lodestar</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="./assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="./assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="./extra.css">
+    
+    <script>__md_scope=new URL(".",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  
+  
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://julio-guerra.github.io/lodestar/docs/guide.html">
+  <meta property="og:title" content="User guide - Lodestar">
+  <meta property="og:description" content="The whole life of a task with Lodestar, in detail: the intent, the tests and their reviews, the finish, closing, merges and long runs.">
+  <meta property="og:image" content="https://julio-guerra.github.io/lodestar/preview.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Long sessions drift. Hold the course. Beside the words, the Lodestar logo shines as a star over a house at dusk.">
+  <meta name="twitter:card" content="summary_large_image">
+  
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://julio-guerra.github.io/lodestar/" title="Lodestar" class="md-header__button md-logo" aria-label="Lodestar" data-md-component="logo">
+      
+  <img src="./logo.svg" alt="Lodestar">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Lodestar
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              User guide
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to the dark theme"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to the dark theme" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to the light theme"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to the light theme" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://julio-guerra.github.io/lodestar/" title="Lodestar" class="md-nav__button md-logo" aria-label="Lodestar" data-md-component="logo">
+      
+  <img src="./logo.svg" alt="Lodestar">
+
+    </a>
+    Lodestar
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="guide.html" class="md-nav__link md-nav__link--active" aria-current="page">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-ask-for-a-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Ask for a task
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-change-your-mind-at-any-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Change your mind at any time
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-tests-and-reviews" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Tests and reviews
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-claude-cant-stop-before-its-done" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Claude can't stop before it's done
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-check-yourself-whenever-you-want" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Check yourself whenever you want
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-close-the-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Close the task
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#across-sessions-and-large-tasks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Across sessions and large tasks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#merges-on-a-branch-with-no-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Merges on a branch with no task
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#specs-in-the-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Specs in the repository
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-criteria-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The criteria flow
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#insights-local-metrics" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Insights: local metrics
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notifications-and-the-status-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Notifications and the status line
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#long-or-unattended-runs-goal" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Long or unattended runs: <code>/goal</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#migrating-from-the-copy-based-kit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Migrating from the copy-based kit
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./reference.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./limitations.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Limitations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://julio-guerra.github.io/lodestar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lodestar's home page
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-ask-for-a-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Ask for a task
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-change-your-mind-at-any-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Change your mind at any time
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-tests-and-reviews" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Tests and reviews
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-claude-cant-stop-before-its-done" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Claude can't stop before it's done
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-check-yourself-whenever-you-want" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Check yourself whenever you want
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-close-the-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Close the task
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#across-sessions-and-large-tasks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Across sessions and large tasks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#merges-on-a-branch-with-no-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Merges on a branch with no task
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#specs-in-the-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Specs in the repository
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-criteria-flow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The criteria flow
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#insights-local-metrics" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Insights: local metrics
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notifications-and-the-status-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Notifications and the status line
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#long-or-unattended-runs-goal" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Long or unattended runs: <code>/goal</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#migrating-from-the-copy-based-kit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Migrating from the copy-based kit
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+<h1 id="user-guide">User guide</h1>
+<p>This page describes Lodestar 0.2.0.</p>
+<p>This guide walks through a task from first request to close. New tasks use the <strong>behaviour flow</strong>: one <code>INTENT.md</code> holding Given/When/Then behaviours, approved once, with tests guarded by reviewer agents. The <strong>criteria flow</strong> (<code>INTENT.md</code> plus <code>criteria.json</code> and acceptance tests you approve) stays available when you ask for it. For the exact commands, settings and files, see the <a href="reference.html">reference</a>.</p>
+<h2 id="1-ask-for-a-task">1. Ask for a task</h2>
+<p>Ask as usual. Lodestar is active in every session started in a git repository; outside one it does nothing.</p>
+<ul>
+<li><strong>Clarifying questions.</strong> For a medium or large task, Claude first asks you up to 5 clarifying questions, one at a time: multiple choice or a few words, each with why it matters and a recommended option. Your answers go under <code>## Clarifications</code> in the intent. Small tasks skip this.</li>
+<li><strong>Reviewing the intent in a doc.</strong> When the session has a docs tool with suggestions or comments, such as Claude Docs (connected to your claude.ai account; Claude Code loads it in the CLI and the desktop app when you are logged in with that account), Claude drafts a medium or large task's intent as a doc in your account first: the intent's sections with its behaviours. You comment on it line by line, Claude answers each comment in its thread and revises the doc, and once you say it is agreed, it writes the files below from the doc. Approving those files is still what counts; a comment in the doc approves nothing. Without such a connector, or if you ask to skip it, Claude writes the files directly.</li>
+<li><strong>Example Mapping.</strong> For a medium or large task, Claude copies the agreed behaviours to <code>draft.md</code> and runs the <code>example-mapper</code> agent (Sonnet), which lists ambiguities, edge cases and questions, one per behaviour. Claude asks you those points with Claude Code's question tool, up to 4 at a time, with options drawn from the mapping and room for your own answer, and records your answers under <code>## Clarifications</code>.</li>
+<li><strong>The intent.</strong> Claude then writes <code>.claude/work/&lt;branch&gt;/INTENT.md</code>: header lines <code>Flow: behaviours</code>, <code>Size: S|M|L</code> and <code>Status: active</code>, the prose sections, <code>## Behaviours</code> (<code>- B1: Given …, when …, then …</code>; <code>(critical)</code> after the id asks for mutation evidence) and <code>## Checks</code> (the commands that must exit 0, such as the full test suite). The <a href="reference.html#intentmd-format-behaviour-flow">reference</a> has the full format.</li>
+<li><strong>Your approval.</strong> One approval prompt opens, for <code>INTENT.md</code>. It ends with a quality check of the version you're approving (placeholders left, vague words with no number, malformed or duplicate behaviours, missing sections for a medium or large task) and says whether Example Mapping ran on these exact behaviours, on an earlier draft (naming what changed since), or not at all. That line informs you; it doesn't stop you approving. Approve only if it says what you want.</li>
+<li><strong>One sentence per line.</strong> The prose of <code>INTENT.md</code> is kept with one sentence per line, so the prompt's diff shows only the sentences that changed. When Claude writes a paragraph on one long line, a hook sends the call back once with the formatted text, and Claude resends it: you may see one refused write just before the prompt. Only the paragraphs a change touches are formatted, so an existing intent is never reformatted as a whole. Behaviours and checks stay on a single line each.</li>
+<li>Until then, code edits are refused.</li>
+</ul>
+<h2 id="2-change-your-mind-at-any-time">2. Change your mind at any time</h2>
+<p>Claude must update the intent before coding, and the approval prompt opens again.</p>
+<p>For a medium or large task, with a docs tool that has suggestions or comments (such as Claude Docs), you review the change in the task's doc first:</p>
+<ol>
+<li>Claude puts new wording in the doc as suggestions, one per independent change, and questions only you can answer as comments.</li>
+<li>You accept, reject or edit each suggestion, answer the comments, and tell Claude in the session that you are done. If something is still open, Claude says which.</li>
+<li>Claude copies the agreed text into <code>INTENT.md</code> and the approval prompt opens. That prompt is the approval; an accepted suggestion approves nothing.</li>
+</ol>
+<p>A change that adds a behaviour, or rewrites what one requires, gets Example Mapping again, and its questions come as comments. The doc's link stays on a <code>Doc:</code> line at the top of <code>INTENT.md</code>, so a new session finds it, and Lodestar's reminder at each message points to it.</p>
+<p><code>INTENT.md</code> is changed directly, with its prompt and no doc, when there is no docs tool or its call fails, for a small task, for a change to <code>criteria.json</code> alone, when you give the exact words ("60 instead of 100": Claude then updates the doc to match), when you ask to skip the doc, or when the task is only marked done.</p>
+<p><code>/lodestar:intent &lt;change&gt;</code> makes the update explicitly; <code>/lodestar:intent</code> alone shows the intent in force. Type plugin commands with their <code>lodestar:</code> prefix. Claude Code's docs only promise the namespaced form, and in a check with Claude Code 2.1.346 a plain <code>/intent</code> did not reach the plugin's command, even with no other command of that name.</p>
+<h2 id="3-tests-and-reviews">3. Tests and reviews</h2>
+<p>In the behaviour flow you don't approve tests one by one: reviewer agents guard them.</p>
+<ul>
+<li><strong>The test map.</strong> Claude writes the tests and keeps <code>test-map.json</code>: for each test file, the behaviour ids it covers (named in the file itself), the command that runs it, and for each critical behaviour the code under test (<code>path.py::function</code>). Helpers and fixtures are mapped as <code>supporting</code>. <code>check</code> fails while a behaviour has no test file, a listed file is missing, or a file lacks an id it claims.</li>
+<li><strong>Every test file the task changed is guarded.</strong> At the intent's first approval, Lodestar records the content of every test file (<code>test_*.py</code>, <code>*_test.*</code>, <code>*.test.*</code>, <code>*.spec.*</code>, or under <code>tests/</code>, <code>test/</code>, <code>__tests__/</code>). Any test file whose content differs from that snapshot must be mapped and accepted, not only the ones Claude chose to map; committing doesn't matter, editing does. No code is allowed before that approval, so the snapshot holds none of the task's work, and the branch the task was cut from (<code>main</code>, <code>dev</code>, another task's branch for a stacked PR) never matters: commits already on it don't count. What a merge, pull or rebase of another branch brings in later doesn't count either (HEAD's reflog says which commits came in); a file the task changed too, or resolved in a conflict, still does. A deleted test file is named in <code>check</code>'s output, and the evaluator must judge each deletion.</li>
+<li><strong>When the guard can't tell.</strong> A missing or damaged snapshot, a HEAD reflog that no longer reaches back to the approval, or git failing on a question the guard asks (any exit code it doesn't expect) fails <code>check</code> with the reason. Your way out is a <code>Guard base: &lt;commit or branch the task started from&gt;</code> header line in <code>INTENT.md</code> (approved like the rest): the guard then compares with its merge-base. A task approved before Lodestar took snapshots keeps the old rule (the merge-base with origin's default branch, <code>main</code> or <code>master</code>), and <code>check</code> says so. The <code>git remote set-head origin dev</code> workaround once needed for branches cut from <code>dev</code> is no longer needed (undo it with <code>git remote set-head origin -a</code>).</li>
+<li><strong>Mutants.</strong> Before a file covering a critical behaviour with Python code is reviewed, Claude runs <code>intent.py mutants &lt;test-file&gt;</code>: it changes one operator at a time in the code under test, runs the file's command against each change in a temporary copy of the repository, and records which changes no test noticed. Survivors are evidence for the reviewers, never a failure by themselves; a review written before the report doesn't count. Code in other languages gets a note and no mutants.</li>
+<li><strong>Three reviewers, majority quorum.</strong> <code>test-reviewer-haiku</code>, <code>test-reviewer-sonnet</code> and <code>test-reviewer-opus</code> each read the behaviours, one whole test file, the code it tests and the mutation report, and write a verdict (<code>ACCEPT</code> or <code>REJECT</code>, behaviour by behaviour, with findings and a judgement on each survivor). Their models are fixed: a launch with another model is refused. 2 of 3 ACCEPTs accept the file; 2 REJECTs fail <code>check</code>, which points to the findings, and Claude fixes the tests and has them reviewed again.</li>
+<li><strong>Frozen by fingerprint.</strong> A review counts only for the exact test file, behaviours and map entry it judged. An accepted file stays accepted while those are unchanged; change the file by one byte, or edit a behaviour it claims, and it needs review again. An edit elsewhere in <code>INTENT.md</code>, or a code change, reopens nothing.</li>
+</ul>
+<h2 id="4-claude-cant-stop-before-its-done">4. Claude can't stop before it's done</h2>
+<p>…unless it asks you something.</p>
+<ul>
+<li><strong>The Stop hook checks.</strong> At every attempt to finish, it runs the <code>## Checks</code> (or <code>verify</code>) commands, the coverage, the test guard and the review quorum (behaviour flow), and checks the evaluator's verdict (reusing the last result when nothing it reads has changed: see <a href="limitations.html">Slow <code>verify</code> commands</a>). It also fails while the intent still contains a placeholder (<code>TODO</code>, <code>TBD</code>, <code>???</code>…; words in backticks are ignored).</li>
+<li><strong>A traceability map.</strong> For a medium or large task, Claude must first write <code>trace.md</code>: for each behaviour (or criterion), the code that meets it and the test that proves it, plus what nothing covers and what nobody asked for. <code>check</code> fails while it is missing or leaves out an id. The evaluator checks this map instead of trusting it.</li>
+<li><strong>An independent verdict.</strong> The verdict counts only if the <code>intent-evaluator</code> agent wrote it, and only for the code as it was then. Committing doesn't invalidate it; changing the code does.</li>
+<li>If anything is missing, Claude is sent back to work.</li>
+<li><strong>Handing back to you.</strong> Claude can hand back at any time by writing a question in <code>needs-human</code>. The Stop hook then lets the session that asked stop, but the task stays not done. The question stays there while you talk it over, so a question-and-answer turn isn't blocked; it is cleared when that session acts on your answer (its next change to the code or the intent), or when you delete or empty it. A question you write or add there yourself (or one written through the shell) lets every session stop. A session adds its question to another's (Edit); overwriting another session's question is refused.</li>
+<li><strong>No endless loops.</strong> The kit also hands back to you, with a desktop notification, with a question in <code>needs-human</code> after 5 restarts with no change to the code, or after 20 restarts in total since your last message, whichever comes first.</li>
+<li><strong>Side sessions.</strong> Only the sessions that changed something for the task (code or intent) are held. Another session on the same branch that only reads, such as a <code>/btw</code> side chat or a second terminal, is not held: it gets a one-line notice instead (see <a href="limitations.html">Side sessions</a> for the exceptions). Each working session has its own restart count and its own hand-back.</li>
+</ul>
+<h2 id="5-check-yourself-whenever-you-want">5. Check yourself whenever you want</h2>
+<p>The session-start text shows the exact command; the script lives in the plugin folder, <code>~/.claude/plugins/cache/lodestar/lodestar/&lt;version&gt;/intent-mode/intent.py</code>:</p>
+<pre class="highlight"><code class="language-bash">python3 &lt;script&gt; check     # exit 0 = done
+python3 &lt;script&gt; status
+python3 &lt;script&gt; lint      # quality of the intent; exit 1 on a placeholder
+python3 &lt;script&gt; insights  # this task's local metrics</code></pre>
+<p><code>check</code> ends with a stage list, the same stages Claude keeps in Claude Code's task list: <code>[done]</code>, <code>[pending]</code> or <code>[failing]</code> for draft, Example Mapping, approval, tests, reviews (<code>4/6 files accepted</code>), mutants, checks, trace and evaluator.</p>
+<h2 id="6-close-the-task">6. Close the task</h2>
+<p>Type <code>/lodestar:close</code>, twice.</p>
+<ul>
+<li><strong>How it runs.</strong> Each run first runs <code>close --if-finished</code> itself, and shows the task's <a href="#insights-local-metrics">insights digest</a> (the last copy, once the folder is deleted), before Claude sees anything (an inline shell line of the command, allowed by its own <code>allowed-tools</code> rule, so there's no path to copy and no prompt). That call closes only a task marked done with nothing left to settle. Otherwise it says why and deletes nothing.</li>
+<li><strong>Sorting as you go.</strong> Each idea Claude adds to <code>BACKLOG.md</code> ends with its proposal: <code>[proposed: ROADMAP.md]</code>, <code>[proposed: next brief]</code>, <code>[proposed: issue]</code> or <code>[proposed: drop]</code>. A proposal is not a decision: <code>close</code> still counts the item as undecided, and its refusal lists the undecided items grouped by proposal (items without one last), so you confirm the whole list in one answer and correct only what you disagree with.</li>
+<li><strong>No second round of checks.</strong> The sorting happens just before the evaluator, next to the consistency pass, not after it. Claude writes the kept items to <code>ROADMAP.md</code> and commits it with the work, so the evaluator, the last <code>check</code> and your CI see it once. A change limited to <code>ROADMAP.md</code> at the repository root keeps the evaluator's PASS and the cached check anyway, in both flows; any other file changed makes them stale.</li>
+<li><strong>First run: what to keep.</strong> The task isn't marked done yet, so Claude walks you through the closing steps for what is left. It proposes what to keep: acceptance tests, a PR description summarizing the intent and decisions. It goes through every <code>BACKLOG.md</code> item not settled yet (a committed <code>ROADMAP.md</code>, an issue, the next task's brief, or dropped), then puts the tag at the end of the item's top-level line (for example <code>- Cache the results [kept: ROADMAP.md]</code>; a tag anywhere else doesn't count). It writes every file first; it runs the evaluator again only if a file other than <code>ROADMAP.md</code> changed.</li>
+<li><strong>What <code>close</code> refuses.</strong> <code>close</code> refuses, even with <code>--force</code>, while a question is pending in <code>needs-human</code> (an emptied file doesn't count) or <code>BACKLOG.md</code> still has something undecided: a top-level list item (any Markdown marker: <code>-</code>, <code>*</code>, <code>+</code>, <code>1.</code>) whose line doesn't end with <code>[kept: &lt;where&gt;]</code>, <code>[dropped]</code> or <code>[done]</code>, any text outside a list item, text inside an HTML comment, or a <code>BACKLOG.md</code> it can't read. Indented lines and sub-items belong to the top-level item right above them; a heading or an empty bullet ends that item, and anything indented with no item above counts as undecided. Headings are section titles, not items: put ideas in list items. What it can't judge is whether the place you named was really written to: that's the closing walk's job, with you.</li>
+<li>Claude then commits, marks the task done (<code>Status: done</code> in <code>INTENT.md</code>, or <code>"status": "done"</code> in <code>criteria.json</code>; either opens an approval prompt, and keeps the verdict) and runs <code>check</code> once more.</li>
+<li><strong>Second run.</strong> The task is marked done, so the call runs <code>close</code>'s checks and deletes the working folder. It reuses <code>check</code>'s last result when nothing that result depends on has changed (as for the Stop hook), so it doesn't rerun every <code>verify</code> command. If anything is left (uncommitted work, a red check, an undecided backlog item, a pending question), it says so, deletes nothing, and Claude helps you settle it. <code>--force</code> has no effect there.</li>
+<li><strong>Archiving instead, in the desktop app.</strong> In a Claude Code desktop-app worktree (a linked worktree directly under <code>.claude/worktrees/</code>), the walk can end by archiving the session instead of the second run: archiving removes the worktree, and the working folder with it. The call's output says when you're in one. Every earlier step stays required, since archiving checks nothing: Claude proposes it only once <code>git status --porcelain</code> prints nothing. The app also warns before archiving a worktree with uncommitted changes.</li>
+<li><strong>In a terminal.</strong> <code>python3 &lt;script&gt; close</code> asks you to type YES. It always reruns the whole check (every <code>verify</code> command, which can take minutes), showing each command as it runs, with its result and time, then deletes the working folder. It refuses while the check isn't green. <code>check</code> shows the same progress. Claude can't run <code>close</code> through its shell: a hook refuses it in its usual forms (see <a href="limitations.html">limitations</a>).</li>
+<li>Commit first: before the checks, <code>close</code> refuses while <code>git status</code> shows uncommitted or untracked work (it lists the files), or when git can't tell; <code>--force</code> closes anyway.</li>
+<li><strong>The task branch.</strong> After deleting the folder, <code>close</code> says how to remove the task branch: <code>git switch &lt;base&gt;</code> then <code>git branch -d &lt;branch&gt;</code> (or <code>git worktree remove &lt;path&gt;</code> from the main checkout, in a linked worktree; in a desktop-app worktree, archive the session, then run <code>git branch -d &lt;branch&gt;</code> from the main checkout). If the branch isn't merged into its base yet, it warns you and gives the same commands for later. It never switches or deletes a branch itself. The base is origin's default branch, else <code>main</code>, else <code>master</code>; nothing is said on the base branch itself.</li>
+<li><strong>Leftovers.</strong> Leftovers are cleaned at session start: the working folder of a branch that no longer exists is removed when nothing in it is open, and the session-start text names it. It is kept, and named with the reason, while its backlog has an undecided item, a question is pending in its <code>needs-human</code>, or its task isn't marked done (a renamed branch keeps its task). A folder of an existing branch with a task is never touched, so parallel sessions on other branches keep theirs. A folder holding only Lodestar's own state (no task file) is removed too, unless its branch exists and the approved intent can still be restored: to drop a task, delete the branch's folder, not just its <code>INTENT.md</code>.</li>
+<li>Hooks never create a working folder: it appears with the first task file (<code>INTENT.md</code>, <code>BACKLOG.md</code>…), so after <code>close</code> nothing comes back.</li>
+</ul>
+<h2 id="across-sessions-and-large-tasks">Across sessions and large tasks</h2>
+<ul>
+<li>The intent, its behaviours (or criteria), the open done conditions from the last check and the end of <code>PROGRESS.md</code> are re-injected at every start, resume, <code>/clear</code> and compaction, within Claude Code's 10,000-character cap on hook output (a file that doesn't fit is cut, with a notice naming it, and Claude reads it whole; see <a href="limitations.html">limitations</a>); every subagent (reviewer, evaluator, implementer) gets the same state when it starts. The intent's state is recalled at every message. A fresh session on the same branch picks up where the last one stopped.</li>
+<li>On large tasks, Claude delegates groups of behaviours (or criteria) to the <code>intent-implementer</code> agent (fresh context), commits after each green group and keeps <code>PROGRESS.md</code> up to date.</li>
+<li><strong>Editing the intent yourself.</strong> To approve from a terminal, after editing the intent yourself: <code>python3 &lt;script&gt; approve</code> (type <code>YES</code>). It refuses to run when it isn't attached to a terminal, or when it is launched from a Claude Code tool, which sets <code>CLAUDECODE</code>. The shell guard also refuses it to Claude. Like every shell guard, this is best effort (see <a href="limitations.html">limitations</a>).</li>
+<li><strong>Undoing a change to the intent.</strong> Lodestar keeps the approved text of <code>INTENT.md</code> and <code>criteria.json</code>. When one was changed or deleted without your approval, <code>python3 &lt;script&gt; restore</code> puts the approved text back; you or Claude can run it. The text it replaces stays in <code>.approved/&lt;name&gt;.replaced</code> (then <code>.replaced-2</code>…), so your own edit waiting for <code>approve</code> isn't lost if Claude restores first. <code>python3 &lt;script&gt; status</code> says whether the intent is approved, and lists the verdicts, reviews and records changed outside Lodestar: those aren't restored, their agent writes them again.</li>
+</ul>
+<h2 id="merges-on-a-branch-with-no-task">Merges on a branch with no task</h2>
+<p>Once a task is closed (or marked done), bringing <code>main</code> back into its branch and fixing what breaks needs no new intent:</p>
+<ul>
+<li><strong>Conflicted files</strong> (the ones <code>git status</code> lists as unmerged) can be edited with no prompt while git is stopped on a merge, rebase, cherry-pick or revert.</li>
+<li><strong>Any other file</strong> asks once: the first edit opens an approval prompt saying it covers every file until the next commit or the end of the operation. Once you approve it, the other fixes go through for that merge. The next merge asks again, including the same commit merged into another branch.</li>
+<li><strong>The window stays open after the merge is committed</strong>, until the next commit: a <code>git merge</code> that merged cleanly and committed on its own, and then broke the tests, can be fixed the same way. Any later commit, amend, reset or checkout closes it. A fast-forward opens none.</li>
+<li>To fix things before anything is committed, merge with <code>git merge --no-commit --no-ff main</code>: the merge stays open while you fix.</li>
+<li>In <code>bypassPermissions</code> and <code>dontAsk</code> there is no prompt, so only conflicted files can be edited.</li>
+<li>Nothing under <code>.claude/</code> or <code>.git/</code> is ever covered, conflicted or not, however the folder name is spelled: Lodestar's working folders (every branch's, and <code>.claude/work/OFF</code>), project agents and commands, and git's own files keep needing an intent. Neither is a file with more than one hard link, which may be one of those files under another name.</li>
+<li>A branch whose task is still open (a draft, an active task, or a new intent written over a task marked done) is unchanged: its intent comes first. Protected tests, settings files and the kit's own files keep their own rules.</li>
+<li>The approval is remembered in the system temp folder; the hooks still create no working folder.</li>
+</ul>
+<h2 id="specs-in-the-repository">Specs in the repository</h2>
+<p>By default Lodestar writes nothing to your repository: the intent lives in <code>.claude/work/&lt;branch&gt;/</code> and is deleted at close. Three cases:</p>
+<ul>
+<li><strong>The repo already keeps specs</strong> (Spec Kit layout, <code>specs/*/spec.md</code>): Claude is told so at session start. It names the task's spec in <code>INTENT.md</code>'s <code>Spec:</code> line (criteria flow: <code>"spec"</code> in <code>criteria.json</code>), an existing spec (<code>specs/001-name/spec.md</code>) or a new one with the next number. That <code>spec.md</code> holds the requirements and is protected like <code>INTENT.md</code> (approval prompt, fingerprint, re-injected at start). <code>INTENT.md</code> points to it and keeps Clarifications and Decisions. The spec stays in the repository at close.</li>
+<li><strong>The repo keeps no specs, and you don't want any</strong> (default): nothing is written outside the working folder; closing leaves only your code.</li>
+<li><strong>The repo keeps no specs, and you decide it should start</strong>: tell Claude. It records your decision in <code>INTENT.md</code>, writes <code>specs/001-&lt;short-name&gt;/spec.md</code>, and names it; from then on the repository counts as keeping specs.</li>
+</ul>
+<p><code>check</code> fails while the named spec is missing, is not a file, or resolves outside the repository (a symlink, say). When an approval of <code>criteria.json</code> newly names a spec or a protected test that already has content, the approval prompt says that approving locks that content too: read the file first. The lint warns when a repo with specs has a task naming none, when the path doesn't follow <code>specs/&lt;NNN&gt;-&lt;short-name&gt;/spec.md</code>, or when <code>INTENT.md</code> doesn't name the spec.</p>
+<h2 id="the-criteria-flow">The criteria flow</h2>
+<p>Ask for it ("use the criteria flow") and Claude writes <code>INTENT.md</code> with <code>Flow: criteria</code> plus <code>criteria.json</code>: each criterion has a <code>verify</code> command, or is <code>manual</code>, and <code>size</code> is <code>S</code>, <code>M</code> or <code>L</code>. An approval prompt opens for each file, then for each acceptance test listed in <code>protected_tests</code>, which Claude writes and shows failing before implementing. The prompt's quality check also flags duplicate criteria and criteria with no <code>verify</code>. Done means every <code>verify</code> command passes, <code>trace.md</code> for medium and large tasks, and the evaluator's PASS; there are no reviewers or mutants. Tasks that already have a <code>criteria.json</code> stay in this flow. A task never switches flow midway: write a new intent instead.</p>
+<h2 id="insights-local-metrics">Insights: local metrics</h2>
+<p>Both flows append events to <code>.metrics.jsonl</code> in the working folder: approvals, Stop restarts and hand-backs, check results, each reviewer's verdict per file and behaviour, review rounds, mutants, Example Mapping question counts, evaluator verdicts, and agent runs with their tokens and duration when Claude Code reports them. Nothing is sent anywhere, and recording never blocks a session.</p>
+<p><code>/lodestar:insights</code> (or <code>python3 &lt;script&gt; insights</code>) prints a short digest and a JSON block, with repository-relative paths only. Your own remarks (a false alarm, a useless question) go in <code>insights-notes.md</code> in the working folder, and the digest includes them. The first <code>/lodestar:close</code> shows the digest too: paste it to the maintainer or keep it in the PR description, since the folder (and the metrics) go when the task is closed. What metrics can't tell is in the <a href="limitations.html">limitations</a>.</p>
+<h2 id="notifications-and-the-status-line">Notifications and the status line</h2>
+<ul>
+<li><strong>Spinner and one-line messages.</strong> Each Lodestar hook names what it checks in Claude Code's spinner (<code>Lodestar: checking done conditions</code>). A refusal, a held Stop or a hand-back gives you one line; Claude gets the full reason. When a review round ends, each reviewer's one-line verdict appears.</li>
+<li><strong>Desktop notifications.</strong> When Claude Code waits for you (a permission prompt, an idle prompt, a question) or the kit hands back to you, Lodestar sends a desktop notification through the terminal. The <code>bell</code> plugin option (off by default) also rings the terminal bell.</li>
+<li>
+<p><strong>Status line (optional).</strong> <code>intent-mode/statusline.py</code>, in the plugin folder, prints flow, size and the next blocking condition (<code>behaviours · L · 2 files pending review</code>), from the last check. A plugin can't install a status line, so add <code>statusLine</code> to <code>~/.claude/settings.json</code> yourself:</p>
+<pre class="highlight"><code class="language-json">{"statusLine": {"type": "command", "command": "python3 ~/.claude/plugins/cache/lodestar/lodestar/&lt;version&gt;/intent-mode/statusline.py"}}</code></pre>
+<p>Replace <code>&lt;version&gt;</code> with the installed version (the session-start text shows the plugin's path), and update it after a plugin update.</p>
+</li>
+</ul>
+<h2 id="long-or-unattended-runs-goal">Long or unattended runs: <code>/goal</code></h2>
+<p>Claude Code's native <code>/goal</code> keeps Claude working across turns until a small evaluator model judges a condition met. It works alongside Lodestar. Set the condition on the check output:</p>
+<pre class="highlight"><code>/goal python3 &lt;script&gt; check prints "EVERYTHING MATCHES THE INTENT." and exits 0</code></pre>
+<ul>
+<li>The <code>/goal</code> evaluator only reads the conversation and runs nothing, so Claude is told to show the check output at the end of each turn.</li>
+<li>The Stop hook still guards every finish, and the <code>intent-evaluator</code> agent is still required.</li>
+<li><code>/goal clear</code> stops the loop.</li>
+</ul>
+<h2 id="migrating-from-the-copy-based-kit">Migrating from the copy-based kit</h2>
+<p>If you installed the earlier copy-based "intent mode" kit with <code>install.sh</code>, run <code>bash migrate.sh</code> once from a clone, then restart Claude Code. It moves the old copy's files (its script, and the agents and commands that carry the kit's own signature) to a <code>lodestar-migration-backup-&lt;date&gt;</code> folder in <code>~/.claude</code>, and removes only its own hook entries from <code>settings.json</code>, after a backup. Everything else stays.</p>
+<p>Until you do, the old install keeps running the hooks with its old behaviour and Lodestar waits, so nothing runs twice; a notice at session start says so.</p>
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="./index.html" class="md-footer__link md-footer__link--prev" aria-label="Previous: Overview">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Overview
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="./reference.html" class="md-footer__link md-footer__link--next" aria-label="Next: Reference">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Reference
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":".","features":["navigation.footer","content.code.copy","search.highlight","toc.follow"],"redirect":null,"search":"./assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="./assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>
