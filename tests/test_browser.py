@@ -208,10 +208,11 @@ class Case(unittest.TestCase):
     def broken(self, page, style, check):
         """What a check says while a style breaks the page."""
         page.js(f"document.head.insertAdjacentHTML('beforeend', {'<style id=broken>' + style + '</style>'!r})")
-        time.sleep(0.4)
-        said = check()
-        page.js("document.getElementById('broken').remove()")
-        return said
+        try:
+            time.sleep(0.4)
+            return check()
+        finally:                                 # a check that fails must not leave the page broken for the next one
+            page.js("document.getElementById('broken').remove()")
 
     def rest(self, page):
         """Wait until nothing glides any more: a scroll goes on after the gesture, or the press, that started it."""
