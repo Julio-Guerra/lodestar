@@ -398,6 +398,9 @@ class TestCost(WeekCase):
         for day, dollars in (("Tuesday", 19), ("Wednesday", 28), ("Thursday", 37)):
             sent, cut = self.drive(Claude(self.base / day, share=45.0, price=lambda step: dollars if step.message == LAST[day] else 0))
             self.assertTrue(cut and f"by the end of {day}:" in cut.why, (day, cut))
+        _, cut = self.drive(Claude(self.base / "early", early=(8,), share=45.0, price=lambda step: 28 if step.message == 8 else 0))
+        self.assertTrue(cut and cut.why.startswith("$28.00 spent by the end of Wednesday:"), "a day that read nothing in the evening")
+        self.assertFalse([log for log in self.logs("Wednesday") if log["before"] >= 850000])
         price = {1: 9, 5: 9, 6: 9, 9: 9, 10: 40}
         self.assertIsNone(self.drive(Claude(self.base / "friday", share=45.0, price=lambda step: price.get(step.message, 0)))[1])
 

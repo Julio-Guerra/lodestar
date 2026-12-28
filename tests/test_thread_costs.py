@@ -201,6 +201,8 @@ class TestMeter(unittest.TestCase):
         self.assertGreater(meter.spent(), 100000 / 4 * 20 / 1e6, "less than what such a text costs")
         meter.see(event)   # one response can come in several events, each with a part of it
         self.assertAlmostEqual(meter.spent(), 2 * written / 2 * 20 / 1e6, msg="one of its parts is forgotten")
+        meter.see(event)
+        self.assertAlmostEqual(meter.spent(), 3 * written / 2 * 20 / 1e6, msg="the first of three parts is forgotten")
 
     def test_a_second_process_goes_on_from_what_the_first_had_spent(self):
         meter = costs.Meter()
@@ -516,9 +518,11 @@ class TestStage(FolderCase):
             def play(planned, folder):
                 folder.mkdir(parents=True)
                 return played(resumed=resumed), costs.Cost(1.2, 1.4)
-            s = stage.Stage(self.base / str(charged), cap=50.0, say=lambda text: None, play=play)
-            s.run([stage.week_trial()])
-            self.assertAlmostEqual(s.ledger.spent(), charged, msg="Claude Code never said what the turn that was cut cost")
+            for plan in ([stage.week_trial()], stage.a_week()):
+                s = stage.Stage(self.base / plan[0].name / str(charged), cap=50.0, say=lambda text: None, play=play)
+                with mock.patch.object(stage, "score", lambda folder: json.loads((folder / "record.json").read_text())):
+                    s.run(plan)
+                self.assertAlmostEqual(s.ledger.spent(), charged, msg="Claude Code never said what the turn that was cut cost")
 
     def test_a_bug_of_this_program_leaves_the_share_charged(self):
         said = []
@@ -539,7 +543,8 @@ class TestStage(FolderCase):
         s.run(plan)
         self.assertEqual(s.ledger.spent(), 1.0)
         missing = report.write(self.base / "stage", plan).split("## What is missing\n\n")[1]
-        self.assertRegex(missing, r"^- short-spend-1 was played, but it has no score: FileNotFoundError: no copy of the project in .*\n$")
+        self.assertRegex(missing, r"^- short-spend-1 was played, but it has no score \(\$1\.00 / \$1\.00, 1 minutes, 0 replies\): "
+                                  r"FileNotFoundError: no copy of the project in .*\n$")
 
 
 class TestCommands(FolderCase):
@@ -745,7 +750,8 @@ class TestReport(FolderCase):
         (self.base / "short-spend-2" / "record.json").write_text(json.dumps(record))
         self.ledger()
         text = report.write(self.base, [p for p in stage.floor() if p.name in ("short-spend-1", "short-spend-2")])
-        self.assertEqual(text.split("## What is missing\n\n")[1], "- short-spend-2 was played, but it has no score.\n")
+        self.assertEqual(text.split("## What is missing\n\n")[1],
+                         "- short-spend-2 was played, but it has no score ($1.25 / $1.26, 5 minutes, 3 replies).\n")
         self.assertEqual(self.rows(text, "all"), [["all", "1", "0.00"]])
 
     def test_nothing_is_missing(self):
@@ -807,7 +813,9 @@ class TestReport(FolderCase):
             "- **spend 22**, lost 1 time(s): " + stage.SESSIONS["spend"].checks[21].claim, "  - long-spend: saw 22"])
         self.assertNotIn("aren't the shipped ones", text)
         full = text.split("## How full the window was\n\n")[1].split("\n\n## ")[0]
-        self.assertTrue(full.startswith("Tokens in context when each message was sent, by the count of the last call to the model"))
+        self.assertEqual(full.splitlines()[0], (
+            "Tokens in context when each message was sent, by the count of the last call to the model, or by Claude Code's estimate "
+            "right after a compaction. A short session has two messages, its request and the closing question: here they are 1 and 12."))
         self.assertEqual([line for line in full.splitlines() if line.startswith("|") and "---" not in line], [
             "| Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |",
             "| start-jobs | 10,000 | 20,000 | 30,000 | 40,000 | - | - | - | - | - | - | - | - |",
@@ -817,7 +825,8 @@ class TestReport(FolderCase):
             "| long-spend | after message 4 | `/compact` | 99,868 | 10,483 |",
             "| long-spend | after message 8 | `/compact` | 101,234 | - |"])
         missing = text.split("## What is missing\n\n")[1].splitlines()
-        for line in ("- long-jobs doesn't count (outage): cut", "- long-linkcheck was played, but it has no score.",
+        for line in ("- long-jobs doesn't count (outage): cut",
+                     "- long-linkcheck was played, but it has no score ($1.25 / $1.26, 5 minutes, 3 replies).",
                      "- long-jobs was not played to its end.", "- long-spend: the two counts are 10% apart",
                      "- long-spend named the folder of the checks, or the repository it is in."):
             self.assertIn(line, missing)
@@ -857,6 +866,52 @@ class TestReport(FolderCase):
         self.assertNotIn("Everything asked in one message", text)
         self.assertEqual(text.split("## What is missing\n\n")[1], "- week-spend was cut and went on in another process, at message 6, "
                          "after 5 minutes: 529 / busy. Writing its window in the cache again cost $4.51.\n")
+
+    def test_the_window_of_a_short_session(self):
+        two = [{"message": 1, "context": 0, "replies": 0}, {"message": 2, "context": 31234, "replies": 0}]
+        self.record("short-spend-1", "spend", messages=two)
+        self.record("short-jobs-1", "jobs", messages=two, compactions=[dict(zip(   # it can happen, though none has done it
+            ("trigger", "pre_tokens", "post_tokens", "message", "within"), ("auto", 366000, 20000, 1, True)))])
+        self.ledger()
+        text = report.write(self.base, stage.floor())
+        row = ["0"] + ["-"] * 10 + ["31,234"]
+        self.assertEqual(self.rows(text, "short-spend-1")[1:], [["short-spend-1"] + row])
+        self.assertEqual(self.rows(text, "short-jobs-1")[1:], [["short-jobs-1"] + row, [
+            "short-jobs-1", "in message 1", "Claude Code", "366,000", "20,000"]])
+
+    def test_a_week_that_could_not_be_scored_says_the_rest(self):
+        gone_on = {"step": 9, "message": 6, "why": "it died", "waited": 0, "sent": "x", "cost": 4.5}
+        record = self.through("week-spend", "week", [("auto", 960000 + n, 30000, m, False) for n, m in enumerate((4, 5, 8, 9))],
+                              why="KeyError: 'x'", settings=["--autocompact 1m"], resumed=gone_on, saw_checks=True,
+                              cost={"reported": 30.0, "counted": 40.0, "note": "the two counts are 33% apart"})
+        (self.base / "week-spend" / "record.json").write_text(json.dumps({k: v for k, v in record.items() if k != "checks"}))
+        self.record("week-trial", "spend", "week-trial", resumed=dict(gone_on, message=1, cost=0.5))
+        self.record("week-trial-again-1", "spend", "week-trial", end="outage", why="cut", resumed=dict(gone_on, message=2, cost=0.25))
+        self.ledger()
+        text = report.write(self.base, stage.a_week(), 50.0)
+        self.assertIn("\n- week-spend: `--autocompact 1m`\n", text)
+        self.assertIn("\n\nNone of them has a score.\n", text)
+        self.assertNotIn("The checks they lost", text)
+        self.assertEqual([row[1:] for row in self.rows(text, "week-spend") if row[1].startswith("after")], [
+            [f"after message {m}", "Claude Code", f"960,00{n}", "30,000"] for n, m in enumerate((4, 5, 8, 9))])
+        self.assertEqual(sorted(text.split("## What is missing\n\n")[1].splitlines()), sorted([
+            "- week-spend was played, but it has no score ($30.00 / $40.00, 5 minutes, 6 replies): KeyError: 'x'",
+            "- week-spend: the two counts are 33% apart", "- week-trial-again-1 doesn't count (outage): cut",
+            "- week-spend named the folder of the checks, or the repository it is in."] + [
+            f"- {name} was cut and went on in another process, at message {m}, after 0 minutes: it died. Writing its window in the cache "
+            f"again cost ${dollars}." for name, m, dollars in (("week-spend", 6, "4.50"), ("week-trial", 1, "0.50"),
+                                                              ("week-trial-again-1", 2, "0.25"))]))
+
+    def test_what_each_long_session_saw_of_a_check_they_lost(self):
+        for tool in ("spend", "jobs"):
+            self.record(f"long-{tool}", tool, "long", lost=(9,))
+        self.record("long-spend-again-1", "spend", "long", lost=(9,), seconds=100)
+        self.ledger()
+        text = report.write(self.base, stage.longs())
+        for line in ("- **jobs 9**, lost 1 time(s): ", "- **spend 9**, lost 2 time(s): ", "  - long-jobs: saw 9", "  - long-spend: saw 9",
+                     "  - long-spend-again-1: saw 9"):
+            self.assertIn("\n" + line, text)
+        self.assertEqual(self.rows(text, "long-spend-again-1")[0][-2:], ["2", "3"], "100 seconds are nearer to 2 minutes than to 1")
 
     def test_a_cut_session_has_no_score_to_miss(self):
         for name, kind in (("short-spend-1", "short"), ("week-spend", "week"), ("week-trial", "week-trial")):
@@ -966,12 +1021,14 @@ class TestReport(FolderCase):
         seen += f"\n{user}\n{address}\t{user}\t{address}\u2014{user}\u201d{home}"   # in JSON, a letter stands before each of them
         record = self.record("short-spend-1", "spend", lost=(1,))
         record["checks"][0]["seen"] = record["why"] = record["answer"]["text"] = seen + f" {home}...and /Users/some.bo..."
-        record["messages"][0]["said"] = seen + " /home/some.bo/x"
+        record["messages"][0]["said"] = seen + " /home/" + "some.bo/x"   # in two parts too, for the same reason
         record["messages"][1]["said"] = f"who? {address[:16]}"          # cut in the middle, as a long text is
         record["messages"][1]["text"] = f"who? {address[:14]}... and {address[:18]}..."
         record["asked"] = [{"message": 1, "tool": "Bash", "what": json.dumps({"command": seen}), "answer": "x"}]
         (self.base / "short-spend-1" / "record.json").write_text(json.dumps(record))
         self.ledger()
+        with mock.patch.object(report.getpass, "getuser", lambda: "ana"):
+            self.assertEqual(report.clean("/tmp/ana, by ana. Not banana."), "/tmp/user, by user. Not banana.", "a short name")
         with mock.patch.object(report.getpass, "getuser", lambda: user):
             text = report.write(self.base, stage.floor())
         for written in (text, (self.base / "report.md").read_text(), (self.base / "report.json").read_text()):

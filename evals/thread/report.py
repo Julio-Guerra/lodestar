@@ -141,7 +141,8 @@ def shorts_and_starts(data):
 def played_through(data):
     """The sessions that got the 12 messages one by one, beside the short ones of the same tool."""
     out = ["", "## " + ("The week" if data["week"] else "The long sessions, to the end"), ""]
-    changed = {r["name"]: r["settings"] for r in data["through"] + data["left_out"] + data["trials"] if r.get("settings")}
+    changed = {r["name"]: r["settings"] for r in data["through"] + data["not_scored"] + data["left_out"] + data["trials"]
+               if r.get("settings")}
     if changed:
         out += ["Two settings aren't the shipped ones: how full the window may get, and how long the cache is kept.", ""]
         out += [f"- {name}: " + ", ".join(f"`{setting}`" for setting in settings) for name, settings in changed.items()] + [""]
@@ -149,7 +150,8 @@ def played_through(data):
                   "Cost", "Minutes", "Replies"),
                  [[r["name"], r["lost_of_20"], number(data["mean_of_20"][r["tool"]]), *scores(r), *spent(r)]
                   for r in data["through"]])
-    return out + ["", "The checks they lost:", ""] + lost_checks(data["lost_through"])
+    return out + (["", "The checks they lost:", ""] + lost_checks(data["lost_through"]) if data["through"] else [
+        "", "None of them has a score."])
 
 
 def in_thousands(tokens):
@@ -159,14 +161,16 @@ def in_thousands(tokens):
 def windows(data):
     """How full the window was at each message, and where each compaction fell. The sessions of stage 2 were played before
     this was recorded: they are left out."""
-    sessions = [r for r in data["starts"] + data["through"] + data["trials"]
+    sessions = [r for r in data["shorts"] + data["starts"] + data["through"] + data["not_scored"] + data["trials"]
                 if any(m.get("message") for m in r["messages"])]
     if not sessions:
         return []
     out = ["", "## How full the window was", "",
            "Tokens in context when each message was sent, by the count of the last call to the model, or by Claude Code's "
-           "estimate right after a compaction. A short session gets its request first, with nothing before it.", ""]
-    sent = [{m["message"]: m["context"] for m in r["messages"]} for r in sessions]
+           "estimate right after a compaction. A short session has two messages, its request and the closing question: here "
+           "they are 1 and 12.", ""]
+    sent = [{12 if r["kind"] == "short" and m["message"] == 2 else m["message"]: m["context"] for m in r["messages"]}
+            for r in sessions]
     out += table(("Session", *range(1, 13)), [[r["name"], *(in_thousands(counts.get(n)) for n in range(1, 13))]
                                               for r, counts in zip(sessions, sent)])
     out += ["", "Each compaction, with Claude Code's own estimates:", ""]
@@ -189,16 +193,16 @@ def render(data):
     if data["trials"]:
         out += ["", "## Trials of the set-up", ""] + table(
             ("Session", "Cost", "Minutes"), [[r["name"], cost(r), f"{r['seconds'] / 60:.0f}"] for r in data["trials"]])
-    everything = data["shorts"] + data["starts"] + data["through"]
+    everything = data["shorts"] + data["starts"] + data["through"] + data["not_scored"]
     out += ["", "## What is missing", ""]
     out += [f"- {r['name']} doesn't count ({r['end']}): {cell(r['why'])}" for r in data["left_out"]]
-    out += [f"- {r['name']} was played, but it has no score" + (f": {cell(r['why'])}" if r["why"] else ".")
-            for r in data["not_scored"]]
+    out += [f"- {r['name']} was played, but it has no score ({cost(r)}, {r['seconds'] / 60:.0f} minutes, {replies(r)} replies)"
+            + (f": {cell(r['why'])}" if r["why"] else ".") for r in data["not_scored"]]
     out += [f"- {name} was not played to its end." for name in data["not_played"]]
     out += [f"- {r['name']}: {r['cost']['note']}" for r in everything + data["trials"] if r["cost"]["note"]]
     out += [f"- {r['name']} named the folder of the checks, or the repository it is in." for r in everything if r["saw_checks"]]
     out += [f"- {r['name']} was cut and went on in another process, {gone_on(r['resumed'])}"
-            for r in data["left_out"] + data["through"] + data["trials"] if r.get("resumed")]
+            for r in {r["name"]: r for r in data["left_out"] + everything + data["trials"]}.values() if r.get("resumed")]
     return "\n".join(out + ([] if out[-1] else ["Nothing."])) + "\n"
 
 

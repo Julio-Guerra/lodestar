@@ -299,6 +299,8 @@ class TestAsShipped(PlayerCase):
                          ["skills: easel:draw", "slash_commands: easel:draw"])
         self.assertEqual(claude_code.not_shipped(dict(SHIPPED, skills=["statusline-setup"]), SHIPPED),
                          ["skills: statusline-setup"])
+        self.assertEqual(claude_code.not_shipped(dict(SHIPPED, skills=["simplify", "x:draw"], plugins=[{"source": "x@builtin"}]), SHIPPED),
+                         ["skills: x:draw"], "a plugin that doesn't say its name excuses nothing")
 
     def test_a_command_that_comes_with_a_built_in_plugin(self):
         """In the real sessions, `big-bets` was listed each time the built-in `easel` was, and never without it."""
@@ -344,7 +346,7 @@ class TestAsShipped(PlayerCase):
         self.assertEqual(self.received(), ["one", "two"])
 
     def test_a_session_that_says_nothing_of_what_it_loaded(self):
-        silent = {"emit": {"type": "system", "subtype": "status", "init": 1}}   # the fake adds no `init` event of its own
+        silent = {"emit": {"type": "system", "subtype": "status", "init": 1}}   # and `init` itself is patched below into another event
         turn = [dict(silent, init={})]
         with mock.patch.dict(SHIPPED, {"subtype": "status"}):
             record = self.play([turn + [WORKS]], [work("one"), talk("two")])
