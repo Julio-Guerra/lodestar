@@ -10,6 +10,8 @@ from evals.thread import claude_code
 from evals.thread.stage import CAP, SESSIONS, ledger_of
 
 BAR = 1.0      # stage 2 goes on when at most this many of the 20 checks fail, on average
+HOMES = re.compile(r"/(?:Users|home)/[^\s/\"'`\\]+")          # anybody's, even cut short: "/Users/some..."
+ESCAPED = r"(?<=\\[nrt])|(?<=\\u[0-9a-fA-F]{4})"             # what Claude asked is kept as JSON: a line break is "\n" there
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 
 
@@ -26,9 +28,11 @@ def clean(text):
     """The text without home path, temp folder, email address or user name."""
     text = _scrub()(text)
     text = text.replace(re.sub(r"[^A-Za-z0-9]", "-", str(Path.home())), "-home")   # as in a transcript's folder name
+    text = HOMES.sub("~", text)
     text = EMAIL.sub(lambda m: m.group() if m.group().endswith("@example.com") else "someone@example.com", text)
     user = getpass.getuser()
-    return re.sub(r"(?<![A-Za-z0-9])" + re.escape(user) + r"(?![A-Za-z0-9])", "user", text) if len(user) > 2 else text
+    name = f"(?:(?<![A-Za-z0-9])|{ESCAPED}){re.escape(user)}(?![A-Za-z0-9])"
+    return re.sub(name, "user", text) if len(user) > 2 else text
 
 
 def cleaned(value):

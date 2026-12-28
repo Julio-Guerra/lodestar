@@ -213,7 +213,7 @@ class Player:
             self.process = Process(claude_code.command(self.program, self.model), project, self.env, self.folder)
             for number, step in enumerate(self.steps, 1):
                 self._step(number, step, project)
-            record["end"] = "played"
+            record.update(end="played", plan_limit=self.plan_limit)   # with extra usage, a session goes on past it
         except Cut as cut:
             record.update(end=cut.end, why=cut.why, plan_limit=cut.plan_limit or self.plan_limit)
         finally:
@@ -277,6 +277,8 @@ class Player:
                 self.record["compactions"].append({k: meta.get(k) for k in ("trigger", "pre_tokens", "post_tokens")})
             elif str(kind).startswith("hook_"):
                 raise Cut("not as shipped", f"a hook ran: {event.get('hook_name') or event.get('hook_event')}")
+        if not self.record["session_id"]:
+            raise Cut("not as shipped", "Claude Code doesn't say what it loaded")
         if self._shown():
             raise Cut("not as shipped", self._shown())
         return events

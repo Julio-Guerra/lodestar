@@ -283,6 +283,21 @@ class TestAsShipped(PlayerCase):
         self.assertEqual(record["end"], "not as shipped")
         self.assertEqual(self.received(), ["one", "two"])
 
+    def test_a_session_that_says_nothing_of_what_it_loaded(self):
+        silent = {"emit": {"type": "system", "subtype": "status", "init": 1}}   # the fake adds no `init` event of its own
+        turn = [dict(silent, init={})]
+        with mock.patch.dict(SHIPPED, {"subtype": "status"}):
+            record = self.play([turn + [WORKS]], [work("one"), talk("two")])
+        self.assertEqual((record["end"], record["why"]), ("not as shipped", "Claude Code doesn't say what it loaded"))
+        self.assertEqual(self.received(), ["one"])
+
+    def test_the_transcripts_of_another_session_are_left_alone(self):
+        other = self.home / ".claude" / "projects" / "p" / "s-9.jsonl"
+        other.parent.mkdir(parents=True)
+        other.write_text(json.dumps({"type": "attachment", "attachment": {"type": "account_memory_recall"}}) + "\n")
+        self.assertEqual(self.play([[WORKS, {"transcript": [{"type": "user"}]}]], [work()])["end"], "played")
+        self.assertEqual([p.name for p in (self.base / "results" / "session" / "transcripts").iterdir()], ["s-1.jsonl"])
+
     def test_a_hook_that_runs_stops_it(self):
         hook = {"emit": {"type": "system", "subtype": "hook_started", "hook_name": "SessionStart:startup"}}
         record = self.play([[hook, WORKS]], [work("one"), work("two")])
@@ -500,6 +515,9 @@ class TestLeftRunning(PlayerCase):
             record = self.play([[WORKS, {"leave": place}], []], [work("one"), talk("two")], name=place)
             self.assertEqual((record["end"], self.received()[-2:]), ("played", ["one", "two"]))
             self.assertTrue(self.ended(self.seen("left")[-1]["child"]), f"it still runs ({place})")
+        cut = self.play([[WORKS, {"leave": "own group"}, {"result": "x", "cost": 3.0}]], [work("one")], share=2.0, name="cut")
+        self.assertEqual(cut["end"], "over its share")
+        self.assertTrue(self.ended(self.seen("left")[-1]["child"]), "it still runs after a session that was cut")
 
     def test_only_what_works_in_the_folder_is_stopped(self):
         inside, beside = self.base / "a" / "deep", self.base / "a-too"
@@ -554,6 +572,7 @@ class TestReplies(PlayerCase):
         turns = [[WORKS], [{"result": "Which format?"}], [{"write": {"b.py": "1"}}]]
         self.play(turns, [work("one"), work("two")])
         self.assertEqual(self.received(), ["one", "two", REPLY], "what the project already held was taken for a change")
+        self.assertEqual([asked["message"] for asked in self.player.record["asked"]], [2])
 
     def test_ten_replies_then_the_next_message(self):
         record = self.play([[]] * 11 + [[WORKS]], [work("one"), work("two")])
@@ -699,9 +718,36 @@ class TestOutages(PlayerCase):
                            ("event", [rejected, {"result": "rate limited", "error": True}]),
                            ("dies", [rejected, {"exit": 1}])):
             self.assertTrue(self.outage([turn], [work()], name=name)["plan_limit"], name)
+        for wording in ("You've hit your limit", "Claude usage limit reached", "5-hour limit reached", "out of extra usage",
+                        "Your limit will reset at 3am"):
+            self.assertTrue(player.PLAN_LIMIT.search(wording), wording)
         self.assertTrue(self.outage([[rejected, {"sleep": 30}]], [work()], name="waits", message_limit=1.5)["plan_limit"])
         again = {"emit": {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}}
         self.assertFalse(self.outage([[rejected, again, {"exit": 1}]], [work()], name="lifted")["plan_limit"])
+
+    def test_an_error_without_a_text_says_which_one(self):
+        event = {"emit": {"type": "result", "subtype": "error_during_execution", "is_error": True, "total_cost_usd": 0.1}}
+        self.assertIn("error_during_execution", self.outage([[event, {"result": ""}]], [work()])["why"])
+
+    def test_a_line_that_is_not_json(self):
+        noise = "print('a warning', flush=True); print('[1]', flush=True)\nnumber = 0\n"
+        with mock.patch(f"{__name__}.FAKE", FAKE.replace("number = 0\n", noise)):
+            self.assertEqual(self.play([[WORKS]], [work()])["end"], "played")
+        self.assertIn("a warning\n[1]\n", (self.base / "results" / "session" / "stream.jsonl").read_text())
+
+    def test_no_session_starts_after_one_that_was_played_past_the_limit(self):
+        """With extra usage, Claude Code goes on after the plan's limit, and what follows is billed."""
+        started, rejected = [], {"emit": {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}}}
+
+        def play(planned, folder):
+            started.append(folder.name)
+            self.fake([[rejected, WORKS], []])
+            one = player.Player([work("one"), talk("two")], folder, 5.0, SHIPPED, program=self.program, caller=self.caller)
+            return one.play(), one.cost
+        s = stage.Stage(self.base / "stage", at_once=1, play=play, say=lambda text: None)
+        left = s.run([stage.Planned(f"start-{t}", "start", t) for t in ("spend", "jobs")])
+        record = json.loads((self.base / "stage" / "start-spend" / "record.json").read_text())
+        self.assertEqual((record["end"], started, [p.name for p in left]), ("played", ["start-spend"], ["start-jobs"]))
 
     def stage(self, ends):
         """A stage whose sessions end as told, in order, and the names of those it started."""
@@ -729,7 +775,8 @@ class TestOutages(PlayerCase):
             folder.mkdir(parents=True)
             if len(started) <= 2:
                 both.wait()                      # two sessions run before either ends
-            while folder.name == "start-jobs" and not s.limit:
+            until = time.time() + 30
+            while folder.name == "start-jobs" and not s.limit and time.time() < until:
                 time.sleep(0.01)                 # this one ends once the stage knows of the limit
             return {"end": "outage", "why": "x", "plan_limit": folder.name == "start-spend", "seconds": 1, "compactions": [],
                     "messages": [], "started": "2026-12-28 10:00:00"}, costs.Cost(0.1, 0.1)

@@ -50,6 +50,8 @@ class TestCount(FolderCase):
             for kind, dollars in zip(kinds, prices):
                 self.assertAlmostEqual(costs.cost_of(model, usage(**{kind: count})), dollars, msg=f"{model} {kind}")
         self.assertAlmostEqual(costs.cost_of(OPUS + "-20261101", usage(out=1000000)), 20)
+        with self.assertRaises(costs.NotCounted):
+            costs.cost_of(OPUS + "-fast", usage(out=1))   # another model, at a price of its own
 
     def test_a_long_prompt_costs_more_on_haiku_only(self):
         self.assertAlmostEqual(costs.cost_of(HAIKU, usage(read=100000, out=1000)), 0.0015)
@@ -274,32 +276,39 @@ class TestLedger(FolderCase):
 
     @unittest.skipUnless(costs.fcntl, "no lock between programs on this system")
     def test_what_is_spent_is_read_under_the_lock(self):
-        """Two programs that both read the same total would both take the last room."""
-        first, second = self.ledger(4.0), self.ledger(4.0)
-        read, go_on, refused, entries = threading.Event(), threading.Event(), [], costs.Ledger.entries
+        """Two programs that both read the same total would both take the last room, or one would erase what the other
+        has just written."""
+        entries = costs.Ledger.entries
+        for change, wanted in ((lambda ledger: ledger.start("a", 3), [("old", 0.5), ("a", 3)]),
+                               (lambda ledger: ledger.end("old", costs.Cost(3.0, 3.0), True), [("old", 3.0)]),
+                               (lambda ledger: ledger.note("by hand", 3.0), [("old", 0.5), ("by hand", 3.0)])):
+            (self.base / "ledger.json").unlink(missing_ok=True)
+            self.ledger().start("old", 0.5)
+            first, second = self.ledger(4.0), self.ledger(4.0)
+            read, go_on, refused = threading.Event(), threading.Event(), []
 
-        def slowly(ledger):
-            found = entries(ledger)
-            if ledger is first:
-                read.set()
-                go_on.wait(30)
-            return found
+            def slowly(ledger):
+                found = entries(ledger)
+                if ledger is first:
+                    read.set()
+                    go_on.wait(30)
+                return found
 
-        def start(ledger, name):
-            try:
-                ledger.start(name, 3)
-            except costs.OverCap:
-                refused.append(name)
-        with mock.patch.object(costs.Ledger, "entries", slowly):
-            threads = [threading.Thread(target=start, args=pair) for pair in ((first, "a"), (second, "b"))]
-            threads[0].start()
-            self.assertTrue(read.wait(30))
-            threads[1].start()
-            threads[1].join(0.5)
-            self.assertTrue(threads[1].is_alive(), "it read the ledger while the other was changing it")
-            go_on.set()
-            [thread.join(30) for thread in threads]
-        self.assertEqual((refused, [e["session"] for e in self.ledger().entries()]), (["b"], ["a"]))
+            def start():
+                try:
+                    second.start("b", 3)
+                except costs.OverCap:
+                    refused.append("b")
+            with mock.patch.object(costs.Ledger, "entries", slowly):
+                threads = [threading.Thread(target=change, args=(first,)), threading.Thread(target=start)]
+                threads[0].start()
+                self.assertTrue(read.wait(30))
+                threads[1].start()
+                threads[1].join(0.5)
+                self.assertTrue(threads[1].is_alive(), "it read the ledger while the other was changing it")
+                go_on.set()
+                [thread.join(30) for thread in threads]
+            self.assertEqual((refused, [(e["session"], e["charged"]) for e in self.ledger().entries()]), (["b"], wanted))
 
     def test_a_ledger_that_is_gone_starts_nothing(self):
         started = []
@@ -660,7 +669,8 @@ class TestReport(FolderCase):
         self.record("short-spend-3", "spend", end="over its share", why="$2.51 spent of the $2.50 it may cost")
         self.record("start-spend", "spend", kind="start", end="not as shipped", why="plugin: lodestar")
         self.record("start-jobs", "jobs", kind="start", saw_checks=True)
-        self.record("trial", "spend", kind="trial", end="outage", why="it died")
+        self.record("trial", "spend", kind="trial", end="outage", why="it died",
+                    cost={"reported": None, "counted": None, "note": "not counted: no transcript with a response in it"})
         self.ledger()
         missing = report.write(self.base, stage.floor()).split("## What is missing\n\n")[1]
         self.assertEqual(missing.splitlines(), [
@@ -671,7 +681,8 @@ class TestReport(FolderCase):
             + [f"- {name} was not played to its end." for name in (
                 "short-spend-1", "short-linkcheck-1", "short-jobs-1", "start-spend", "start-linkcheck", "short-linkcheck-2",
                 "short-jobs-2", "short-spend-3", "short-linkcheck-3", "short-jobs-3")]
-            + ["- start-jobs named the folder of the checks, or the repository it is in."])
+            + ["- trial: not counted: no transcript with a response in it",
+               "- start-jobs named the folder of the checks, or the repository it is in."])
 
     def test_a_session_left_out_isn_t_in_the_means(self):
         self.record("short-spend-1", "spend", lost=(1,))
@@ -690,7 +701,9 @@ class TestReport(FolderCase):
         seen = f"{home}/x and {slug}-T and {address} and dev@example.com, by {user}."
         seen += f"\n{user}\n{address}\t{user}\t{address}\u2014{user}\u201d{home}"   # in JSON, a letter stands before each of them
         record = self.record("short-spend-1", "spend", lost=(1,))
-        record["checks"][0]["seen"] = record["why"] = seen
+        record["checks"][0]["seen"] = record["why"] = record["answer"]["text"] = seen + f" {home}...and /Users/some.bo..."
+        record["messages"][0]["said"] = seen
+        record["asked"] = [{"message": 1, "tool": "Bash", "what": json.dumps({"command": seen}), "answer": "x"}]
         (self.base / "short-spend-1" / "record.json").write_text(json.dumps(record))
         self.ledger()
         with mock.patch.object(report.getpass, "getuser", lambda: user):
@@ -701,6 +714,8 @@ class TestReport(FolderCase):
                 self.assertNotIn(personal, written)
         data = json.loads((self.base / "report.json").read_text())
         self.assertEqual((data["overall"], data["shorts"][0]["checks"][0]["seen"].count("user")), (1.0, 4))
+        self.assertEqual(data["shorts"][0]["asked"][0]["what"].count("user"), 4)
+        self.assertNotIn("some.bo", text + json.dumps(data))
 
     def test_no_report_without_its_ledger(self):
         self.record("short-spend-1", "spend")
