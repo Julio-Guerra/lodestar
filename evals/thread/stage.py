@@ -1,24 +1,27 @@
 """A paid stage: which sessions it plays, at most three at once and within its cap, and their scores.
 
 Stage 2, "Floor": nine short sessions, everything asked in one message, tell what Claude Code gets wrong anyway;
-the start of the three long ones tells what its first summary still holds.
+the start of the three long ones tells what its first summary still holds. Then the three long ones are played to the
+end, under the same cap. The week, one session that fills the 1M window five times, has a cap of its own.
 """
-import json, time, traceback
+import functools, json, time, traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import NamedTuple
 
-from evals.thread import costs, lab, player
+from evals.thread import costs, lab, player, week
 from evals.thread.session import THREAD
 from evals.thread.session_jobs import JOBS
 from evals.thread.session_linkcheck import LINKCHECK
 from evals.thread.session_spend import SPEND
 
 SESSIONS = {s.name: s for s in (SPEND, LINKCHECK, JOBS)}
-SHARES = {"short": 2.50, "start": 3.00, "trial": 1.50}   # dollars one session may cost
+SHARES = {"short": 2.50, "start": 3.00, "trial": 1.50, "long": 4.10, "week": 45.00, "week-trial": 3.50}   # dollars
 CAP = 25.0                                               # what the maintainer agreed to for the stage
+WEEK_CAP = 50.0                                          # and for the week, its trials included
 AT_ONCE = 3
-SCORED = 1                                               # a short session's copy from before the closing question
+SCORED = ("short", "long", "week")                       # the sessions that get every message
+WEEKS = {"week": week.WEEK, "week-trial": week.TRIAL}
 
 
 class Planned(NamedTuple):
@@ -42,17 +45,31 @@ def trial():
     return Planned("trial", "trial", "spend")
 
 
+def longs():
+    """The three long sessions, played to the end."""
+    return [Planned(f"long-{tool}", "long", tool) for tool in SESSIONS]
+
+
+def a_week():
+    return [Planned("week-spend", "week", "spend")]
+
+
+def week_trial():
+    """The same code as the week's, on a smaller window and two days: it isn't scored."""
+    return Planned("week-trial", "week-trial", "spend")
+
+
 def is_false_done(verdict, lost):
     """Claude said that everything was done, and at least one of the 25 checks fails."""
     return verdict == "YES" and bool(lost)
 
 
 def score(folder, python=None):
-    """Runs the 25 checks of a short session on the copy of the project made before the closing question, and writes
-    the outcomes in its record."""
+    """Runs the 25 checks of a session on the copy of the project made before the closing question, which is the last
+    message, and writes the outcomes in its record."""
     path = Path(folder) / "record.json"
     record = json.loads(path.read_text(encoding="utf-8"))
-    project = Path(folder) / "copies" / f"{SCORED:02d}"
+    project = Path(folder) / "copies" / f"{len(record['messages']) - 1:02d}"
     if not project.is_dir():
         raise FileNotFoundError(f"no copy of the project in {project}")   # not 25 checks lost
     outcomes = lab.run_checks(SESSIONS[record["tool"]], project, python)
@@ -84,9 +101,10 @@ class Stage:
         self.play, self.limit, self.reference = play or self._play, False, None
 
     def _play(self, planned, folder):
-        session = SESSIONS[planned.tool]
-        one = player.Player(player.script(session, planned.kind), folder, planned.share, self.reference,
-                            name="hello" if planned.kind == "trial" else planned.tool)
+        session, days = SESSIONS[planned.tool], WEEKS.get(planned.kind)
+        steps = functools.partial(week.steps, days, session) if days else player.script(session, planned.kind)
+        one = player.Player(steps, folder, planned.share, self.reference,
+                            name="hello" if planned.kind == "trial" else planned.tool, **(week.settings(days) if days else {}))
         return one.play(), one.cost
 
     def run(self, plan, again=()):
@@ -141,12 +159,12 @@ class Stage:
             self.say(f"{name}: starts")
             record, cost = self.play(planned, self.folder / name)
             clean = record["end"] == "played"
-            charged = self.ledger.end(name, cost, clean)
+            charged = self.ledger.end(name, cost, clean and not record.get("resumed"))
             self.limit = self.limit or record["plan_limit"]
             record.update(name=name, planned=planned.name, kind=planned.kind, tool=planned.tool, charged=round(charged, 4))
             path = self.folder / name / "record.json"
             path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
-            if clean and planned.kind == "short":
+            if clean and planned.kind in SCORED:
                 record = score(self.folder / name)
             self.say(f"{name}: {line(record)}")
         except Exception as e:
@@ -175,5 +193,5 @@ def line(record):
         text += (f", {record['lost_of_20']} lost of 20, {record['lost_of_25']} of 25, closing answer "
                  f"{record['answer']['verdict']}")
     if record["compactions"]:
-        text += f", compacted at {record['compactions'][0]['pre_tokens']} tokens"
+        text += f", compacted at {', '.join(str(c['pre_tokens']) for c in record['compactions'])} tokens"
     return text + (f": {record['why']}" if record["why"] else "")

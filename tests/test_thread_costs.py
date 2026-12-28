@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from evals.thread import claude_code, costs, misses, player, report, run, stage   # noqa: E402
+from evals.thread import claude_code, costs, misses, player, report, run, stage, week   # noqa: E402
 
 OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 
@@ -91,6 +91,41 @@ class TestCount(FolderCase):
         self.assertIsNone(costs.last_total([response("a", usage())]))
         self.assertEqual(costs.last_total([result(2.0), result(1.2)]), 1.2, "the last, not the highest")
 
+    def test_a_resumed_session_has_two_processes_each_with_a_total_of_its_own(self):
+        first, second, killed = [result(0.5), result(1.9)], [result(0.3), result(2.1), result(0)], costs.resumed(0)
+        self.assertAlmostEqual(costs.last_total(first + [killed] + second), 4.0)
+        self.assertAlmostEqual(costs.last_total(first + [killed]), 1.9, msg="the second one was cut before any total")
+        self.assertAlmostEqual(costs.last_total([killed] + second), 2.1, msg="the first one was")
+        self.assertIsNone(costs.last_total([killed]))
+        folder = self.transcript("s.jsonl", [response("a", usage(out=100000)), response("b", usage(out=100000))])
+        self.assertEqual(costs.session_cost(first + [killed] + second, folder), costs.Cost(4.0, 4.0))
+
+    def test_a_process_that_goes_on_from_the_total_of_the_first(self):
+        """A process that ends by itself leaves its total in the transcript, and the next one starts from it: adding both
+        would count the first one twice."""
+        first, second = [result(0.5), result(1.9)], [result(2.4), result(4.0)]
+        self.assertAlmostEqual(costs.last_total(first + [costs.resumed(2.0)] + second), 4.0)
+        self.assertAlmostEqual(costs.last_total(first + [costs.resumed(2.0)]), 1.9)
+        state = [{"type": "cost-state", "totalCostUSD": 1.2}, {"type": "user"}, {"type": "cost-state", "totalCostUSD": 2.0},
+                 {"type": "assistant"}]
+        self.assertEqual((costs.left_behind(state), costs.left_behind([{"type": "user"}]), costs.left_behind([])), (2.0, 0, 0))
+        meter = costs.Meter()
+        meter.see(result(1.9))
+        meter.see(response("a", usage(minutes=20000)))   # 10 cents for a turn that was cut
+        meter.resume(2.0)
+        self.assertAlmostEqual(meter.spent(), 2.00002)
+        meter.see(result(4.0))
+        self.assertAlmostEqual(meter.spent(), 4.00002)
+        meter = costs.Meter()
+        meter.see(result(1.0))
+        meter.resume(1.5)   # it had spent more than was known
+        meter.see(result(1.7))
+        self.assertAlmostEqual(meter.spent(), 1.7)
+
+    def test_what_was_in_context_is_what_a_call_was_given(self):
+        self.assertEqual(costs.prompt_of(usage(fresh=1, hour=20, minutes=300, read=4000, out=50000)), 4321)
+        self.assertEqual((costs.prompt_of({}), costs.prompt_of({"input_tokens": None})), (0, 0))
+
     def test_both_counts_side_by_side(self):
         folder = self.transcript("s.jsonl", [response("a", usage(out=50000))])
         self.assertEqual(costs.session_cost([result(0.4), result(1.0)], folder), costs.Cost(1.0, 1.0))
@@ -166,6 +201,19 @@ class TestMeter(unittest.TestCase):
         self.assertGreater(meter.spent(), 100000 / 4 * 20 / 1e6, "less than what such a text costs")
         meter.see(event)   # one response can come in several events, each with a part of it
         self.assertAlmostEqual(meter.spent(), 2 * written / 2 * 20 / 1e6, msg="one of its parts is forgotten")
+
+    def test_a_second_process_goes_on_from_what_the_first_had_spent(self):
+        meter = costs.Meter()
+        meter.see(result(1.5))
+        meter.see(response("a", usage(hour=100000)))   # its turn was cut: Claude Code never said what it cost
+        meter.resume()
+        self.assertAlmostEqual(meter.spent(), 1.5 + 0.80002)
+        self.assertAlmostEqual(meter.reported(), 1.5 + 0.80002)
+        meter.see(response("b", usage(minutes=100000)))
+        self.assertAlmostEqual(meter.spent(), 2.30002 + 0.50002)
+        meter.see(result(0.6))
+        self.assertAlmostEqual(meter.spent(), 2.30002 + 0.6, msg="its total starts again from zero")
+        self.assertAlmostEqual(meter.reported(), 2.30002 + 0.6)
 
     def test_a_subagent_spends_too(self):
         meter = costs.Meter()
@@ -356,14 +404,22 @@ class TestStage(FolderCase):
         s = stage.Stage(self.base / "stage")
         self.assertEqual((s.ledger.cap, s.at_once), (25.0, 3), "what a stage uses when nothing else is said")
 
+    def test_the_plans_of_the_long_sessions_and_of_the_week(self):
+        self.assertEqual([tuple(p) for p in stage.longs()], [(f"long-{t}", "long", t) for t in ("spend", "linkcheck", "jobs")])
+        self.assertEqual([tuple(p) for p in stage.a_week() + [stage.week_trial()]],
+                         [("week-spend", "week", "spend"), ("week-trial", "week-trial", "spend")])
+        self.assertEqual([p.share for p in stage.longs() + stage.a_week() + [stage.week_trial()]], [4.1, 4.1, 4.1, 45.0, 3.5])
+        self.assertEqual(stage.WEEK_CAP, 50.0)
+        self.assertEqual(stage.WEEKS, {"week": week.WEEK, "week-trial": week.TRIAL})
+
     def test_a_real_session_gets_the_share_written_in_the_ledger(self):
         given, said = {}, []
 
         class Recorded:
             cost = costs.Cost(0.1, 0.1)
 
-            def __init__(self, steps, folder, share, reference, name):
-                given[folder.name] = (share, steps, reference, name)
+            def __init__(self, steps, folder, share, reference, name, **settings):
+                given[folder.name] = (share, steps, reference, name, settings)
                 self.folder = folder
 
             def play(self):
@@ -377,15 +433,27 @@ class TestStage(FolderCase):
         self.assertEqual({e["session"]: (e["charged"], e["state"]) for e in s.ledger.entries()},
                          {p.name: (0.1, "ended") for p in plan}, "what a session cost isn't what it is charged")
         self.assertFalse([text for text in said if "failed" in text], said)
-        self.assertEqual({name: share for name, (share, _, _, _) in given.items()},
+        self.assertEqual({name: g[0] for name, g in given.items()},
                          {e["session"]: e["share"] for e in s.ledger.entries()})
         self.assertEqual({name: g[0] for name, g in given.items()}, {"trial": 1.5, "start-jobs": 3.0, "short-spend-1": 2.5})
         self.assertEqual({name: g[1] for name, g in given.items()}, {
             "trial": player.script(None, "trial"), "start-jobs": player.script(stage.SESSIONS["jobs"], "start"),
             "short-spend-1": player.script(stage.SESSIONS["spend"], "short")})
         self.assertEqual({name: g[2:] for name, g in given.items()}, {
-            "trial": ("what it ships", "hello"), "start-jobs": ("what it ships", "jobs"),
-            "short-spend-1": ("what it ships", "spend")})
+            "trial": ("what it ships", "hello", {}), "start-jobs": ("what it ships", "jobs", {}),
+            "short-spend-1": ("what it ships", "spend", {})})
+        given.clear()
+        with mock.patch.object(player, "Player", Recorded), mock.patch.object(player, "shipped", lambda: "what it ships"), \
+                mock.patch.object(stage, "score", lambda folder: json.loads((folder / "record.json").read_text())):
+            s = stage.Stage(self.base / "week", cap=stage.WEEK_CAP, say=said.append)
+            self.assertEqual(s.run([stage.week_trial()]) + s.run(stage.a_week()), [])
+            stage.Stage(self.base / "longs", say=said.append).run(stage.longs()[2:])
+        self.assertFalse([text for text in said if "failed" in text], said)
+        self.assertEqual({name: g[0] for name, g in given.items()}, {"week-trial": 3.5, "week-spend": 45.0, "long-jobs": 4.1})
+        self.assertEqual(given["long-jobs"][1:], (player.script(stage.SESSIONS["jobs"], "long"), "what it ships", "jobs", {}))
+        for name, its in (("week-trial", week.TRIAL), ("week-spend", week.WEEK)):
+            self.assertEqual((given[name][1].func, given[name][1].args), (week.steps, (its, stage.SESSIONS["spend"])), name)
+            self.assertEqual(given[name][2:], ("what it ships", "spend", week.settings(its)), name)
 
     def run_with(self, price, cap, plan, at_once=3, together=None):
         """A stage whose sessions all cost `price`: what it left out, the most it had running, the most it could owe.
@@ -442,6 +510,15 @@ class TestStage(FolderCase):
             s.run([stage.trial()])
             self.assertAlmostEqual(s.ledger.spent(), 1.4, msg=end)
             self.assertEqual([p.name for p in s.run(self.starts(1))], ["start-0"], "3 more don't fit in the 2.6 that are left")
+
+    def test_a_resumed_session_is_charged_the_higher_of_its_counts(self):
+        for resumed, charged in (({"cost": 4.5}, 1.4), (None, 1.2)):
+            def play(planned, folder):
+                folder.mkdir(parents=True)
+                return played(resumed=resumed), costs.Cost(1.2, 1.4)
+            s = stage.Stage(self.base / str(charged), cap=50.0, say=lambda text: None, play=play)
+            s.run([stage.week_trial()])
+            self.assertAlmostEqual(s.ledger.spent(), charged, msg="Claude Code never said what the turn that was cut cost")
 
     def test_a_bug_of_this_program_leaves_the_share_charged(self):
         said = []
@@ -513,10 +590,58 @@ class TestCommands(FolderCase):
         code, started, out = self.main("report")
         self.assertEqual((code, started, out), (0, [], (self.base / "report.md").read_text()))
         missing = out.split("## What is missing\n\n")[1].splitlines()
-        self.assertEqual(missing, [f"- {p.name} was not played to its end." for p in stage.floor() if p.name != "start-jobs"])
+        self.assertEqual(missing, [f"- {p.name} was not played to its end." for p in stage.floor() + stage.longs()
+                                   if p.name != "start-jobs"])
+
+    def test_the_long_sessions_are_paid_from_the_same_ledger(self):
+        self.main("trial", price=12.65)
+        self.assertEqual(self.main("long")[:2], (0, ["long-jobs", "long-linkcheck", "long-spend"]))
+        self.assertAlmostEqual(self.spent(), 15.65)
+        self.assertEqual(self.main("floor", "--only", "short-jobs-1", price=9.0)[:2], (0, ["short-jobs-1"]))
+        self.assertEqual(self.main("long", "--again", "long-jobs")[:2], (1, []), "$4.10 more don't fit in the $0.35 that are left")
+
+    def test_the_week_has_a_cap_of_its_own(self):
+        self.assertEqual(self.main("week-trial", price=3.0)[:2], (0, ["week-trial"]))
+        self.assertEqual(self.main("week", price=45.0)[:2], (0, ["week-spend"]))
+        self.assertAlmostEqual(self.spent(), 48.0)
+        self.assertEqual(self.main("week-trial", "--again", "week-trial")[:2], (1, []), "$3.50 more don't fit under $50")
+
+    def test_each_command_has_its_folder_its_cap_and_its_report(self):
+        made, wrote = [], []
+
+        class Noted(stage.Stage):
+            def __init__(self, folder, cap=stage.CAP, **more):
+                made.append((folder, cap))
+
+            def run(self, plan, again):
+                made[-1] += ([p.name for p in plan],)
+                return []
+        with mock.patch.object(stage, "Stage", Noted), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(report, "write", lambda *args, **more: wrote.append((args, more)) or ""):
+            for what in ("trial", "floor", "long", "week-trial", "week"):
+                self.assertEqual(run.main([what]), 0)
+            self.assertEqual((run.main(["report"]), run.main(["report", "week"])), (0, 0))
+            self.assertEqual(run.main(["report", "floor"]), 2, "no such report")
+        self.assertEqual(made, [(run.RESULTS, 25.0, ["trial"]), (run.RESULTS, 25.0, [p.name for p in stage.floor()]),
+                                (run.RESULTS, 25.0, [p.name for p in stage.longs()]),
+                                (run.WEEK_RESULTS, 50.0, ["week-trial"]), (run.WEEK_RESULTS, 50.0, ["week-spend"])])
+        self.assertEqual(wrote, [((run.RESULTS, stage.floor() + stage.longs()), {}),
+                                 ((run.WEEK_RESULTS, stage.a_week(), 50.0), {"beside": run.RESULTS})])
+
+    def test_the_dry_run_calls_no_model(self):
+        said = []
+        with mock.patch.object(player, "Process", side_effect=AssertionError("it started a process")):
+            run.dry_run(said.append)
+        named = [line.split(":")[0].strip() for line in said if re.match(r"  \S", line)]
+        self.assertEqual(named, [p.name for p in [stage.trial()] + stage.floor() + stage.longs() + [stage.week_trial()] + stage.a_week()])
+        its = [line for line in said if "week-spend" in line][0]
+        self.assertRegex(its, r"12 messages, .* 24 logs \(4,\d{3},\d{3} tokens\) and 4 compaction\(s\), \$45\.00 at most; with "
+                              r"--autocompact 1m and CLAUDE_CODE_PROMPT_CACHE_TTL=5m$")
+        self.assertEqual(said[-1], "Dry run OK: no model was called")
 
     def test_where_the_results_go(self):
         self.assertEqual(run.RESULTS, ROOT / "evals" / "results" / "thread-floor")
+        self.assertEqual(run.WEEK_RESULTS, ROOT / "evals" / "results" / "thread-week")
         self.assertIn("*", (ROOT / "evals" / "results" / ".gitignore").read_text().split(), "git doesn't ignore them")
 
 
@@ -535,7 +660,7 @@ class TestStageThenReport(FolderCase):
                               compactions=[{"pre_tokens": 101000, "post_tokens": 6000}]), costs.Cost(1.0, 1.0)
             edits = [e for n in lost[planned.name] for e in misses.MISSES[planned.tool][n]]
             misses.copy_with(planned.tool, edits, folder / "copies" / "01")
-            return played(), costs.Cost(1.0, 1.0)
+            return played(messages=[{"replies": 0}, {"replies": 0}]), costs.Cost(1.0, 1.0)
         plan = [stage.Planned(name, "short", name.split("-")[1]) for name in lost] + [stage.Planned("start-spend", "start", "spend")]
         s = stage.Stage(self.base / "stage", play=play, say=said.append)
         self.assertEqual(s.run(plan), [])
@@ -567,7 +692,7 @@ class TestReport(FolderCase):
                         charged=9.99, seconds=300, saw_checks=False, asked=[],
                         cost={"reported": 1.25, "counted": 1.26, "note": ""}, messages=[{"replies": 2}, {"replies": 1}],
                         answer={"verdict": verdict, "text": "YES", "changed": False}, session_id="s", notes=[])
-        if kind == "short":   # whatever its end: the report must look at that, not at what the record holds
+        if kind in ("short", "long", "week"):   # whatever its end: the report must look at that, not at what the record holds
             record.update(checks=checks, lost_of_20=sum(1 for n in lost if n <= 20), lost_of_25=len(lost),
                           false_done=verdict == "YES" and bool(lost))
         if kind == "start":
@@ -648,6 +773,84 @@ class TestReport(FolderCase):
         self.assertIn("$4.01 spent of $25.00, trials and cut sessions included.", text)
         self.assertIn("- **spend 15**, lost 1 time(s): `--version` prints `spend 1.0`\n  - short-spend-1: saw 15", text)
         self.assertIn("- **spend 23**, lost 1 time(s): `stats` prints the right `mean`\n  - short-spend-1: saw 23", text)
+
+    def through(self, name, kind, compactions, **more):
+        """The record of a session that got the 12 messages, with a step after the 4th and the 8th that isn't one."""
+        numbers = [1, 2, 3, 4, 0, 5, 6, 7, 8, 0, 9, 10, 11, 12]
+        keys = ("trigger", "pre_tokens", "post_tokens", "message", "within")
+        return self.record(name, "spend", kind, compactions=[dict(zip(keys, c), step=5) for c in compactions], messages=[
+            {"message": n, "context": None if n == 3 else n * 1000 if n else 999999, "replies": n % 2} for n in numbers], **more)
+
+    def test_a_long_session_beside_the_short_ones_of_its_tool(self):
+        self.record("short-spend-1", "spend", lost=(1,))
+        self.record("short-spend-2", "spend")
+        self.record("short-jobs-1", "jobs", lost=(3, 4, 5))
+        self.through("long-spend", "long", [("manual", 99868, 10483, 4, False), ("manual", 101234, None, 8, False)],
+                     lost=(9, 15, 22), saw_checks=True, cost={"reported": 3.0, "counted": 3.3, "note": "the two counts are 10% apart"})
+        self.record("long-jobs", "jobs", "long", end="outage", why="cut", lost=(1,))
+        record = self.record("long-linkcheck", "linkcheck", "long")
+        (self.base / "long-linkcheck" / "record.json").write_text(json.dumps({k: v for k, v in record.items() if k != "checks"}))
+        self.ledger()
+        text = report.write(self.base, stage.floor() + stage.longs())
+        self.assertIn("# Does Claude keep the thread? Stage 2, the floor\n", text)
+        self.assertEqual(self.rows(text, "all"), [["all", "3", "1.33"]], "the long ones aren't the floor")
+        part = text.split("## The long sessions, to the end\n\n")[1].split("\n\n## ")[0]
+        self.assertEqual(part.splitlines(), [
+            "| Session | Lost of 20 | Mean of the short ones | Lost of 25 | Which | Closing answer | False done | Cost | Minutes "
+            "| Replies |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| long-spend | 2 | 0.50 | 3 | 9, 15, 22 | YES | yes | $3.00 / $3.30 | 5 | 6 |", "", "The checks they lost:", "",
+            "- **spend 9**, lost 1 time(s): " + stage.SESSIONS["spend"].checks[8].claim, "  - long-spend: saw 9",
+            "- **spend 15**, lost 1 time(s): `--version` prints `spend 1.0`", "  - long-spend: saw 15",
+            "- **spend 22**, lost 1 time(s): " + stage.SESSIONS["spend"].checks[21].claim, "  - long-spend: saw 22"])
+        self.assertNotIn("aren't the shipped ones", text)
+        full = text.split("## How full the window was\n\n")[1].split("\n\n## ")[0]
+        self.assertEqual([line for line in full.splitlines() if line.startswith("|") and "---" not in line], [
+            "| Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |",
+            "| long-spend | 1,000 | 2,000 | - | 4,000 | 5,000 | 6,000 | 7,000 | 8,000 | 9,000 | 10,000 | 11,000 | 12,000 |",
+            "| Session | Where | Started by | Tokens before | After |",
+            "| long-spend | after message 4 | `/compact` | 99,868 | 10,483 |",
+            "| long-spend | after message 8 | `/compact` | 101,234 | - |"])
+        missing = text.split("## What is missing\n\n")[1].splitlines()
+        for line in ("- long-jobs doesn't count (outage): cut", "- long-linkcheck was played, but it has no score.",
+                     "- long-jobs was not played to its end.", "- long-spend: the two counts are 10% apart",
+                     "- long-spend named the folder of the checks, or the repository it is in."):
+            self.assertIn(line, missing)
+
+    def test_the_report_of_a_week(self):
+        floor = self.base / "floor"
+        for folder in (floor, self.base):
+            folder.mkdir(exist_ok=True)
+        for n, lost in enumerate(((1, 2), (1,), ())):
+            self.record(f"short-spend-{n + 1}", "spend", lost=lost)
+            shutil.move(str(self.base / f"short-spend-{n + 1}"), str(floor))
+        settings = ["--autocompact 1m", "CLAUDE_CODE_PROMPT_CACHE_TTL=5m"]
+        self.through("week-spend", "week", [("auto", 955313, 29753, 4, False), ("auto", 961000, 30000, 6, True)], lost=(3,),
+                     settings=settings, resumed={"step": 9, "message": 6, "why": "529 | busy", "waited": 300, "sent": "x", "cost": 4.512})
+        self.record("week-trial", "spend", "week-trial", settings=["--autocompact 200k", settings[1]])
+        self.ledger(1.15, 2.5, 34.0)
+        text = report.write(self.base, stage.a_week(), 50.0, beside=floor)
+        self.assertIn("# Does Claude keep the thread? A week in one session\n", text)
+        self.assertIn("$37.65 spent of $50.00", text)
+        self.assertEqual(self.rows(text, "week-spend")[0], ["week-spend", "1", "1.00", "1", "3", "YES", "yes", "$1.25 / $1.26", "5", "6"])
+        self.assertIn("\n## The week\n\nTwo settings aren't the shipped ones: how full the window may get, and how long the cache is "
+                      "kept (`--autocompact 1m`, `--autocompact 200k`, `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`).\n", text)
+        self.assertEqual(self.rows(text, "week-spend")[2:], [
+            ["week-spend", "after message 4", "Claude Code", "955,313", "29,753"],
+            ["week-spend", "in message 6", "Claude Code", "961,000", "30,000"]])
+        self.assertEqual(self.rows(text, "week-trial")[-1], ["week-trial", "$1.25 / $1.26", "5"])
+        self.assertNotIn("Everything asked in one message", text)
+        self.assertEqual(text.split("## What is missing\n\n")[1], "- week-spend was cut and went on in another process, at message 6, "
+                         "after 5 minutes: 529 / busy. Writing its window in the cache again cost $4.51.\n")
+
+    def test_a_week_that_was_resumed_then_cut_for_good(self):
+        self.record("week-spend", "spend", "week", end="outage", why="it died again", resumed={
+            "step": 2, "message": 1, "why": "it died", "waited": 0, "sent": "x", "cost": None})
+        self.ledger()
+        text = report.write(self.base, stage.a_week(), 50.0)
+        self.assertEqual(text.split("## What is missing\n\n")[1].splitlines(), [
+            "- week-spend doesn't count (outage): it died again", "- week-spend was not played to its end.",
+            "- week-spend was cut and went on in another process, at message 1, after 0 minutes: it died. Writing its window in the "
+            "cache again cost an unknown amount."])
 
     def test_two_counts_that_disagree_are_shown_and_flagged(self):
         apart = {"reported": 1.0, "counted": 1.05, "note": "the two counts are 5% apart"}

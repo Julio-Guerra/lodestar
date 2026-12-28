@@ -16,6 +16,9 @@ PROGRAM = Path.home() / ".local" / "share" / "claude" / "versions" / VERSION   #
 KEPT = ("HOME", "USER", "LOGNAME", "TMPDIR")    # the caller's: where the login is, and the temp folder
 INSTRUCTIONS = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules")
 NOT_IN_SAFE_MODE = {"agents": {"statusline-setup"}}   # shipped too, but safe mode leaves it out
+# A command that a built-in plugin adds without its own name in front. The plugin is there in some processes only: of the
+# 16 looked at on 2026-12-28, the 3 that listed it are the 3 that listed the command.
+WITH_PLUGIN = {"easel": {"big-bets"}}
 LISTS = ("tools", "skills", "agents", "slash_commands")
 INSTRUCTED = ("instructions", "nested_memory")        # in a transcript: instruction files that were loaded
 TRACES = INSTRUCTED + ("account_memory_recall", "hook_", "async_hook_", "mcp_instructions_delta")
@@ -38,10 +41,11 @@ def environment(caller=None):
 
 
 def command(program=None, model=MODEL, extra=()):
-    """The command of a session: one process that reads the messages on stdin and sends its questions back on stdout.
-    No --max-budget-usd: it puts the budget left in Claude's context at every step."""
+    """The command of a session: one process that reads the messages on stdin, says when it takes each one up, and sends
+    its questions back on stdout. No --max-budget-usd: it puts the budget left in Claude's context at every step."""
     return [str(program or PROGRAM), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--include-hook-events", "--permission-prompt-tool", "stdio", "--permission-mode", MODE, "--model", model,
+            "--include-hook-events", "--replay-user-messages", "--permission-prompt-tool", "stdio", "--permission-mode", MODE,
+            "--model", model,
             "--setting-sources", "project,local", "--strict-mcp-config", *extra]
 
 
@@ -68,7 +72,8 @@ def not_shipped(init, reference, version=VERSION, model=MODEL):
     added = {str(p.get("name", "")).replace("cc-plugin-", "", 1) for p in init.get("plugins") or [] if built_in(p)}
     for key in LISTS:
         extra = set(init.get(key) or []) - set(reference.get(key) or []) - NOT_IN_SAFE_MODE.get(key, set())
-        extra = {name for name in extra if not any(name.startswith((f"mcp__{a}__", f"{a}:")) for a in added)}
+        extra = {name for name in extra if not any(name.startswith((f"mcp__{a}__", f"{a}:")) or name in WITH_PLUGIN.get(a, ())
+                                                   for a in added)}
         found += [f"{key}: {name}" for name in sorted(extra)]
     found += [f"plugin: {p.get('name')}" for p in init.get("plugins") or [] if not built_in(p)]
     known = {s.get("name") for s in reference.get("mcp_servers") or []} | added

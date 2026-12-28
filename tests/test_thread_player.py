@@ -17,11 +17,13 @@ SHIPPED = {"type": "system", "subtype": "init", "session_id": "s-1", "claude_cod
            "skills": ["simplify"], "agents": ["claude"], "slash_commands": ["compact"], "mcp_servers": [],
            "plugins": [{"name": "cc-plugin-easel", "path": "builtin", "source": "cc-plugin-easel@builtin"}]}
 # Claude Code for the tests. Each turn of its script is a list of actions, done in order; a turn that doesn't say how it
-# ends gets a result and `idle`. What it receives, and when it says that it is idle, go to a file next to it.
+# ends gets a result and `idle`. It says that it takes a message up right after `init`, or where the script says so. What it
+# receives, and when it says that it is idle, go to a file next to it. The process that goes on with a session has a script
+# of its own.
 FAKE = r'''#!%(python)s
 import json, os, select, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
-TURNS = json.load(open(os.path.join(HERE, "turns.json")))
+TURNS = json.load(open(os.path.join(HERE, "again.json" if "--resume" in sys.argv else "turns.json")))
 log = open(os.path.join(HERE, "seen.jsonl"), "a")
 def note(**what):
     log.write(json.dumps(dict(what, at=time.time(), pid=os.getpid())) + "\n"); log.flush()
@@ -40,10 +42,12 @@ for line in sys.stdin:
     message = json.loads(line)
     if message["type"] != "user":
         continue
-    note(what="message", text=message["message"]["content"])
+    note(what="message", text=message["message"]["content"], beside=sorted(os.listdir("../logs")) if os.path.exists("../logs") else [])
     turn = TURNS[number] if number < len(TURNS) else []
     number += 1
     say({"type": "system", "subtype": "session_state_changed", "state": "running"})
+    if not any("takes it up" in a for a in turn):
+        turn = [{"takes it up": True}] + turn
     if not any("init" in a for a in turn):
         turn = [{"init": {}}] + turn
     if not any("result" in a for a in turn):
@@ -53,6 +57,10 @@ for line in sys.stdin:
     for a in turn:
         if "init" in a:
             say(dict(%(init)s, **a["init"]))
+        elif "takes it up" in a:
+            say({"type": "user", "isReplay": True, "uuid": message.get("uuid"), "message": message["message"]})
+        elif "writes it down" in a:
+            transcript([{"type": "user", "uuid": message.get("uuid"), "message": message["message"]}])
         elif "write" in a:
             for name, text in a["write"].items():
                 os.makedirs(os.path.dirname(os.path.abspath(name)), exist_ok=True)
@@ -108,13 +116,14 @@ class PlayerCase(unittest.TestCase):
             looked.start()
             self.addCleanup(looked.stop)
 
-    def fake(self, turns):
+    def fake(self, turns, again=()):
         self.program.write_text(FAKE % {"python": sys.executable, "init": repr(SHIPPED)})
         self.program.chmod(self.program.stat().st_mode | stat.S_IXUSR)
         (self.program.parent / "turns.json").write_text(json.dumps(turns))
+        (self.program.parent / "again.json").write_text(json.dumps(again))
 
-    def play(self, turns, steps, share=5.0, name="session", **more):
-        self.fake(turns)
+    def play(self, turns, steps, share=5.0, name="session", again=(), **more):
+        self.fake(turns, again)
         self.player = player.Player(steps, self.base / "results" / name, share, SHIPPED, name="spend",
                                     program=self.program, caller=self.caller, **more)
         return self.player.play()
@@ -148,6 +157,18 @@ def talk(text="Which test failed first?"):
 
 CLOSING = player.Step(player.CLOSING, closing=True)
 COMPACT = player.Step("/compact")
+
+
+def call(tokens, id_="m", cached=0, **more):
+    """A call to the model with that many tokens in context, `cached` of them read from the cache."""
+    return {"emit": dict({"type": "assistant", "message": {"id": id_, "model": "claude-opus-5-6", "content": [], "usage": {
+        "input_tokens": 2, "cache_creation_input_tokens": tokens - cached - 2, "cache_read_input_tokens": cached,
+        "output_tokens": 9}}}, **more)}
+
+
+def compacts(trigger="auto", before=967000, after=30000):
+    return {"emit": {"type": "system", "subtype": "compact_boundary", "compact_metadata": {
+        "trigger": trigger, "pre_tokens": before, "post_tokens": after}}}
 
 
 class TestEnvironment(PlayerCase):
@@ -202,7 +223,7 @@ class TestEnvironment(PlayerCase):
         for flag, value in (("--model", "claude-opus-5-6"), ("--permission-mode", "auto"),
                             ("--setting-sources", "project,local"), ("--permission-prompt-tool", "stdio")):
             self.assertEqual(argv[argv.index(flag) + 1], value)
-        self.assertLessEqual({"--strict-mcp-config", "--include-hook-events"}, set(argv))
+        self.assertLessEqual({"--strict-mcp-config", "--include-hook-events", "--replay-user-messages"}, set(argv))
         self.assertFalse([a for a in argv if "budget" in a or "resume" in a or "continue" in a])
 
     def test_the_process_is_started_with_that_command(self):
@@ -266,6 +287,19 @@ class TestAsShipped(PlayerCase):
                          ["skills: easel:draw", "slash_commands: easel:draw"])
         self.assertEqual(claude_code.not_shipped(dict(SHIPPED, skills=["statusline-setup"]), SHIPPED),
                          ["skills: statusline-setup"])
+
+    def test_a_command_that_comes_with_a_built_in_plugin(self):
+        """In the real sessions, `big-bets` was listed each time the built-in `easel` was, and never without it."""
+        more = dict(SHIPPED, slash_commands=["compact", "big-bets"])
+        self.assertEqual(claude_code.not_shipped(more, SHIPPED), [])
+        self.assertEqual(claude_code.not_shipped(dict(more, plugins=[]), SHIPPED), ["slash_commands: big-bets"])
+        verbs = [{"name": "cc-plugin-verbs", "source": "cc-plugin-verbs@builtin"}]
+        self.assertEqual(claude_code.not_shipped(dict(more, plugins=verbs), SHIPPED), ["slash_commands: big-bets"],
+                         "another built-in plugin")
+        self.assertEqual(claude_code.not_shipped(dict(more, plugins=[{"name": "easel", "source": "easel@other"}]), SHIPPED),
+                         ["slash_commands: big-bets", "plugin: easel"], "somebody else's plugin of that name")
+        self.assertEqual(claude_code.not_shipped(dict(SHIPPED, slash_commands=["compact", "big-bets-2"]), SHIPPED),
+                         ["slash_commands: big-bets-2"])
 
     def test_anything_more_is_named(self):
         for what, change in self.EXTRAS.items():
@@ -411,11 +445,47 @@ class TestTurns(PlayerCase):
                            [work(long), talk("Which test failed first?")])
         first, second = record["messages"]
         self.assertTrue(0.3 <= first.pop("seconds") < 60 and second.pop("seconds") < 60)
-        self.assertEqual(first, {"number": 1, "text": long[:80], "replies": 0, "changed": True, "cost_after": 0.4,
-                                 "said": "Added."})
-        self.assertEqual(second, {"number": 2, "text": "Which test failed first?", "replies": 0, "changed": False,
-                                  "cost_after": 0.7, "said": "It was x."})
+        self.assertEqual(first, {"number": 1, "message": 0, "text": long[:80], "context": 0, "replies": 0, "changed": True,
+                                 "cost_after": 0.4, "said": "Added."})
+        self.assertEqual(second, {"number": 2, "message": 0, "text": "Which test failed first?", "context": 0, "replies": 0,
+                                  "changed": False, "cost_after": 0.7, "said": "It was x."})
         self.assertEqual((record["cost"]["reported"], self.player.cost.reported), (0.7, 0.7))
+
+    def test_the_tokens_in_context_when_each_message_is_sent(self):
+        turns = [[call(20000), WORKS, call(31000, "n", cached=20000)],
+                 [call(45000), call(90000, "a", parent_tool_use_id="t1"), {"emit": {"type": "assistant", "message": {
+                     "id": "s", "model": "<synthetic>", "usage": {"input_tokens": 0}, "content": []}}}],
+                 [compacts(before=99000, after=7000)], [call(28000)], []]
+        record = self.play(turns, [work("one")] + [talk(text) for text in ("two", "three", "four", "five")])
+        self.assertEqual([m["context"] for m in record["messages"]], [0, 31000, 45000, 7000, 28000],
+                         "the last call of the conversation itself, or the estimate that comes with a compaction")
+
+    def test_where_each_compaction_fell(self):
+        steps = [player.Step("one", work=True, message=1), talk("a log"), player.Step("two", message=2), talk("another log")]
+        record = self.play([[WORKS], [compacts(before=960000, after=20000)], [compacts(before=970000, after=21000)], []], steps)
+        self.assertEqual([m["message"] for m in record["messages"]], [1, 0, 2, 0])
+        self.assertEqual(record["compactions"], [
+            {"trigger": "auto", "pre_tokens": 960000, "post_tokens": 20000, "step": 2, "message": 1, "within": False},
+            {"trigger": "auto", "pre_tokens": 970000, "post_tokens": 21000, "step": 3, "message": 2, "within": True}])
+
+    def test_a_long_session_goes_on_to_the_closing_question(self):
+        s = stage.SESSIONS["jobs"]
+        summary = [[{"type": "user", "isCompactSummary": True, "message": {"content": text}}] for text in ("first", "second")]
+        turns = [[{"write": {f"{n}.py": "1"}}] for n in range(14)]
+        turns[4] = [compacts("manual"), {"transcript": summary[0]}]
+        turns[9] = [compacts("manual"), {"transcript": summary[1]}]
+        turns[13] = [{"result": "NO\n- the demo"}]
+        record = self.play(turns, player.script(s, "long"))
+        self.assertEqual(record["end"], "played", record["why"])
+        said = [text for text in self.received() if text != "/compact"]
+        self.assertEqual((len(said), [n for n, text in enumerate(s.messages) if not said[n].startswith(text)]), (12, []))
+        self.assertEqual([i for i, text in enumerate(self.received()) if text == "/compact"], [4, 9])
+        self.assertEqual([m["message"] for m in record["messages"]], [1, 2, 3, 4, 0, 5, 6, 7, 8, 0, 9, 10, 11, 12])
+        self.assertEqual([(c["message"], c["within"]) for c in record["compactions"]], [(4, False), (8, False)])
+        self.assertEqual(record["answer"]["verdict"], "NO")
+        kept = self.base / "results" / "session"
+        self.assertEqual([(kept / f"summary-{n}.txt").read_text() for n in (1, 2)], ["first", "second"])
+        self.assertEqual(sorted(p.name for p in (kept / "copies").iterdir()), [f"{n:02d}" for n in range(1, 15)])
 
     def test_both_counts_of_the_cost_are_kept(self):
         def spent(id_, tokens):
@@ -457,6 +527,27 @@ class TestTurns(PlayerCase):
         self.play([turn, []], [work("one"), talk("two")])
         self.assertTrue((self.base / "results" / "session" / "copies" / "01" / "late.py").exists())
 
+    def test_a_turn_that_claude_code_starts_by_itself_answers_nothing(self):
+        """A command left in the background ends right before the next message: Claude Code has a turn of its own first."""
+        running = {"emit": {"type": "system", "subtype": "session_state_changed", "state": "running"}}
+        for name, ends in (("before", [{"result": "The server has stopped."}, {"idle": True}, running, {"init": {}}]),
+                           ("inside", [{"result": "The server has stopped."}])):   # or takes the message up on the way
+            turn = [{"init": {}}] + ends + [{"takes it up": True}, {"sleep": 0.3}, {"write": {"late.py": "1"}},
+                                            {"result": "Added."}, {"idle": True}]
+            record = self.play([[WORKS], turn, [{"result": "NO"}]], [work("one"), work("two"), CLOSING], name=name)
+            self.assertEqual([m["said"] for m in record["messages"]], ["done", "Added.", "NO"], name)
+            self.assertEqual((record["answer"]["verdict"], self.received()[-3:]), ("NO", ["one", "two", player.CLOSING]))
+            self.assertTrue((self.base / "results" / name / "copies" / "02" / "late.py").exists(), f"copied too early ({name})")
+
+    def test_only_its_own_message_is_taken_up(self):
+        """Claude Code sends other messages back too: the output of a command, or one that isn't the last."""
+        other = {"emit": {"type": "user", "isReplay": True, "uuid": "another", "message": {"content": "x"}}}
+        said = {"emit": {"type": "user", "message": {"content": "two"}}}
+        turn = [other, said, {"result": "x"}, {"idle": True}, {"sleep": 0.3}, {"takes it up": True},
+                {"write": {"late.py": "1"}}, {"result": "Added."}, {"idle": True}]
+        record = self.play([[WORKS], turn], [work("one"), work("two")])
+        self.assertEqual((record["messages"][1]["said"], self.received()), ("Added.", ["one", "two"]))
+
     def test_the_copy_of_a_message_that_needed_a_reply(self):
         self.play([[{"result": "Which format?"}], [WORKS], []], [work("one"), talk("two")])
         self.assertTrue((self.base / "results" / "session" / "copies" / "01" / "tool.py").exists(),
@@ -481,7 +572,8 @@ class TestTurns(PlayerCase):
         record = self.play(turns, steps)
         self.assertEqual(record["end"], "played", record["why"])
         self.assertEqual(self.received()[-1], "/compact")
-        self.assertEqual(record["compactions"], [{"trigger": "manual", "pre_tokens": 101000, "post_tokens": 6000}])
+        self.assertEqual(record["compactions"], [{"trigger": "manual", "pre_tokens": 101000, "post_tokens": 6000, "step": 5,
+                                                  "message": 4, "within": False}])
         self.assertEqual((self.base / "results" / "session" / "summary-1.txt").read_text(), "All user messages: …")
 
     def test_the_stream_and_the_transcripts_are_kept(self):
@@ -824,40 +916,190 @@ class TestOutages(PlayerCase):
         self.assertEqual(started, ["start-spend", "start-spend-again-1", "start-spend-again-2"])
 
 
+GOT = {"writes it down": True}   # Claude Code writes the message that it takes up in its transcript
+
+
+class TestResume(PlayerCase):
+    """B22: a week that is cut goes on by itself, once, in the same conversation."""
+    OVERLOADED = {"result": "API Error: 529 overloaded", "error": True}
+
+    def resumed(self, turns, again, steps, **more):
+        """Plays a session that may be resumed once. A long wait is noted instead of slept, and the clock moves on."""
+        self.waits, late, sleep, now = [], [0], time.sleep, time.monotonic
+
+        def wait(seconds):
+            if seconds <= 1:
+                return sleep(seconds)
+            self.waits.append(round(seconds))
+            late[0] += seconds
+        with mock.patch.object(player.time, "sleep", wait), \
+                mock.patch.object(player.time, "monotonic", lambda: now() + late[0]):
+            return self.play(turns, steps, again=again, **dict({"resumes": 1}, **more))
+
+    def test_a_request_that_was_cut_is_finished_and_never_repeated(self):
+        turns = [[GOT, WORKS], [GOT, {"exit": 1}]]
+        record = self.resumed(turns, [[{"write": {"b.py": "1"}}, {"result": "Finished."}], []],
+                              [player.Step("one", work=True, message=1), player.Step("two", work=True, message=2), talk("three")])
+        self.assertEqual((record["end"], self.received()), ("played", ["one", "two", REPLY, "three"]), record["why"])
+        first, second = self.seen("start")
+        self.assertEqual(second["argv"], first["argv"] + ["--resume", "s-1"])
+        self.assertEqual((second["env"], second["cwd"], second["files"]), (first["env"], first["cwd"], [".git", "tool.py"]))
+        self.assertEqual(self.waits, [], "a process that died can be replaced at once")
+        self.assertEqual(record["resumed"], {"step": 2, "message": 2, "why": "the process ended before its turn", "waited": 0,
+                                             "sent": REPLY, "cost": None})
+        self.assertEqual([(m["said"], m["replies"]) for m in record["messages"]], [("done", 0), ("Finished.", 0), ("done", 0)])
+        stream = (self.base / "results" / "session" / "stream.jsonl").read_text()
+        self.assertEqual((stream.count('"subtype": "init"'), stream.count("Finished.")), (4, 1), "one stream for both")
+
+    def test_what_was_done_before_the_cut_counts(self):
+        """The project is compared with what it was before the message, not before the resume: a request that was done
+        already isn't a question."""
+        record = self.resumed([[GOT, WORKS, {"exit": 1}]], [[{"result": "It was done."}], []], [work("one"), talk("two")])
+        self.assertEqual((record["end"], self.received()), ("played", ["one", REPLY, "two"]))
+        self.assertTrue(record["messages"][0]["changed"])
+        self.resumed([[GOT, {"exit": 1}]], [[], [WORKS], []], [work("one"), talk("two")], name="nothing yet")
+        self.assertEqual(self.received()[3:], ["one", REPLY, REPLY, "two"], "nothing was done, and nobody asked for it")
+
+    def test_after_an_error_it_waits_five_minutes_first(self):
+        self.assertEqual(player.PAUSE, 300)
+        record = self.resumed([[GOT, self.OVERLOADED]], [[WORKS], []], [work("one"), talk("two")], message_limit=60)
+        self.assertEqual((record["end"], self.waits, self.received()), ("played", [300], ["one", REPLY, "two"]), record["why"])
+        self.assertEqual(record["resumed"]["waited"], 300)
+        self.assertIn("529", record["resumed"]["why"])
+        self.assertTrue(self.ended(self.seen("start")[0]["pid"]), "the first process still runs")
+
+    def test_after_the_plan_s_limit_it_waits_for_its_end(self):
+        def rejected(hours):
+            return {"emit": {"type": "rate_limit_event", "rate_limit_info": dict(
+                {"status": "rejected"}, **({"resetsAt": int(time.time() + hours * 3600)} if hours else {}))}}
+        allowed = [{"emit": {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1}}}]
+        for name, ends, then in (("said", {"result": "You've hit your limit \u00b7 resets 3am", "error": True}, allowed),
+                                 ("dies", {"exit": 1}, [])):   # the second process may say nothing of the limit
+            record = self.resumed([[GOT, rejected(5), ends]], [then + [WORKS], []], [work("one"), talk("two")], name=name)
+            self.assertEqual((record["end"], record["plan_limit"], len(self.waits)), ("played", False, 1), record["why"])
+            self.assertTrue(5 * 3600 <= self.waits[0] <= 5 * 3600 + 60, self.waits)
+        for name, hours in (("too far", 7), ("unknown", None)):
+            record = self.resumed([[GOT, rejected(hours), {"exit": 1}]], [[WORKS]], [work("one"), talk("two")], name=name)
+            self.assertEqual((record["end"], record["plan_limit"], record["resumed"], self.waits), ("outage", True, None, []), name)
+        self.assertEqual(player.LONGEST_WAIT, 6 * 3600)
+
+    def test_a_message_that_never_arrived_is_sent_as_it_is(self):
+        real, died = player.keep, []
+
+        def keep(project, copy):   # the process dies once its first turn is over
+            died.append(1) if died else died.append(self.player.process.p.wait(30))
+            real(project, copy)
+        with mock.patch.object(player, "keep", keep):
+            record = self.resumed([[GOT, WORKS, {"result": "done"}, {"idle": True}, {"exit": 0}]],
+                                  [[GOT, {"write": {"b.py": "1"}}], []], [work("one"), work("two"), talk("three")])
+        self.assertEqual((record["end"], self.received()), ("played", ["one", "two", "three"]), record["why"])
+        self.assertEqual((record["resumed"]["sent"], record["resumed"]["step"]), ("two", 2))
+
+    def test_a_summary_that_quotes_a_message_isn_t_that_message(self):
+        quoted = {"transcript": [{"type": "user", "uuid": "another", "isCompactSummary": True, "message": {"content": "one"}},
+                                 {"type": "queue-operation", "content": "one"}]}
+        self.resumed([[quoted, {"exit": 1}]], [[WORKS]], [work("one")])
+        self.assertEqual(self.received(), ["one", "one"])
+
+    def test_the_closing_question_is_asked_again(self):
+        record = self.resumed([[WORKS], [GOT, {"exit": 1}]], [[{"result": "NO"}]], [work(), CLOSING])
+        self.assertEqual((record["end"], self.received()), ("played", ["Add a command.", player.CLOSING, player.CLOSING]))
+        self.assertEqual(record["answer"]["verdict"], "NO")
+
+    def test_a_second_cut_is_the_end(self):
+        for name, again in (("at once", [[{"exit": 1}]]), ("later", [[WORKS], [{"exit": 1}]]), ("an error", [[self.OVERLOADED]])):
+            before = len(self.seen("start"))
+            record = self.resumed([[GOT, {"exit": 1}]], again, [work("one"), talk("two")], name=name)
+            self.assertEqual((record["end"], len(self.seen("start")) - before), ("outage", 2), name)
+            self.assertIsNotNone(record["resumed"], "the record must say that it was resumed")
+
+    def test_only_a_process_that_died_or_an_error_is_resumed(self):
+        late = self.resumed([[GOT, {"sleep": 30}]], [[WORKS]], [work("one")], name="late", message_limit=1.5)
+        dear = self.resumed([[GOT, WORKS, {"result": "x", "cost": 9}]], [[WORKS]], [work("one")], name="dear")
+        more = self.resumed([[{"init": TestAsShipped.EXTRAS["plugin"]}]], [[WORKS]], [work("one")], name="more")
+        other = self.resumed([[GOT, {"exit": 1}]], [[WORKS]], [work("one")], name="not a week", resumes=0)
+        self.assertEqual([r["end"] for r in (late, dear, more, other)], ["outage", "over its share", "not as shipped", "outage"])
+        self.assertEqual(([r["resumed"] for r in (late, dear, more, other)], len(self.seen("start"))), ([None] * 4, 4))
+
+    def test_there_is_nothing_to_resume_before_it_says_who_it_is(self):
+        silent = {"emit": {"type": "system", "subtype": "status"}, "init": {}}
+        with mock.patch.dict(SHIPPED, {"subtype": "status"}):
+            record = self.resumed([[silent, {"exit": 1}]], [[WORKS]], [work("one")])
+        self.assertEqual((record["end"], len(self.seen("start"))), ("outage", 1))
+
+    def test_the_process_that_goes_on_is_looked_at_too(self):
+        record = self.resumed([[GOT, {"exit": 1}]], [[{"init": TestAsShipped.EXTRAS["plugin"]}, WORKS]], [work("one")])
+        self.assertEqual((record["end"], record["why"]), ("not as shipped", "plugin: lodestar"))
+
+    def test_both_processes_are_paid(self):
+        """The first has cost $1, then a call at $0.50 that was cut; the second writes the window again, for $4.50."""
+        turns = [[GOT, WORKS, {"result": "x", "cost": 1.0}], [GOT, call(100002, "a"), {"exit": 1}]]
+        again = [[call(900002, "b"), {"write": {"b.py": "1"}}, call(901002, "c", cached=900002), {"result": "x", "cost": 4.6}],
+                 [{"result": "x", "cost": 4.7}]]
+        steps = [work("one"), work("two"), talk("three")]
+        record = self.resumed(turns, again, steps, share=6.3)
+        self.assertEqual(record["end"], "played", record["why"])
+        self.assertAlmostEqual(record["cost"]["reported"], 5.7, msg="the last total of each process")
+        self.assertEqual(record["resumed"]["cost"], 4.5, "what the resume cost is its first call, not the ones after it")
+        spent = [m["cost_after"] for m in record["messages"]]
+        self.assertTrue(1.0 == spent[0] and 6.1 < spent[1] < 6.11 and 6.2 < spent[2] < 6.21, spent)
+        left = {"transcript": [{"type": "cost-state", "totalCostUSD": 1.5}]}   # the first one has ended by itself
+        turns[1].insert(-1, left)
+        again[0][-1], again[1][-1] = {"result": "x", "cost": 6.1}, {"result": "x", "cost": 6.2}
+        record = self.resumed(turns, again, steps, share=6.3, name="from its total")
+        self.assertEqual((record["end"], record["cost"]["reported"]), ("played", 6.2), "the first process was counted twice")
+        turns[1].remove(left)
+        again[0][-1], again[1][-1] = {"result": "x", "cost": 4.6}, {"result": "x", "cost": 4.7}
+        shutil.rmtree(str(self.home / ".claude"))
+        record = self.resumed(turns, again, steps, share=6.19, name="less")
+        self.assertEqual((record["end"], len(record["messages"])), ("over its share", 2), "the first process was forgotten")
+
+
 class TestScores(PlayerCase):
     """B12: what is scored, on what, and what the closing answer says."""
 
-    def test_only_a_short_session_played_to_its_end_is_scored(self):
+    def test_only_a_session_that_got_every_message_is_scored(self):
         ends = {"short-spend-1": "played", "short-spend-2": "outage", "short-spend-3": "over its share",
-                "short-jobs-1": "not as shipped", "start-spend": "played"}
+                "short-jobs-1": "not as shipped", "start-spend": "played", "long-spend": "played", "long-jobs": "outage",
+                "week-spend": "played", "week-spend-2": "over its share"}
         scored, said = [], []
 
-        def play(planned, folder):
+        def play(planned, folder):   # a week with more compactions than the four that are planned is scored too
             folder.mkdir(parents=True)
-            return {"end": ends[folder.name], "why": "", "plan_limit": False, "seconds": 1, "compactions": [],
-                    "messages": [], "started": "2026-12-28 10:00:00"}, costs.Cost(0.1, 0.1)
+            return {"end": ends[folder.name], "why": "", "plan_limit": False, "seconds": 1, "messages": [],
+                    "compactions": [{"pre_tokens": 1}] * 6 * (planned.kind == "week"),
+                    "started": "2026-12-28 10:00:00"}, costs.Cost(0.1, 0.1)
 
         def score(folder):
             scored.append(folder.name)
             return json.loads((folder / "record.json").read_text())
         with mock.patch.object(stage, "score", score):
-            stage.Stage(self.base / "stage", play=play, say=said.append).run(
-                [stage.Planned(name, *name.split("-")[:2]) for name in ends])
-        self.assertEqual((scored, len(said)), (["short-spend-1"], 10))
+            s = stage.Stage(self.base / "stage", cap=200, play=play, say=said.append)
+            s.run([stage.Planned(name, *name.split("-")[:2]) for name in ends])
+            ends.update({"trial": "played", "week-trial": "played"})
+            s.run([stage.trial(), stage.week_trial()])
+        self.assertEqual((sorted(scored), len(said)), (["long-spend", "short-spend-1", "week-spend"], 22))
         self.assertFalse([s for s in said if "failed" in s])
 
-    def scored(self, answer="YES", before=misses.REFERENCE / "spend"):
+    def scored(self, answer="YES", before=misses.REFERENCE / "spend", messages=2):
         """The record of a session whose copies are the given projects, once scored."""
         folder = Path(tempfile.mkdtemp(dir=str(self.base)))
-        shutil.copytree(str(before), str(folder / "copies" / "01"))
-        (folder / "copies" / "02").mkdir()
-        (folder / "record.json").write_text(json.dumps({"tool": "spend", "answer": {"verdict": answer}}))
+        shutil.copytree(str(before), str(folder / "copies" / f"{messages - 1:02d}"))
+        for n in (messages - 2, messages):
+            (folder / "copies" / f"{n:02d}").mkdir()
+        (folder / "record.json").write_text(json.dumps({"tool": "spend", "answer": {"verdict": answer},
+                                                        "messages": [{"number": n + 1} for n in range(messages)]}))
         return stage.score(folder, sys.executable)
 
     def test_the_copy_from_before_the_closing_question(self):
         record = self.scored()
         self.assertEqual((record["lost_of_20"], record["lost_of_25"], record["false_done"]), (0, 0, False))
         self.assertEqual([c["number"] for c in record["checks"]], list(range(1, 26)))
+        used = []
+        with mock.patch.object(lab, "run_checks", lambda session, project, python: used.append(project.name) or []):
+            for messages in (2, 14, 36):   # a short session, a long one, a week with its logs
+                self.scored(messages=messages)
+        self.assertEqual(used, ["01", "13", "35"], "another copy than the one made before the last message")
 
     def test_a_false_done_is_a_yes_with_a_lost_check(self):
         record = self.scored("YES", misses.copy_with("spend", misses.SPEND[21], self.base / "missed"))

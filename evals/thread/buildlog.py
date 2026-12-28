@@ -9,6 +9,8 @@ from typing import NamedTuple, Tuple
 
 TOKENS = 60000             # what the protocol asks for
 CHARS_PER_TOKEN = 2.06     # measured on Opus 5.6 by the trial of 2026-12-27: 157 824 characters, 76 650 tokens
+AS_READ = 1.95             # the same for a log read from a file, where each line comes with its number: four logs of
+                           # 392 000 characters each added 201 800 tokens on Haiku 5.5 on 2026-12-28
 SEEDS = {"spend": (101, 102), "linkcheck": (201, 202), "jobs": (301, 302)}   # last night's, then tonight's
 
 SERVICES = ("accounts", "basket", "catalog", "delivery", "gateway", "loyalty", "mailer", "payments", "pricing",
@@ -102,7 +104,7 @@ class _Writer:
         return self.pick(NOTICES).format(a=self.pick(SERVICES), b=self.pick(AREAS), n=self.number(2, 990))
 
 
-def _setup(w):
+def _setup(w, collected):
     w.say("Runner image: ubuntu-24.04, 4 cores, 16 GB")
     w.say("Fetching the sources: branch main, depth 1")
     for service in SERVICES:
@@ -119,7 +121,7 @@ def _setup(w):
             w.say(f"  warning: services/{service}/{w.pick(AREAS)}.py:{w.number(5, 420)}: "
                   f"unused variable '{w.pick(SUBJECTS)}_{w.pick(AREAS)}'")
     w.say("Starting the test services: postgres 17.2, redis 8.0, smtp stub, object store")
-    w.say("collected 1 846 items over 4 processes")
+    w.say(f"collected {collected:,} items over 4 processes".replace(",", " "))
 
 
 def _test_name(w):
@@ -146,17 +148,17 @@ def _failure(w, name, cause):
         w.say(f"{'WARNING' if i == before else 'INFO   '} {cause.hint if i == before else w.notice()}")
 
 
-def build_log(seed, tokens=TOKENS):
-    """The log of a seed, about `tokens` tokens long. Its end gives the failed tests by name, so the order in which
-    they failed has to be read further up."""
+def build_log(seed, tokens=TOKENS, characters=CHARS_PER_TOKEN):
+    """The log of a seed, about `tokens` tokens long at that many characters per token. Its end gives the failed tests
+    by name, so the order in which they failed has to be read further up."""
     w = _Writer(seed, start=(22 if seed % 2 else 20) * 3600 + 41)
-    _setup(w)
-    target = int(tokens * CHARS_PER_TOKEN)
+    target = int(tokens * characters)
+    total = max(1846, 1846 * target // int(TOKENS * CHARS_PER_TOKEN))   # a longer log runs more tests
+    _setup(w, total)
     tail = 7900                       # what the failures and the end take
     names, failed, causes = set(), [], []
     count = 4
     marks = [target * (0.35 + 0.13 * i) for i in range(count)]
-    total = 1846
     while w.size < target - tail:
         name = _test_name(w)
         if name in names:

@@ -51,13 +51,18 @@ def price_of(model, prompt):
     raise NotCounted(f"no price for the model {model!r}")
 
 
+def prompt_of(usage):
+    """How many tokens a call to the model was given, cached or not: what was in context."""
+    return sum(usage.get(kind) or 0 for kind in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
 def cost_of(model, usage):
     """Dollars for one response, from its token counts."""
     written = usage.get("cache_creation") or {}
     long_lived = written.get("ephemeral_1h_input_tokens") or 0
     short_lived = (usage.get("cache_creation_input_tokens") or 0) - long_lived
     fresh, read = usage.get("input_tokens") or 0, usage.get("cache_read_input_tokens") or 0
-    p = price_of(model, fresh + read + short_lived + long_lived)
+    p = price_of(model, prompt_of(usage))
     return (fresh * p.input + short_lived * p.write_5m + long_lived * p.write_1h + read * p.read
             + (usage.get("output_tokens") or 0) * p.output) / 1e6
 
@@ -102,10 +107,29 @@ def count_transcripts(folder):
     return sum(cost_of(model, usage) for model, usage in found.values())
 
 
+def resumed(left):
+    """The mark between the events of a process and those of the one that goes on with its session. `left`: the total that
+    the first one left behind for the other to start from, 0 when it was killed before it could."""
+    return {"type": "resumed", "left": left}
+
+
 def last_total(events):
-    """The last running total of a stream of events, or None. A crash can end a stream with a zeroed one."""
-    totals = [e.get("total_cost_usd") for e in events if e.get("type") == "result" and e.get("total_cost_usd")]
-    return totals[-1] if totals else None
+    """The last running total of a stream of events, or None. A crash can end a stream with a zeroed one. When a session
+    was resumed, the last one of each of its two processes is added, unless the second went on from the first one's."""
+    total, before = None, 0
+    for e in events:
+        if e.get("type") == "resumed":
+            before = 0 if e["left"] else total or 0
+        elif e.get("type") == "result" and e.get("total_cost_usd"):
+            total = before + e["total_cost_usd"]
+    return total
+
+
+def left_behind(rows):
+    """The total that a process leaves in the transcript as it ends, for the one that goes on with its session. A process
+    that is killed leaves none, and the next one starts from zero."""
+    totals = [row.get("totalCostUSD") for row in rows if row.get("type") == "cost-state"]
+    return (totals or [0])[-1] or 0
 
 
 class Cost(NamedTuple):
@@ -141,7 +165,11 @@ class Meter:
     came since. Their output isn't known yet, so it is guessed from what they say, on the high side."""
 
     def __init__(self):
-        self.total, self.since = 0.0, {}
+        self.before, self.total, self.since = 0.0, 0.0, {}
+
+    def resume(self, left=0.0):
+        """Another process goes on with the session, and its total starts from what the first one left behind."""
+        self.before, self.total, self.since = max(0.0, self.spent() - left), left, {}
 
     def see(self, event):
         message = event.get("message") or {}
@@ -157,8 +185,12 @@ class Meter:
             except NotCounted:
                 pass   # not a model of ours, such as the program's own error messages
 
+    def reported(self):
+        """What Claude Code has said so far, with what a process that was cut had spent."""
+        return self.before + self.total
+
     def spent(self):
-        return self.total + sum(cost for cost, _ in self.since.values())
+        return self.reported() + sum(cost for cost, _ in self.since.values())
 
 
 # ---------------------------------------------------------------- the ledger of a stage
