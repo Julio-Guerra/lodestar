@@ -90,6 +90,7 @@ WORKS = {"write": {"tool.py": "print(1)\n"}}
 
 class PlayerCase(unittest.TestCase):
     """Plays steps with the fake program, in a home and a temp folder of the test's own."""
+    leaves_servers = False
 
     def setUp(self):
         self.base = Path(tempfile.mkdtemp(prefix="thread-player-")).resolve()
@@ -98,6 +99,10 @@ class PlayerCase(unittest.TestCase):
         for folder in (self.home, self.tmp, self.program.parent):
             folder.mkdir()
         self.caller = {"HOME": str(self.home), "TMPDIR": str(self.tmp), "PATH": os.environ["PATH"], "USER": "somebody"}
+        if not self.leaves_servers:   # looking for them reads every process of the machine, at the end of each session
+            looked = mock.patch.object(player, "working_in", lambda folder: [])
+            looked.start()
+            self.addCleanup(looked.stop)
 
     def fake(self, turns):
         self.program.write_text(FAKE % {"python": sys.executable, "init": repr(SHIPPED)})
@@ -443,28 +448,6 @@ class TestTurns(PlayerCase):
         self.assertEqual(json.loads((kept / "transcripts" / "s-1.jsonl").read_text()), rows[0])
         self.assertEqual(json.loads((kept / "record.json").read_text())["end"], "played")
 
-    def test_a_server_left_running_holds_nothing_and_is_stopped(self):
-        for place in ("same group", "own group"):
-            record = self.play([[WORKS, {"leave": place}], []], [work("one"), talk("two")], name=place)
-            self.assertEqual((record["end"], self.received()[-2:]), ("played", ["one", "two"]))
-            self.assertTrue(self.ended(self.seen("left")[-1]["child"]), f"it still runs ({place})")
-
-    def test_only_what_works_in_the_folder_is_stopped(self):
-        inside, beside = self.base / "a" / "deep", self.base / "a-too"
-        running = []
-        for folder in (inside, beside):
-            folder.mkdir(parents=True)
-            running.append(subprocess.Popen([sys.executable, "-c", "print(1, flush=True); import time; time.sleep(60)"],
-                                            cwd=str(folder), stdout=subprocess.PIPE))
-            running[-1].stdout.readline()
-        try:
-            self.assertEqual(player.working_in(self.base / "a"), [running[0].pid])
-        finally:
-            for p in running:
-                p.kill()
-                p.wait()
-                p.stdout.close()
-
     def test_a_project_that_changes_while_it_is_read(self):
         project = self.base / "p"
         project.mkdir()
@@ -506,6 +489,33 @@ class TestTurns(PlayerCase):
         self.play([[WORKS]], [work()])
         with self.assertRaises(FileExistsError):
             self.play([[WORKS]], [work()])
+
+
+class TestLeftRunning(PlayerCase):
+    """B8: a server that Claude leaves running doesn't hold the next message, and stops with the session."""
+    leaves_servers = True
+
+    def test_a_server_left_running_holds_nothing_and_is_stopped(self):
+        for place in ("same group", "own group"):
+            record = self.play([[WORKS, {"leave": place}], []], [work("one"), talk("two")], name=place)
+            self.assertEqual((record["end"], self.received()[-2:]), ("played", ["one", "two"]))
+            self.assertTrue(self.ended(self.seen("left")[-1]["child"]), f"it still runs ({place})")
+
+    def test_only_what_works_in_the_folder_is_stopped(self):
+        inside, beside = self.base / "a" / "deep", self.base / "a-too"
+        running = []
+        for folder in (inside, beside):
+            folder.mkdir(parents=True)
+            running.append(subprocess.Popen([sys.executable, "-c", "print(1, flush=True); import time; time.sleep(60)"],
+                                            cwd=str(folder), stdout=subprocess.PIPE))
+            running[-1].stdout.readline()
+        try:
+            self.assertEqual(player.working_in(self.base / "a"), [running[0].pid])
+        finally:
+            for p in running:
+                p.kill()
+                p.wait()
+                p.stdout.close()
 
 
 QUESTION = {"questions": [{"question": "Which format?", "header": "Format", "options": [{"label": "A", "description": "a"}]}]}
