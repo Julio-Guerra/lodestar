@@ -2,7 +2,8 @@
 
 test_browser.py checks what a visitor gets from them: the clipboard (B9), what shows without JavaScript (B13),
 the requests really made (B16), where "How it works" lands (B18) and what the preview picture shows (B21).
-The section on how it works came later, with behaviours of its own: "how B1" is its first one, not the page's B1."""
+The section on how it works came later, with behaviours of its own: "how B1" is its first one, not the page's B1.
+The documentation has its own tests, in test_docs.py and test_browser.py."""
 import html.parser, os, pathlib, re, shutil, struct, subprocess, sys, tempfile, unittest
 
 SITE = pathlib.Path(__file__).resolve().parent.parent
@@ -160,8 +161,9 @@ class Files(unittest.TestCase):
                 self.assertFalse(call in code, f"a script of the page uses {call}")
 
     def test_weighs_at_most_500_kb(self):                                                              # B16
+        # The landing page's own files. A visit to the documentation is weighed in test_browser.py: it downloads other files.
         # The preview picture is for chats: the page only names it (see the test above), so a visit never downloads it.
-        weight = sum(f.stat().st_size for f in DOCS.rglob("*") if f.is_file() and not f.name.endswith("-OFL.txt") and f != DOCS / "preview.jpg")
+        weight = sum(f.stat().st_size for f in DOCS.rglob("*") if f.is_file() and not f.name.endswith("-OFL.txt") and f != DOCS / "preview.jpg" and DOCS / "docs" not in f.parents)
         self.assertGreater(weight, 100_000)
         self.assertLessEqual(weight, 500 * 1024)
 
@@ -174,7 +176,7 @@ class Files(unittest.TestCase):
                 self.assertIn(address[1:], ids)
             elif not address.startswith("https://"):
                 self.assertFalse(address.startswith("/"), f"{address} would break: the site is served under /lodestar/")
-                self.assertTrue((DOCS / address).is_file(), address)
+                self.assertTrue((DOCS / address / "index.html" if address.endswith("/") else DOCS / address).is_file(), address)
         for font in ("mona-sans", "geist-mono"):
             self.assertIn("SIL Open Font License", (DOCS / "fonts" / f"{font}-OFL.txt").read_text(encoding="utf-8"))
 
@@ -231,6 +233,22 @@ class Files(unittest.TestCase):
         self.assertLess(order.index("command-2"), order.index("how"))
         self.assertEqual([a.get("id") for tag, a, _ in self.read.tags if tag == "section"][-2:], ["install", "how"], "it comes right after the install screen, and last")
 
+    def documented(self, page):
+        """Fail unless the documentation is linked in the header, under the install commands and at the end of the page, where GitHub is linked too."""
+        links = [(p["attributes"]["href"], p["words"].strip(), next((place for place in ("head", "commands", "how") if place in p["around"]), None)) for p in Reader(page).parts if p["tag"] == "a"]
+        self.assertEqual([link for link in links if link[0].startswith("docs/")], [("docs/", "Docs", "head"), ("docs/", "documentation", "commands"), ("docs/", "Documentation", "how")])
+        self.assertEqual(links[-1], (REPOSITORY, "GitHub", "how"))
+
+    def test_the_documentation_is_linked_in_three_places(self):                                        # docs B1
+        self.documented(self.page)
+        found = re.findall(r'<a [^>]*href="docs/">[^<]*</a>', self.page) + re.findall(rf'<a [^>]*href="{REPOSITORY}">GitHub</a>', self.page)[-1:]
+        self.assertEqual(len(found), 4)
+        for link in found:                                             # the check can fail
+            for wrong in ("", f"<template>{link}</template>", re.sub(r'href="[^"]*"', 'href="#install"', link)):
+                start = self.page.rindex(link)
+                with self.assertRaises((AssertionError, IndexError), msg=(link, wrong)):
+                    self.documented(self.page[:start] + wrong + self.page[start + len(link):])
+
     def everything(self):
         """Every word the page can show or say: its own, its session's, and those that chats and search engines show."""
         return re.sub(r"\s+", " ", " ".join([re.sub(r"<(script|style|svg|head)\b.*?</\1>|<!--.*?-->|<[^>]+>", " ", self.page, flags=re.S), *(a["content"] for tag, a, _ in self.read.tags if tag == "meta" and "content" in a)]))
@@ -245,7 +263,7 @@ class Files(unittest.TestCase):
         steps = self.steps(read)
         self.assertEqual(len(steps), 4)
         for step, (number, what, *why) in zip(steps, (
-                ("1", "An agent looks for gaps in the draft.", "Claude brings you its questions before you approve", "it raised 96 % of the ambiguities we had planted"),
+                ("1", "An agent looks for gaps in the draft.", "On medium and large tasks, Claude brings you its questions before you approve", "it raised 96 % of the ambiguities we had planted"),
                 ("2", "You approve behaviours, not tests.", "Agents already write those well, so you now decide what to build", "Lodestar has the tests checked"),
                 ("3", "Three models review the tests.", "Two of three must accept each test file", "caught about 92 % of weak tests, the ones that still pass when the code is wrong", "rejected about 2 % of good ones"),
                 ("4", "A separate evaluator reads the final code.", "none of the session’s history", "isn’t done until it says PASS and a script finds every check met"))):
@@ -269,7 +287,7 @@ class Files(unittest.TestCase):
         self.assertEqual(len(steps), 4)
         for old, new in [*((s, f"<!--{s}-->") for s in steps), *((s, f"<template>{s}</template>") for s in steps), (steps[0] + steps[1], steps[1] + steps[0]),
                          (link, f"<template>{link}</template>"), (link, f"<!--{link}-->"), (link, ""), (link, link * 2), (link, link.replace("/main/", "/dev/")),
-                         ("<h1", link + "<h1"), ("Agents already write those well, ", ""), ("brings you its questions before you approve", ""), ("of weak tests", "of tests"), ("<strong>2%</strong>", "few"), ("not on your code", "")]:
+                         ("<h1", link + "<h1"), ("Agents already write those well, ", ""), ("brings you its questions before you approve", ""), ("On medium and large tasks, ", ""), ("of weak tests", "of tests"), ("<strong>2%</strong>", "few"), ("not on your code", "")]:
             self.assertEqual(self.page.count(old), 1, old)
             with self.assertRaises(AssertionError, msg=new):
                 self.explained(self.page.replace(old, new))

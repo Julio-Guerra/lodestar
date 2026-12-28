@@ -115,15 +115,18 @@ class Browser:
 
 class Page:
     """A page of that size and pixel density, on its first visit. `before` is JavaScript run before the page's own.
-    Whatever the machine's own settings, motion is reduced only when `reduced` is true."""
-    def __init__(self, socket_url, url, width=1440, height=900, density=1, touch=False, reduced=False, scripts=True, before=""):
-        self.socket, self.calls, self.events, self.density = Socket(socket_url), 0, [], density
+    Whatever the machine's own settings, motion is reduced only when `reduced` is true, and the system is dark only when `dark` is."""
+    def __init__(self, socket_url, url, width=1440, height=900, density=1, touch=False, reduced=False, scripts=True, before="", dark=False):
+        self.socket, self.calls, self.events, self.density, self.scripts = Socket(socket_url), 0, [], density, scripts
         for domain in ("Page", "Runtime", "Network"):
             self.call(domain + ".enable")
         self.resize(width, height, touch)
         self.call("Emulation.setFocusEmulationEnabled", enabled=True)
         self.call("Network.setCacheDisabled", cacheDisabled=True)
-        self.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce" if reduced else "no-preference"}])
+        self.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce" if reduced else "no-preference"},
+                                                            {"name": "prefers-color-scheme", "value": "dark" if dark else "light"}])
+        if url.startswith("http"):
+            self.call("Storage.clearDataForOrigin", origin="/".join(url.split("/")[:3]), storageTypes="local_storage")      # another page may have left a choice there
         if not scripts:
             self.call("Emulation.setScriptExecutionDisabled", value=True)
         if before:
@@ -178,7 +181,11 @@ class Page:
         start = self.js("scrollY")
         self.js(f"scrollTo({{top: {y}, behavior: 'instant'}})")
         glide = abs(self.js("scrollY") - start)
-        time.sleep(0.1 + (math.log(max(glide, 1) / 0.4) / 0.139 / 60 if glide else 0))   # the glide at 60 images a second, then make sure
+        if self.scripts:                         # the glide, counted in images: a slow machine draws fewer in a second
+            images = 6 + (math.ceil(math.log(max(glide, 1) / 0.4) / 0.139) if glide else 0)
+            self.js(f"new Promise(done => {{ let left = {images}; const next = () => left-- ? requestAnimationFrame(next) : done(); next(); }})")
+        else:                                    # nothing glides, and Chrome counts no image
+            time.sleep(0.1)
         self.settle()
 
     def settle(self):
@@ -191,20 +198,20 @@ class Page:
                 raise AssertionError("the picture never settles")
             time.sleep(0.05)
 
-    def finger(self, x, y, by=0):
-        """Put a finger down there, drag it by that many pixels and lift it; without a drag, it's a tap. Input.synthesizeScrollGesture and
+    def finger(self, x, y, by=0, across=0):
+        """Put a finger down there, drag it by that many pixels, down or across, and lift it; without a drag, it's a tap. Input.synthesizeScrollGesture and
         synthesizeTapGesture only work on macOS: on Linux, Chrome gives their touches to the page and makes no scroll or tap of them."""
         self.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
-        steps = math.ceil(abs(by) / 50)          # 3000 pixels a second, at 60 images a second
+        steps = math.ceil(max(abs(by), abs(across)) / 50)          # 3000 pixels a second, at 60 images a second
         for step in range(1, steps + 1):
-            self.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{"x": x, "y": y + by * step / steps}])
+            self.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{"x": x + across * step / steps, "y": y + by * step / steps}])
             time.sleep(1 / 60)
         if steps:
             time.sleep(0.1)                      # it stops before it leaves, so the page isn't thrown further
         self.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
 
     def press(self, key):
-        code = {"Tab": 9, "Enter": 13}[key]
+        code = {"Tab": 9, "Enter": 13, "ArrowRight": 39, "ArrowDown": 40}[key]
         text = {"text": "\r"} if key == "Enter" else {}
         self.call("Input.dispatchKeyEvent", type="keyDown", key=key, code=key, windowsVirtualKeyCode=code, **text)
         self.call("Input.dispatchKeyEvent", type="keyUp", key=key, code=key, windowsVirtualKeyCode=code)

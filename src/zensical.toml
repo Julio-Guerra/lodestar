@@ -1,0 +1,51 @@
+# Zensical's own template, as it comes. docs.py copies this file beside the pages, then builds them.
+[project]
+site_name = "Lodestar"
+site_url = "https://julio-guerra.github.io/lodestar/docs/"
+site_description = "How to use Lodestar, a Claude Code plugin: a task from request to close, the commands, and what each hook does."
+docs_dir = "pages"
+site_dir = "site"
+use_directory_urls = false
+strict = true
+extra_css = ["extra.css"]
+nav = [
+  { "Overview" = "index.md" },
+  { "Guide" = "guide.md" },
+  { "Reference" = "reference.md" },
+  { "Limitations" = "limitations.md" },
+  { "Lodestar's home page" = "https://julio-guerra.github.io/lodestar/" },
+]
+
+[project.extra]
+homepage = "https://julio-guerra.github.io/lodestar/"
+
+[project.theme]
+custom_dir = "theme"
+font = false
+logo = "logo.svg"
+favicon = "logo.svg"
+features = ["navigation.footer", "content.code.copy", "search.highlight", "toc.follow"]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to the dark theme"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to the light theme"
+
+# The search cuts words at every sign, but a point inside a number: Zensical's own list leaves out quotation marks, < and >.
+[project.plugins.search]
+separator = '(?:[^\w.]|_)+|\.(?!\d)'
+
+[project.markdown_extensions]
+attr_list = {}
+pymdownx.highlight = { use_pygments = false }

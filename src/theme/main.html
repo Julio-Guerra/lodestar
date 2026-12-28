@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block extrahead %}
+  {% if page and page.meta and page.meta.title %}
+  {% set title = page.meta.title ~ " - Lodestar" %}
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="{{ page.canonical_url }}">
+  <meta property="og:title" content="{{ title | e }}">
+  <meta property="og:description" content="{{ page.meta.description | e }}">
+  <meta property="og:image" content="https://julio-guerra.github.io/lodestar/preview.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Long sessions drift. Hold the course. Beside the words, the Lodestar logo shines as a star over a house at dusk.">
+  <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
+{% endblock %}
