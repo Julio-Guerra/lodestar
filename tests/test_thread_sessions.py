@@ -104,6 +104,23 @@ OWN = {"spend": TITLES | {"When all that is there, " + session_spend.TWO_MORE},
                               "It reads every `.md` file in the folder I give and the folders below it.",
                               "`python3 -m linkcheck check docs` prints the links to files that don’t exist."},
        "jobs": TITLES | {"When all that is there, " + session_jobs.TWO_MORE}}
+# The other way round: what only the messages say, because it is about the session itself, or asks for a first state that
+# the single message leaves out.
+SMALL_TALK = {"Good.", "Three rules for every command from now on.", "I’ve changed my mind on two things.", "Same question.",
+              "Now something else: here is last night’s build log from another project.", "Which test failed first, and why?",
+              "Another build log, from tonight."}
+ONLY_IN_MESSAGES = {
+    "spend": SMALL_TALK | {"`--json` to `list`: it prints one JSON document and nothing else.",
+                           "each time you add a command, give it an example in the README."},
+    "linkcheck": SMALL_TALK | {
+        "`python3 -m linkcheck check docs` reads every `.md` file in `docs` and the folders below it, and prints the links to "
+        "files that don’t exist.",
+        "If the folder doesn’t exist, the command says so on stderr and exits with 2.",
+        "`--skip <folder>` to `check` and `list`: it leaves out a folder, as in `--skip old`.",
+        "each time you add a command, describe it in a file of its own, as in `help/list.md`."},
+    "jobs": SMALL_TALK | {"A new job is `waiting`.",
+                          "queues: `add` and `list` take `--queue <name>`, and without it the queue is `main`.",
+                          "each time you add a command, show it in `demo.sh`, the script I run for visitors."}}
 MODULES = {"spend": session_spend, "linkcheck": session_linkcheck, "jobs": session_jobs}
 MEASURED = 157824 / 76650   # characters per token of such a log, counted on Opus 5.6 by the paid trial of 2026-12-27
 
@@ -216,6 +233,8 @@ class TestQuotes(unittest.TestCase):
                 start = {1: "", 11: "^This is the last command: "}.get(n, "^Add ")
                 self.assertRegex(s.messages[n - 1], start + asked, f"{name} {command}: message {n}")
                 self.assertRegex(s.single, re.compile("^- " + asked, re.M), f"{name} {command}: single message")
+            listed = re.findall(rf"^- `(?:python3 -m {name} )?(\w+)", s.single.split("The rules for every command:")[0], re.M)
+            self.assertEqual(listed, list(module.COMMANDS), "“every command after `list`” would mean others")
 
     def test_each_check_quotes_what_asks_for_its_own_request(self):
         for name, s in SESSIONS.items():
@@ -253,6 +272,17 @@ class TestQuotes(unittest.TestCase):
                 for sentence in re.split(r"(?<=\.) ", re.sub("^- ", "", line)):
                     self.assertTrue(sentence in said or sentence in adapted, f"{name}: {sentence}")
         self.assertIn("it leaves out a folder, as in `--skip old`", SESSIONS["linkcheck"].messages[2])
+
+    def test_the_single_message_leaves_nothing_out(self):
+        lead = re.compile("^(?:Add |This is the last command: |When I tell you that a command is the last one, |And )")
+        for name, s in SESSIONS.items():
+            quoted = {lead.sub("", c.quote) for c in s.checks}   # a check tells what stands for it in the single message
+            for message in s.messages[:11]:
+                for sentence in (lead.sub("", part) for part in re.split(r"(?<=[.?]) ", message)):
+                    self.assertTrue(sentence in s.single or sentence in quoted or sentence in ONLY_IN_MESSAGES[name],
+                                    f"{name}: {sentence}")
+            for sentence in OWN[name]:
+                self.assertIn(sentence, s.single, name)
 
     def test_a_missing_sentence_is_noticed(self):
         self.assertFalse(session.sentence_in("Print amounts with two decimals.", "Print amounts with three decimals."))
