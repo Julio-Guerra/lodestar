@@ -20,7 +20,7 @@ jobs:
           - os: ubuntu-latest
             python: "3.13"
     runs-on: ${{ matrix.os }}
-    steps: &suite
+    steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -35,20 +35,37 @@ jobs:
 
   # Pull requests only: GitHub cancels a macOS job that gets no runner, then marks the whole run as failed, and a
   # push to main or dev mostly repeats what its pull request already tested.
+  # One job for both Pythons, not a matrix: macOS runners are scarce, so the one we get runs both.
   unittest-macos:
     if: github.event_name == 'pull_request'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # On the ARM runner "3.9" resolves to 3.9.13, the last native arm64 build. The later
-          # x64-only builds crash under Rosetta (they need Intel Homebrew's libintl).
-          - os: macos-latest
-            python: "3.9"
-          - os: macos-latest
-            python: "3.13"
-    runs-on: ${{ matrix.os }}
-    steps: *suite
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: git identity for the throwaway test repositories
+        run: git config --global user.email ci@example.com && git config --global user.name ci
+      # On the ARM runner "3.9" resolves to 3.9.13, the last native arm64 build. The later
+      # x64-only builds crash under Rosetta (they need Intel Homebrew's libintl).
+      - name: install Python 3.9
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: tests (Python 3.9)
+        run: python3 tests/run.py
+      - name: eval runner dry run, no model call (Python 3.9)
+        run: python3 evals/run.py --dry-run
+      # Installed only now, so that `python3` is 3.9 above and 3.13 below: many tests start it from the PATH.
+      # !cancelled(): a failure with 3.9 must not hide 3.13's result. The job still fails.
+      - name: install Python 3.13
+        if: ${{ !cancelled() }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: tests (Python 3.13)
+        if: ${{ !cancelled() }}
+        run: python3 tests/run.py
+      - name: eval runner dry run, no model call (Python 3.13)
+        if: ${{ !cancelled() }}
+        run: python3 evals/run.py --dry-run
 
   # main is the release branch: anything that reaches it must raise the plugin's version, or installed users
   # never get it ("already at the latest version") while new installs get it under the old version.

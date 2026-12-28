@@ -181,14 +181,15 @@ class TestWorkflows(unittest.TestCase):
         self.assertIn("pushes to `main` and `dev`", ci)
 
     def steps(self, job):
-        """A job's steps, following a YAML alias (`steps: *name`) to the list it repeats."""
-        alias = re.search(r"^    steps: \*(\S+)\n", job, re.M)
-        if alias:
-            m = re.search(rf"^    steps: &{re.escape(alias.group(1))}\n((?:      .*\n)+)", self.test, re.M)
-        else:
-            m = re.search(r"^    steps:(?: &\S+)?\n((?:      .*\n)+)", job, re.M)
+        """A job's steps, as text (a blank line doesn't end them)."""
+        m = re.search(r"^    steps:\n((?:(?:      .*)?\n)+)", job, re.M)
         self.assertIsNotNone(m, "the job's steps")
         return m.group(1)
+
+    def step_list(self, job):
+        """A job's steps in order, each as a dict of its keys that hold a value (`uses`, `run`, `if`, `python-version`…)."""
+        steps = re.split(r"(?m)^      - ", self.uncommented(self.steps(job)))[1:]
+        return [dict(re.findall(r"(?m)^ *([\w-]+): (.+)$", step)) for step in steps]
 
     def assert_matrix(self, job, pairs):
         """The job runs exactly these (os, python) pairs, all to the end, on that os and with that Python."""
@@ -204,13 +205,13 @@ class TestWorkflows(unittest.TestCase):
         return re.sub(r"(?m)^ *#.*\n", "", text)
 
     def test_ci_runs_on_every_pull_request_and_push_to_main_and_dev(self):
-        """B1, B2: no branch or path filter keeps the suite from running."""
+        """No branch or path filter keeps the suite from running."""
         on = re.search(r"^on:\n(.*?)^jobs:", self.test, re.M | re.S).group(1)
         self.assertEqual(self.uncommented(on), "  push:\n    branches: [main, dev]\n"
                                                "  pull_request:\n    types: [opened, synchronize, reopened]\n")
 
     def test_linux_runs_on_every_event_under_the_names_the_ruleset_requires(self):
-        """B1, B2: Linux with Python 3.9 and 3.13, on pushes and pull requests alike."""
+        """Linux with Python 3.9 and 3.13, on pushes and pull requests alike."""
         job = self.job(self.test, "unittest")
         self.assert_matrix(job, [("ubuntu-24.04", "3.9"), ("ubuntu-latest", "3.13")])
         self.assertNotRegex(job, r"(?m)^    (if|name|needs):")   # skipped, renamed or waiting: the PR can't merge
@@ -218,24 +219,54 @@ class TestWorkflows(unittest.TestCase):
         self.assertNotIn("if:", self.steps(job))
 
     def test_macos_runs_on_pull_requests_only(self):
-        """B1, B2: GitHub cancels a macOS job that gets no runner and marks the run failed, so a push starts none."""
+        """GitHub cancels a macOS job that gets no runner and marks the run failed, so a push starts none."""
         job = self.job(self.test, "unittest-macos")
         self.assertEqual(re.findall(r"^    if: (.*)$", job, re.M), ["github.event_name == 'pull_request'"])
         self.assertNotRegex(job, r"(?m)^    needs:")              # skipped with the job it waits for
-        self.assert_matrix(job, [("macos-latest", "3.9"), ("macos-latest", "3.13")])
-        self.assertEqual(self.steps(job), self.steps(self.job(self.test, "unittest")))
-        self.assertNotIn("continue-on-error", self.test)          # a real macOS failure still shows on the PR
+
+    def test_one_macos_machine_runs_the_suite_with_both_pythons(self):
+        """B1: one job without a matrix asks for one machine. Its steps are the Linux job's and nothing else: the
+        checkout and the git identity once, then the Python set-up and the suite, for 3.9 and again for 3.13. Each
+        set-up puts its version first on the PATH, where many tests find the `python3` they start."""
+        def bare(job, *left_out):
+            return [{k: v for k, v in step.items() if k not in left_out} for step in self.step_list(job)]
+        job = self.job(self.test, "unittest-macos")
+        self.assertEqual(re.findall(r"(?m)^    runs-on: (.*)$", job), ["macos-latest"])
+        self.assertNotRegex(job, r"(?m)^    strategy:")           # a matrix asks for one machine per entry
+        checkout, python, identity, *suite = bare(self.job(self.test, "unittest"), "name")
+        self.assertEqual(python, {"uses": "actions/setup-python@v5", "python-version": "${{ matrix.python }}"})
+        self.assertEqual(suite, [{"run": "python3 tests/run.py"}, {"run": "python3 evals/run.py --dry-run"}])
+        self.assertEqual(bare(job, "name", "if"),                 # the conditions: the next test
+                         [checkout, identity] + [dict(python, **{"python-version": '"3.9"'})] + suite
+                                              + [dict(python, **{"python-version": '"3.13"'})] + suite)
+
+    def test_a_failure_with_one_python_does_not_hide_the_other_on_macos(self):
+        """B2: GitHub skips the steps after a failed one unless their `if` says otherwise. Every 3.13 step runs unless
+        the job is cancelled, and no failure is forgiven, so the job still fails and the PR shows it."""
+        steps = self.step_list(self.job(self.test, "unittest-macos"))
+        first = [step.get("python-version") for step in steps].index('"3.13"')   # the first 3.13 step: its set-up
+        self.assertEqual([step.get("if") for step in steps[:first]], [None] * first)
+        self.assertEqual([step.get("if") for step in steps[first:]], ["${{ !cancelled() }}"] * 3)
+        self.assertNotIn("continue-on-error", self.test)
 
     def test_no_other_job_uses_macos(self):
-        """B1: neither another job of test.yml nor another workflow brings macOS back on a push."""
+        """Neither another job of test.yml nor another workflow brings macOS back on a push."""
         rest = self.test.replace(self.job(self.test, "unittest-macos"), "").replace("  unittest-macos:\n", "")
         others = [p.read_text() for p in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")) if p.name != "test.yml"]
         self.assertGreaterEqual(len(others), 2)                   # release.yml and pr-title.yml at least
         for text in [rest] + others:
             self.assertNotIn("macos", self.uncommented(text).lower())
 
+    def test_contributing_says_one_macos_machine_runs_both_pythons(self):
+        """B3: how the macOS tests run, and why both versions share a machine."""
+        ci = flat(section((ROOT / "CONTRIBUTING.md").read_text(), "Pull requests"))
+        self.assertIn("Both Python versions run one after the other on one macOS machine", ci)
+        why = ci.split("Both Python versions run one after the other on one macOS machine", 1)[1].split(". ", 1)[0]
+        self.assertIn("scarce", why)
+        self.assertIn("one instead of two", why)
+
     def test_contributing_says_macos_is_tested_on_pull_requests_only(self):
-        """B3: what CI runs on macOS, and why."""
+        """What CI runs on macOS, and why."""
         ci = flat(section((ROOT / "CONTRIBUTING.md").read_text(), "Pull requests"))
         self.assertIn("The macOS tests run on pull requests only", ci)
         why = ci.split("The macOS tests run on pull requests only", 1)[1].split(". ", 1)[0]

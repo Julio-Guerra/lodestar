@@ -133,11 +133,12 @@ class TestRunnerIsUsed(unittest.TestCase):
 
     def test_ci_runs_the_runner_in_every_job(self):
         wf = (ROOT / ".github" / "workflows" / "test.yml").read_text()
-        self.assertEqual(wf.count("- os:"), 4)                        # macOS and Linux, Python 3.9 and 3.13
+        self.assertEqual(wf.count("- os:"), 2)                        # Linux: one job per Python, 3.9 and 3.13
+        self.assertEqual(wf.count("run: python3 tests/run.py\n"), 3)  # their shared step, and macOS's one per Python
         self.assertIn("python3 tests/run.py", wf)
         self.assertNotIn(OLD_SUITE, wf)
         step = wf.split("python3 tests/run.py")[0].rsplit("- name:", 1)[1]
-        self.assertNotIn("if:", step)                                  # the step runs in every job
+        self.assertNotIn("if:", step)                                  # Linux's step (macOS's are in test_release)
 
     def test_contributor_docs_name_the_runner(self):
         for doc in ("AGENTS.md", "CONTRIBUTING.md"):
