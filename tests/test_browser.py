@@ -795,13 +795,14 @@ class How(Case):
       const star = svg.querySelector("use").getBoundingClientRect(), dots = [...svg.querySelectorAll("circle")].filter(c => c.getClientRects().length && c.getBoundingClientRect().width).map(c => middle(c.getBoundingClientRect()));
       const points = [...document.querySelectorAll(".points > li")].map(li => { const all = [...li.children].flatMap(look.boxes), b = { left: Math.min(...all.map(r => r.left)) - x, right: Math.max(...all.map(r => r.right)) - x, top: Math.min(...all.map(r => r.top)) - y, bottom: Math.max(...all.map(r => r.bottom)) - y };
         return { words: [...li.children].map(look.text), ...b, near: Math.hypot(Math.max(b.left, -b.right, 0), Math.max(b.top, -b.bottom, 0)) }; });
-      return { ring: 140 * k, dot: 6.5 * k, dots, points, star: { left: star.left - x, right: star.right - x, top: star.top - y, bottom: star.bottom - y } }; })()"""
+      const arcs = [...svg.querySelectorAll('path[stroke^="url(#q"]')].filter(a => a.getClientRects().length && a.getBoundingClientRect().width).length;
+      return { ring: 140 * k, dot: 6.5 * k, dots, arcs, points, star: { left: star.left - x, right: star.right - x, top: star.top - y, bottom: star.bottom - y } }; })()"""
 
     def around(self, page, size):
         """The four points stand around the star, clockwise from the top, each by its dot on the ring, and nothing touches."""
         seen = page.js(self.ROUND)
         self.assertEqual([p["words"] for p in seen["points"]], self.POINTS, size)
-        self.assertEqual(len(seen["dots"]), 4, size)
+        self.assertEqual((len(seen["dots"]), seen["arcs"]), (4, 4), size)
         for (dx, dy), p, dot in zip(((0, -1), (1, 0), (0, 1), (-1, 0)), seen["points"], sorted(seen["dots"], key=lambda d: ((0, -1), (1, 0), (0, 1), (-1, 0)).index((round(d[0] / seen["ring"]), round(d[1] / seen["ring"]))))):
             self.assertAlmostEqual(dot[0], dx * seen["ring"], delta=1.5, msg=size)
             self.assertAlmostEqual(dot[1], dy * seen["ring"], delta=1.5, msg=size)
@@ -821,6 +822,7 @@ class How(Case):
         seen = page.js(self.ROUND)
         self.assertEqual([p["words"] for p in seen["points"]], self.POINTS, size)
         self.assertEqual(seen["dots"], [], size)
+        self.assertEqual(seen["arcs"], 0, (size, "the ring's arcs are there without its words"))
         floor = seen["star"]["bottom"]
         for p in seen["points"]:
             self.assertGreater(p["top"], floor, (size, p["words"]))
