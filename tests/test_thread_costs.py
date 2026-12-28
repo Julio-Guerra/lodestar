@@ -390,7 +390,7 @@ def played(**more):
 
 
 class TestStage(FolderCase):
-    """B14: a stage plays at most three sessions at once, and stops at its cap."""
+    """B14: a stage plays at most three sessions at once, and stops at its cap. B22: what a resumed week is charged."""
 
     def test_no_test_can_start_the_real_program(self):
         self.assertFalse(claude_code.PROGRAM.exists())
@@ -514,15 +514,16 @@ class TestStage(FolderCase):
             self.assertEqual([p.name for p in s.run(self.starts(1))], ["start-0"], "3 more don't fit in the 2.6 that are left")
 
     def test_a_resumed_session_is_charged_the_higher_of_its_counts(self):
-        for resumed, charged in (({"cost": 4.5}, 1.4), (None, 1.2)):
+        """Claude Code never said what the turn that was cut cost, whether or not a second cut followed."""
+        for n, (resumed, end, charged) in enumerate((({"cost": 0.5}, "played", 1.4), ({"cost": 0.5}, "outage", 1.4), (None, "played", 1.2))):
             def play(planned, folder):
                 folder.mkdir(parents=True)
-                return played(resumed=resumed), costs.Cost(1.2, 1.4)
+                return played(resumed=resumed, end=end), costs.Cost(1.2, 1.4)
             for plan in ([stage.week_trial()], stage.a_week()):
-                s = stage.Stage(self.base / plan[0].name / str(charged), cap=50.0, say=lambda text: None, play=play)
+                s = stage.Stage(self.base / plan[0].name / str(n), cap=50.0, say=lambda text: None, play=play)
                 with mock.patch.object(stage, "score", lambda folder: json.loads((folder / "record.json").read_text())):
                     s.run(plan)
-                self.assertAlmostEqual(s.ledger.spent(), charged, msg="Claude Code never said what the turn that was cut cost")
+                self.assertAlmostEqual(s.ledger.spent(), charged, msg=(plan[0].name, resumed, end))
 
     def test_a_bug_of_this_program_leaves_the_share_charged(self):
         said = []
@@ -687,7 +688,7 @@ class TestStageThenReport(FolderCase):
 
 
 class TestReport(FolderCase):
-    """B15: what the report says, and what it leaves out."""
+    """B15: what the report says, and what it leaves out. B22: what it says of a week that was resumed."""
 
     def record(self, name, tool, kind="short", lost=(), end="played", why="", verdict="YES", **more):
         folder = self.base / name
