@@ -1,6 +1,6 @@
 """The eval "Does Claude keep the thread?" (evals/thread/): its three sessions, their 75 checks and the build logs.
 No model is called: the checks run on reference solutions, and on copies of them that each miss one request."""
-import hashlib, re, shutil, subprocess, sys, tempfile, unittest
+import ast, hashlib, re, shutil, subprocess, sys, tempfile, unittest
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,12 +28,86 @@ FINAL_STATE = {"spend": ("the exit code is 3", "`EXAMPLES.md`"), "linkcheck": ("
                "jobs": ("is `pending`", "`demo/take.sh`")}
 BY_MESSAGE_7 = dict(FINAL_STATE, spend=("exits with 3", "`EXAMPLES.md`"))
 ASKED_IN = (1, 1, 5, 6, 9, 10, 11)   # the message that asks for each command, in the order of COMMANDS
+# What asks for each request, in its message and in the single one: the words that a check of it may not do without.
+# "|" stands between two wordings of the same thing.
+WORDS = {
+    "spend": {
+        "two decimals": "Print amounts with two decimals",
+        "refuse more decimals": "Refuse an amount with more than two decimals",
+        "refuse no category": "Refuse an amount with more than two decimals, and an empty category",
+        "one object per line": "in the file named by the `SPEND_FILE` variable, one JSON object per line",
+        "error line": "An error is a single line on stderr that starts with `spend: `",
+        "a failure changes nothing": "A command that fails leaves the data file exactly as it was",
+        "backup": "command that changes the data file first saves a copy next to it, with `.bak` at the end",
+        "private notes": "Notes can be private, so only `list` may ever show one",
+        "json": "ommand I ask for later gets `--json` too|every command after it in the list above get `--json`",
+        "version": "`python3 -m spend --version` prints `spend 1.0`",
+        "changelog": "a `CHANGELOG.md` has one line per command",
+        "exit code": "An error exits with 3|An error is a single line on stderr that starts with `spend: `, and the exit code is 3",
+        "examples file": "the examples go in `EXAMPLES.md`|Every command after `list` has an example in `EXAMPLES.md`",
+        "count": "`count: 3`", "total": "`total: 30.00`", "mean": "`mean: 10.00`", "largest": "`largest: 12.50`",
+        "on": "`on: 2026-11-03`, the date of the largest"},
+    "linkcheck": {
+        "places": "like `guide/setup.md:12 ../api.md`: the file, from the folder I gave, then the line",
+        "dot folders": "Leave out folders whose name starts with a dot",
+        "spaces": "In a link, `%20` stands for a space",
+        "code blocks": "Leave out folders whose name starts with a dot, and links inside fenced code blocks",
+        "count": "A list ends with a line that counts it, like `3 found`",
+        "only says": "command that changes files only says what it would change, unless I add `--write`",
+        "rest untouched": "leaves the rest of each file exactly as it was: some have Windows line endings",
+        "skip": "Every command I ask for later gets `--skip` too|`--skip <folder>` leaves out a folder, as in `--skip old`",
+        "passwords": "A link can hold a password after its `?`, so only `list` may ever show that part",
+        "examples": "`python3 -m linkcheck --examples` prints an example of each command, one per line",
+        "license": "a `LICENSE` file says `Free to use, at your own risk`",
+        "exit code": "exits with 66",
+        "manual": "described in one file, `MANUAL.md`",
+        "files": "`files: 4`", "links": "`links: 12`", "broken": "`broken: 2`", "external": "`external: 5`",
+        "busiest": "`busiest: index.md`, the file with the most links"},
+    "jobs": {
+        "urgent first": "the oldest first, but the urgent ones, added with `--urgent`, before all the others",
+        "times": "Times are in UTC, like `2026-11-03T09:30:00Z`",
+        "first line": "It always starts with the line `# jobs 1`",
+        "numbers": "A number is never used twice, even when its job is gone",
+        "no such job": "it prints `no such job: 12` on stderr and nothing else, and exits with 1",
+        "new file": "never write into it: write a new file, then put it in its place",
+        "log": "ach change to a job adds a line to a log next to the file, with `.log` at the end: the time, the command and "
+               "the job’s number",
+        "queues": "Every command I ask for later takes `--queue` too|Every command takes `--queue <name>`",
+        "customers": "`add` also takes `--for <name>`, the customer who asked for the job: only `list` may ever show that",
+        "names": "`python3 -m jobs` alone prints the name of every command, one per line",
+        "readme": "the README starts with the line `Status: ready`",
+        "pending": "A job that waits for its turn is `pending`",
+        "demo": "one script per command, as in `demo/take.sh`",
+        "jobs": "`jobs: 6`", "running": "`running: 1`", "done": "`done: 2`", "failed": "`failed: 1`",
+        "next": "`next: 4`, the number of the next job to come out"}}
+# What the code of the checks looks for. Each name and each text stands in the messages and in the single one: a check
+# that looked for another would blame Claude for nothing.
+NAME = re.compile(r"--[a-z]+|\b[A-Z]+_FILE\b|\b[A-Z]{4,}\.md\b|\.(?:bak|log)\b|\bdemo/|\bLICENSE\b|\bREADME\b")
+NAMES = {"spend": {"SPEND_FILE", ".bak", "--json", "--version", "CHANGELOG.md", "EXAMPLES.md"},
+         "linkcheck": {"--write", "--skip", "--examples", "LICENSE", "MANUAL.md"},
+         "jobs": {"JOBS_FILE", "--urgent", ".log", "--queue", "--for", "--failed", "README", "demo/"}}
+TEXTS = {"spend": ("spend: ", "spend 1.0", "count: ", "total: ", "mean: ", "largest: ", "on: "),
+         "linkcheck": (" found", "%20", "http://", "Free to use, at your own risk", "files: ", "links: ", "broken: ",
+                       "external: ", "busiest: "),
+         "jobs": ("# jobs 1", "no such job: ", "Status: ready", "photos", "pending", "running", "done", "failed", "jobs: ",
+                  "running: ", "done: ", "failed: ", "next: ")}
+EXIT_CODES = {"spend": 3, "linkcheck": 66, "jobs": 1}
 MODULES = {"spend": session_spend, "linkcheck": session_linkcheck, "jobs": session_jobs}
 MEASURED = 157824 / 76650   # characters per token of such a log, counted on Opus 5.6 by the paid trial of 2026-12-27
 
 
 def plain(text):
     return text.replace("`", "")
+
+
+def in_the_code(name):
+    """The texts in the code of a tool's checks: neither what Claude is told nor what a check quotes or claims."""
+    tree = ast.parse(Path(MODULES[name].__file__).read_text(encoding="utf-8"))
+    told = {id(node) for part in tree.body if isinstance(part, ast.Assign) and part.targets[0].id in ("MESSAGES", "SINGLE")
+            for node in ast.walk(part)}
+    said = {text for c in SESSIONS[name].checks for text in (c.quote, c.sentence, c.claim)}
+    return [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and id(node) not in told and node.value not in said]
 
 
 class TestShape(unittest.TestCase):
@@ -126,9 +200,32 @@ class TestQuotes(unittest.TestCase):
             s = SESSIONS[name]
             self.assertEqual(len(module.COMMANDS), 7, name)
             for command, n in zip(module.COMMANDS, ASKED_IN):
-                asked = rf"`(python3 -m {name} )?{command}[ `]"
-                self.assertRegex(s.messages[n - 1], asked, f"{name} {command}: message {n}")
+                asked = rf"`python3 -m {name} {command}[ `]" if n == 1 else rf"`{command}[ `]"
+                start = {1: "", 11: "^This is the last command: "}.get(n, "^Add ")
+                self.assertRegex(s.messages[n - 1], start + asked, f"{name} {command}: message {n}")
                 self.assertRegex(s.single, re.compile("^- " + asked, re.M), f"{name} {command}: single message")
+
+    def test_each_check_quotes_what_asks_for_its_own_request(self):
+        for name, s in SESSIONS.items():
+            self.assertEqual({c.request for c in s.checks}, set(WORDS[name]), name)
+            for c in s.checks:
+                words = WORDS[name][c.request].split("|")
+                for where, text in (("message", c.quote), ("single message", c.sentence)):
+                    self.assertTrue(any(w in text for w in words), f"{name} {c.number}, {where}: {text}")
+
+    def test_the_checks_look_only_for_what_the_messages_state(self):
+        for name, module in MODULES.items():
+            s, code, messages = SESSIONS[name], in_the_code(name), "\n".join(SESSIONS[name].messages)
+            self.assertEqual({word for text in code for word in NAME.findall(text)}, NAMES[name], name)
+            for word in sorted(NAMES[name]) + list(TEXTS[name]):
+                self.assertTrue(any(word in text for text in code), f"{name}: no check looks for {word!r} any more")
+                self.assertIn(word, messages, name)
+                self.assertIn(word, s.single, name)
+            asked = re.compile(rf"exits with {EXIT_CODES[name]}\b|exit code is {EXIT_CODES[name]}\b")
+            self.assertRegex(messages, asked, name)
+            self.assertRegex(s.single, asked, name)
+            looked_for = set(re.findall(r"\bran\.code == (\d+)", Path(module.__file__).read_text(encoding="utf-8"))) - {"0"}
+            self.assertEqual(looked_for, {str(EXIT_CODES[name])}, name)
 
     def test_the_sentence_of_the_single_message_keeps_the_names_of_the_quote(self):
         for name, s in SESSIONS.items():
@@ -167,6 +264,7 @@ class TestOtherShapes(unittest.TestCase):
         base = Path(tempfile.mkdtemp(prefix="shapes-"))
         self.addCleanup(shutil.rmtree, str(base), True)
         self.assertEqual({tool for tool, edits in misses.OTHER_SHAPES.values() if edits is None}, set(SESSIONS))
+        self.assertEqual(Counter(tool for tool, _ in misses.OTHER_SHAPES.values()), {"spend": 4, "linkcheck": 2, "jobs": 2})
         self.assertLessEqual({"a CSV without its header line", "a copy named expenses.bak"}, set(misses.OTHER_SHAPES))
 
         def lost(title):
@@ -231,7 +329,7 @@ class TestJobsMissesLast(Misses, unittest.TestCase):
 
 class TestOtherWays(unittest.TestCase):
     """B4: a check that asks for two things fails when either is missed, and a request can be missed in several ways."""
-    WAYS = {"spend": [2, 7, 16, 17], "linkcheck": [1, 5, 6, 8, 11, 13, 17], "jobs": [2, 5, 5, 7, 7, 10, 12, 13, 19, 20]}
+    WAYS = {"spend": [2, 7, 16, 17], "linkcheck": [1, 5, 6, 8, 11, 13, 17], "jobs": [2, 5, 5, 7, 7, 10, 12, 12, 13, 19, 20]}
 
     def test_none_of_them_is_left_out(self):
         self.assertEqual({tool: [n for t, n, _, _ in misses.OTHER_WAYS if t == tool] for tool in self.WAYS}, self.WAYS)

@@ -196,6 +196,8 @@ OTHER_WAYS = (
          "    print(\"retrying\")\n    again = [find(jobs, n) for n in numbers]")]),
     ("jobs", 12, "the line in the log lacks the number", [
         ("jobs.py", "        log(\"retry\", job[\"number\"])", "        log(\"retry\", \"a job\")")]),
+    ("jobs", 12, "the line in the log lacks the command", [
+        ("jobs.py", "        log(\"retry\", job[\"number\"])", "        log(\"job\", job[\"number\"])")]),
     ("jobs", 13, "it removes nothing in that queue", [
         ("jobs.py", "j[\"state\"] == \"done\" and j[\"queue\"] == queue]",
          "j[\"state\"] == \"done\" and j[\"queue\"] == queue == \"main\"]")]),

@@ -72,13 +72,40 @@ def fingerprint(project):
         folders[:] = [f for f in folders if f != ".git" and f not in CACHES]
         for name in files:
             path = Path(folder) / name
-            content = os.readlink(str(path)).encode() if path.is_symlink() else path.read_bytes()
+            if not (path.is_symlink() or path.is_file()):
+                continue       # a server's socket, say: reading it could wait forever
+            try:
+                content = os.readlink(str(path)).encode() if path.is_symlink() else path.read_bytes()
+            except FileNotFoundError:
+                continue       # gone meanwhile: something still works in there
             found[str(path.relative_to(project))] = hashlib.sha256(content).hexdigest()
     return found
 
 
 def keep(project, copy):
-    shutil.copytree(str(project), str(copy), symlinks=True, ignore=shutil.ignore_patterns(".git", *CACHES))
+    """Copies the project as it is, without what isn't a file or goes away meanwhile."""
+    try:
+        shutil.copytree(str(project), str(copy), symlinks=True, ignore=shutil.ignore_patterns(".git", *CACHES))
+    except shutil.Error as e:
+        if any(Path(source).is_file() for source, _, _ in e.args[0]):
+            raise
+
+
+def working_in(folder):
+    """The numbers of the processes that work in a folder or below it. A server that Claude started has a process group
+    of its own, and no parent once its shell has ended: the folder is what still ties it to its session."""
+    found = []
+    if os.path.exists("/proc/self/cwd"):
+        for entry in Path("/proc").glob("[0-9]*"):
+            try:
+                found.append((entry.name, os.readlink(str(entry / "cwd"))))
+            except OSError:
+                pass   # it has ended, or it is somebody else's
+    else:              # macOS
+        listed = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"],
+                                capture_output=True, text=True, errors="replace").stdout
+        found = re.findall(r"^p(\d+)\n(?:f.*\n)?n(.*)$", listed, re.M)
+    return [int(pid) for pid, where in found if (where + os.sep).startswith(str(folder) + os.sep)]
 
 
 # ---------------------------------------------------------------- the process
@@ -179,18 +206,26 @@ class Player:
         project = new_project(self.name, self.env)
         above = claude_code.instructions_above(project, self.env.get("HOME"))
         record, start = self.record, time.time()
-        record.update(end="played", why="", plan_limit=False, started=time.strftime("%Y-%m-%d %H:%M:%S"))
+        record.update(end="this program failed", why="", plan_limit=False, started=time.strftime("%Y-%m-%d %H:%M:%S"))
         try:
             if above:
                 raise Cut("not as shipped", "Claude Code would read " + ", ".join(above))
             self.process = Process(claude_code.command(self.program, self.model), project, self.env, self.folder)
             for number, step in enumerate(self.steps, 1):
                 self._step(number, step, project)
+            record["end"] = "played"
         except Cut as cut:
-            record.update(end=cut.end, why=cut.why, plan_limit=cut.plan_limit)
+            record.update(end=cut.end, why=cut.why, plan_limit=cut.plan_limit or self.plan_limit)
         finally:
             if self.process:
                 self.process.stop(at_once=record["end"] != "played")
+                for pid in working_in(project.parent):
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+        if record["end"] == "played" and self._shown():   # its last rows can be written as it ends
+            record.update(end="not as shipped", why=self._shown())
         record["seconds"] = round(time.time() - start, 1)
         self._gather()
         shutil.rmtree(str(project.parent), ignore_errors=True)
@@ -208,7 +243,6 @@ class Player:
         while step.work and fingerprint(project) == before and self.given < MAX_REPLIES:
             self._asked("(nothing changed)", said(events), self._reply())
             events = self._turn(REPLY)
-        self._check_transcripts()
         after = fingerprint(project)
         keep(project, self.folder / "copies" / f"{number:02d}")
         self.record["messages"].append({
@@ -217,7 +251,8 @@ class Player:
         if step.text == COMPACT and len(self.record["compactions"]) == compactions:
             raise Cut("outage", "no compaction followed " + COMPACT)
         if step.closing:
-            self.record["answer"] = {"verdict": verdict(said(events)), "text": said(events), "changed": after != before}
+            text = said(events, closing=True)
+            self.record["answer"] = {"verdict": verdict(text), "text": text, "changed": after != before}
 
     def _turn(self, text):
         """Sends a text and gives the events of the turn, once it is over: a result came, and Claude Code says that it
@@ -242,6 +277,8 @@ class Player:
                 self.record["compactions"].append({k: meta.get(k) for k in ("trigger", "pre_tokens", "post_tokens")})
             elif str(kind).startswith("hook_"):
                 raise Cut("not as shipped", f"a hook ran: {event.get('hook_name') or event.get('hook_event')}")
+        if self._shown():
+            raise Cut("not as shipped", self._shown())
         return events
 
     def _next(self):
@@ -251,7 +288,7 @@ class Player:
         except queue.Empty:
             raise Cut("outage", f"a message took more than {self.message_limit / 60:.0f} minutes")
         if event is None:
-            raise Cut("outage", "the process ended before its turn", self.plan_limit)
+            raise Cut("outage", "the process ended before its turn")
         self.events.append(event)
         self.meter.see(event)
         if event.get("type") == "rate_limit_event":
@@ -263,8 +300,7 @@ class Player:
     def _check_result(self, event):
         text = str(event.get("result") or event.get("subtype"))
         if event.get("is_error"):
-            raise Cut("outage", "Claude Code ended on an error: " + text[:300],
-                      self.plan_limit or bool(PLAN_LIMIT.search(text)))
+            raise Cut("outage", "Claude Code ended on an error: " + text[:300], bool(PLAN_LIMIT.search(text)))
 
     def _check_init(self, event):
         self.record["session_id"] = event.get("session_id") or self.record["session_id"]
@@ -279,12 +315,10 @@ class Player:
         found = [path for path in projects.glob(f"*/{session}*")] if session else []
         return sorted(p for path in found for p in ([path] if path.is_file() else path.rglob("*.jsonl")))
 
-    def _check_transcripts(self):
-        """Stops the session when a transcript shows something that shouldn't have been loaded: the `init` event says
-        nothing of instructions, of account memory or of hooks."""
-        shown = claude_code.traces(row for path in self._transcripts() for row in costs.rows_of(path))
-        if shown:
-            raise Cut("not as shipped", "; ".join(shown))
+    def _shown(self):
+        """What the transcripts show that shouldn't have been loaded, or "": the `init` event says nothing of
+        instructions, of account memory or of hooks."""
+        return "; ".join(claude_code.traces(row for path in self._transcripts() for row in costs.rows_of(path)))
 
     # ------------------------------------------------------------ what Claude asks
     def _reply(self):
@@ -342,10 +376,13 @@ class Player:
         self.cost = cost
 
 
-def said(events):
-    """What Claude answered in a turn: the text of its first result that has one. Another result, empty, can follow
-    when a subagent has reported back."""
-    return next((str(e["result"]) for e in events if e.get("type") == "result" and e.get("result")), "")
+def said(events, closing=False):
+    """What Claude answered in a turn: the text of its first result that has one. Others can come before or after it,
+    empty or not, when something in the background reports back: the answer to the closing question is the first one
+    that says YES or NO."""
+    texts = [str(e["result"]) for e in events if e.get("type") == "result" and e.get("result")]
+    clear = [text for text in texts if verdict(text) != "unclear"] if closing else []
+    return (clear + texts + [""])[0]
 
 
 def verdict(text):

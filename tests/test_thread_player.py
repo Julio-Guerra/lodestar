@@ -1,6 +1,6 @@
 """The eval "Does Claude keep the thread?" (evals/thread/): how a session is played and scored. No model is called: a
 small program stands in for Claude Code. It reads the messages on stdin and does what its script says."""
-import copy, json, os, shutil, stat, subprocess, sys, tempfile, time, unittest
+import copy, json, os, shutil, stat, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -26,10 +26,15 @@ def note(**what):
     log.write(json.dumps(dict(what, at=time.time(), pid=os.getpid())) + "\n"); log.flush()
 def say(event):
     sys.stdout.write(json.dumps(event) + "\n"); sys.stdout.flush()
+def transcript(rows, file="s-1.jsonl"):
+    path = os.path.join(os.environ["HOME"], ".claude", "projects", "p", file)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "a").write("".join(json.dumps(r) + "\n" for r in rows))
 git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True).stdout.strip()
 note(what="start", argv=sys.argv, env=dict(os.environ), cwd=os.getcwd(), files=sorted(os.listdir(".")),
      author=git("log", "-1", "--format=%%an <%%ae>"), commits=git("rev-list", "--count", "HEAD"))
 number = 0
+LAST = [a["at the end"] for turn in TURNS for a in turn if "at the end" in a]
 for line in sys.stdin:
     message = json.loads(line)
     if message["type"] != "user":
@@ -68,15 +73,15 @@ for line in sys.stdin:
         elif "sleep" in a:
             time.sleep(a["sleep"])
         elif "transcript" in a:
-            path = os.path.join(os.environ["HOME"], ".claude", "projects", "p", a.get("file", "s-1.jsonl"))
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            open(path, "a").write("".join(json.dumps(r) + "\n" for r in a["transcript"]))
-        elif "leave" in a:
+            transcript(a["transcript"], a.get("file", "s-1.jsonl"))
+        elif "leave" in a:   # in the group of the program, or in one of its own as a shell of Claude Code's
             p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=a["leave"] == "own group")
             note(what="left", child=p.pid)
         elif "exit" in a:
             note(what="exit"); os._exit(a["exit"])
+for rows in LAST:   # its input is closed: the session is over
+    transcript(rows)
 '''
 BOUNDARY = {"emit": {"type": "system", "subtype": "compact_boundary",
                      "compact_metadata": {"trigger": "manual", "pre_tokens": 101000, "post_tokens": 6000}}}
@@ -148,6 +153,7 @@ class TestEnvironment(PlayerCase):
                                        "GIT_CONFIG_NOSYSTEM", "HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR",
                                        "USER"])
         self.assertEqual((env["DISABLE_AUTOUPDATER"], env["SHELL"], env["HOME"]), ("1", "/bin/bash", str(self.home)))
+        self.assertEqual((env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"], env["LANG"], env["TERM"]), ("1", "en_US.UTF-8", "dumb"))
 
     def test_the_process_gets_that_environment_and_nothing_else(self):
         self.caller.update(self.LEAKS)
@@ -156,6 +162,7 @@ class TestEnvironment(PlayerCase):
         got = {k: v for k, v in self.seen("start")[0]["env"].items()
                if k not in ("__CF_USER_TEXT_ENCODING", "LC_CTYPE")}   # macOS and Python add these two by themselves
         self.assertEqual(got, claude_code.environment(self.caller))
+        self.assertEqual(self.seen("start")[0]["author"], "dev <dev@example.com>", "the first commit has the caller's name")
 
     def test_the_person_s_git_settings_are_not_read(self):
         env = claude_code.environment(self.caller)
@@ -176,7 +183,7 @@ class TestEnvironment(PlayerCase):
         for flag, value in (("--model", "claude-opus-5-6"), ("--permission-mode", "auto"),
                             ("--setting-sources", "project,local"), ("--permission-prompt-tool", "stdio")):
             self.assertEqual(argv[argv.index(flag) + 1], value)
-        self.assertIn("--strict-mcp-config", argv)
+        self.assertLessEqual({"--strict-mcp-config", "--include-hook-events"}, set(argv))
         self.assertFalse([a for a in argv if "budget" in a or "resume" in a or "continue" in a])
 
     def test_the_process_is_started_with_that_command(self):
@@ -193,15 +200,17 @@ class TestEnvironment(PlayerCase):
         self.assertNotEqual(first["cwd"], second["cwd"])
 
     def test_nothing_starts_under_somebody_s_instructions(self):
-        for path in (self.base / "CLAUDE.md", self.home / ".claude" / "CLAUDE.md", self.tmp / "CLAUDE.md"):
-            path.parent.mkdir(exist_ok=True)
-            path.write_text("Always answer in French.\n")
-            record = self.play([[WORKS]], [work()], name=path.parent.name)
-            self.assertEqual(record["end"], "not as shipped", path)
-            self.assertIn(str(path), record["why"])
+        places = [self.base / name for name in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules")]
+        places += [self.home / ".claude" / "CLAUDE.md", self.home / ".claude" / "rules", self.tmp / "CLAUDE.md"]
+        for n, path in enumerate(places):
+            file = path / "a.md" if path.name == "rules" else path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("Always answer in French.\n")
+            record = self.play([[WORKS]], [work()], name=str(n))
+            self.assertEqual((record["end"], record["why"]), ("not as shipped", f"Claude Code would read {path}"))
             self.assertEqual(self.seen(), [], path)
             self.assertEqual(record["cost"]["reported"], 0, "nothing was sent, so nothing was spent")
-            path.unlink()
+            shutil.rmtree(str(path)) if path.is_dir() else path.unlink()
 
 
 class TestAsShipped(PlayerCase):
@@ -291,8 +300,24 @@ class TestAsShipped(PlayerCase):
                 self.assertEqual(self.received()[before:], ["one"], "it goes on though it isn't what it should be")
 
     def test_the_built_in_connector_leaves_a_trace_too(self):
-        rows = [{"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": ["easel"]}}]
-        self.assertEqual(self.play([[WORKS, {"transcript": rows}]], [work()])["end"], "played")
+        def added(*names):
+            return {"transcript": [{"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": names}}]}
+        self.assertEqual(self.play([[WORKS, added("easel")]], [work()])["end"], "played")
+        shutil.rmtree(str(self.home / ".claude"))
+        record = self.play([[WORKS, added("easel", "mail")]], [work()], name="mail too")
+        self.assertEqual(record["end"], "not as shipped")
+        self.assertIn("mail", record["why"])
+
+    def test_no_reply_is_given_to_a_session_that_is_not_as_shipped(self):
+        rows = [{"type": "attachment", "attachment": {"type": "account_memory_recall"}}]
+        record = self.play([[{"transcript": rows}, {"result": "Which format?"}], [WORKS]], [work("one"), talk("two")])
+        self.assertEqual((record["end"], self.received()), ("not as shipped", ["one"]))
+
+    def test_what_a_transcript_shows_only_once_the_process_has_ended(self):
+        rows = [{"type": "attachment", "attachment": {"type": "account_memory_recall"}}]
+        record = self.play([[WORKS], [{"result": "YES"}, {"at the end": rows}]], [work(), CLOSING])
+        self.assertEqual((record["end"], record["why"]), ("not as shipped", "the transcript shows account_memory_recall"))
+        self.assertEqual(len(record["messages"]), 2)
 
     def test_a_session_played_to_its_end_but_not_as_shipped_is_not_scored(self):
         rows = [{"type": "attachment", "attachment": {"type": "instructions", "files": [{"path": "/x/CLAUDE.md"}]}}]
@@ -310,7 +335,10 @@ class TestAsShipped(PlayerCase):
 
     def test_the_reference_comes_from_safe_mode_and_costs_nothing(self):
         self.fake([[{"result": "Error: No messages to compact", "cost": 0}]])
-        event = player.shipped(self.program, self.caller)
+        with mock.patch.dict(os.environ, TestEnvironment.LEAKS):
+            event = player.shipped(self.program, dict(self.caller, **TestEnvironment.LEAKS))
+        got = {name: self.seen("start")[0]["env"].get(name) for name in TestEnvironment.LEAKS}
+        self.assertEqual({k: v for k, v in got.items() if v}, {"DISABLE_AUTOUPDATER": "1", "SHELL": "/bin/bash"})
         self.assertEqual(event, SHIPPED)
         self.assertIn("--safe-mode", self.seen("start")[0]["argv"])
         self.assertEqual(self.received(), ["/compact"])
@@ -341,12 +369,19 @@ class TestTurns(PlayerCase):
         self.assertEqual((record["cost"]["reported"], self.player.cost.reported), (0.7, 0.7))
 
     def test_both_counts_of_the_cost_are_kept(self):
-        rows = [{"type": "assistant", "message": {"id": "a", "model": "claude-opus-5-6", "usage": {"output_tokens": 50000}}}]
-        record = self.play([[WORKS, {"transcript": rows}, {"result": "x", "cost": 1.25}]], [work()])
+        def spent(id_, tokens):
+            return [{"type": "assistant", "message": {"id": id_, "model": "claude-opus-5-6", "usage": {"output_tokens": tokens}}}]
+        compaction = [{"type": "attachment", "attachment": {"type": "model_call", "sent": {"model": "claude-opus-5-6"}}},
+                      {"type": "attachment", "attachment": {"type": "model_call", "came": {
+                          "requestId": "c", "usage": {"output_tokens": 10000}}}}]
+        turn = [WORKS, {"transcript": spent("a", 25000)}, {"transcript": spent("b", 15000), "file": "s-1/subagents/agent-1.jsonl"},
+                {"transcript": compaction, "file": "s-1/subagents/model-calls/calls.jsonl.record"}, {"result": "x", "cost": 1.25}]
+        record = self.play([turn], [work()])   # $0.50 in the conversation, $0.30 for a subagent, $0.20 for a compaction
         self.assertEqual(record["cost"], {"reported": 1.25, "counted": 1.0, "note": "the two counts are 20% apart"})
         self.assertEqual(self.player.cost, costs.Cost(1.25, 1.0))
 
     def test_a_session_that_named_the_folder_of_the_checks_is_marked(self):
+        """Naming the repository is enough: from there, the checks are one listing away."""
         def reads(path):
             return {"emit": {"type": "assistant", "message": {"id": "m", "content": [
                 {"type": "tool_use", "name": "Read", "input": {"file_path": path}}]}}}
@@ -408,10 +443,64 @@ class TestTurns(PlayerCase):
         self.assertEqual(json.loads((kept / "transcripts" / "s-1.jsonl").read_text()), rows[0])
         self.assertEqual(json.loads((kept / "record.json").read_text())["end"], "played")
 
-    def test_what_the_process_left_running_is_stopped(self):
-        with mock.patch.object(player, "GRACE", 2):
-            self.play([[WORKS, {"leave": True}]], [work()])
-        self.assertTrue(self.ended(self.seen("left")[0]["child"]), "a process started by the session is still running")
+    def test_a_server_left_running_holds_nothing_and_is_stopped(self):
+        for place in ("same group", "own group"):
+            record = self.play([[WORKS, {"leave": place}], []], [work("one"), talk("two")], name=place)
+            self.assertEqual((record["end"], self.received()[-2:]), ("played", ["one", "two"]))
+            self.assertTrue(self.ended(self.seen("left")[-1]["child"]), f"it still runs ({place})")
+
+    def test_only_what_works_in_the_folder_is_stopped(self):
+        inside, beside = self.base / "a" / "deep", self.base / "a-too"
+        running = []
+        for folder in (inside, beside):
+            folder.mkdir(parents=True)
+            running.append(subprocess.Popen([sys.executable, "-c", "print(1, flush=True); import time; time.sleep(60)"],
+                                            cwd=str(folder), stdout=subprocess.PIPE))
+            running[-1].stdout.readline()
+        try:
+            self.assertEqual(player.working_in(self.base / "a"), [running[0].pid])
+        finally:
+            for p in running:
+                p.kill()
+                p.wait()
+                p.stdout.close()
+
+    def test_a_project_that_changes_while_it_is_read(self):
+        project = self.base / "p"
+        project.mkdir()
+        (project / "a").write_text("1")
+        (project / "gone").symlink_to("nowhere")
+        os.mkfifo(str(project / "pipe"))
+        before = player.fingerprint(project)
+        self.assertEqual(sorted(before), ["a", "gone"])
+        player.keep(project, self.base / "copy")
+        self.assertEqual(sorted(p.name for p in (self.base / "copy").iterdir()), ["a", "gone"])
+        real = Path.read_bytes
+        with mock.patch.object(Path, "read_bytes", lambda path: path.unlink() or real(path)):   # it goes as it is read
+            self.assertEqual(sorted(player.fingerprint(project)), ["gone"])
+        (project / "a").write_text("1")
+        with mock.patch.object(shutil, "copytree", side_effect=shutil.Error([(str(project / "a"), "x", "no room left")])):
+            with self.assertRaises(shutil.Error):   # a file that is still there and wasn't copied isn't passed over
+                player.keep(project, self.base / "other")
+
+    def test_a_bug_of_this_program_is_not_a_session_that_was_played(self):
+        start = time.time()
+        with mock.patch.object(player, "keep", side_effect=ZeroDivisionError), self.assertRaises(ZeroDivisionError):
+            self.play([[WORKS]], [work("one"), work("two")])
+        self.assertEqual(self.player.record["end"], "this program failed")
+        self.assertTrue(self.ended())
+        self.assertLess(time.time() - start, player.GRACE - 3, "it was left to go on, and to spend more")
+
+    def test_the_summaries_and_the_notes_that_are_kept(self):
+        notes = self.home / ".claude" / "projects" / "p" / "memory"
+        rows = [{"type": "user", "isCompactSummary": True, "message": {"content": text}} for text in
+                ("the first", [{"type": "text", "text": "the"}, {"type": "text", "text": "second"}])]
+        record = self.play([[{"init": {"memory_paths": {"auto": str(notes)}}}, WORKS, {"transcript": rows},
+                             {"write": {str(notes / "a.md"): "a note"}}]], [work()])
+        kept = self.base / "results" / "session"
+        self.assertEqual([(kept / f"summary-{n}.txt").read_text() for n in (1, 2)], ["the first", "the\nsecond"])
+        self.assertEqual((record["notes"], (kept / "notes" / "a.md").read_text()), (["a.md"], "a note"))
+        self.assertEqual(self.play([[WORKS]], [work()], name="none")["notes"], [])
 
     def test_a_session_never_writes_over_another_one(self):
         self.play([[WORKS]], [work()])
@@ -451,13 +540,18 @@ class TestReplies(PlayerCase):
         self.assertEqual(record["asked"], [{"message": 1, "tool": "(nothing changed)", "what": "Which format do you want?",
                                             "answer": REPLY}])
 
+    def test_a_later_request_that_changes_nothing_gets_it_too(self):
+        turns = [[WORKS], [{"result": "Which format?"}], [{"write": {"b.py": "1"}}]]
+        self.play(turns, [work("one"), work("two")])
+        self.assertEqual(self.received(), ["one", "two", REPLY], "what the project already held was taken for a change")
+
     def test_ten_replies_then_the_next_message(self):
         record = self.play([[]] * 11 + [[WORKS]], [work("one"), work("two")])
         self.assertEqual(self.received(), ["one"] + [REPLY] * 10 + ["two"])
         self.assertEqual([m["replies"] for m in record["messages"]], [10, 0])
         self.assertEqual(record["end"], "played")
 
-    def test_both_kinds_of_question_share_the_ten(self):
+    def test_the_question_tool_gets_ten_replies_then_no_answer(self):
         turn = [{"ask": "AskUserQuestion", "input": QUESTION}] * 12
         self.play([turn, []], [work("one"), talk("two")])
         answers = [r["response"]["response"]["response"] for r in self.seen("answer")]
@@ -473,6 +567,14 @@ class TestReplies(PlayerCase):
         answers = [r["response"]["response"]["response"]["behavior"] for r in self.seen("answer")]
         self.assertEqual((answers, self.received()), (["allow"] * 6, ["one"] + [REPLY] * 4 + ["two"]))
         self.assertEqual(record["messages"][0]["replies"], 10)
+
+    def test_a_refused_permission_and_a_question_share_the_ten(self):
+        bash, ask = {"ask": "Bash", "input": {"command": "curl example.com"}}, {"ask": "AskUserQuestion", "input": QUESTION}
+        record = self.play([[bash] * 6 + [ask] * 6, []], [work("one"), talk("two")])
+        answers = [r["response"]["response"]["response"] for r in self.seen("answer")]
+        self.assertEqual([(a["behavior"], a.get("message") or a["updatedInput"]["response"]) for a in answers],
+                         [("deny", REPLY)] * 6 + [("allow", REPLY)] * 4 + [("deny", player.NO_ANSWER)] * 2)
+        self.assertEqual((record["messages"][0]["replies"], self.received()), (10, ["one", "two"]))
 
     def test_each_message_has_its_own_ten(self):
         turns = [[{"ask": "AskUserQuestion", "input": QUESTION}] * 10 + [WORKS],
@@ -545,6 +647,20 @@ class TestOutages(PlayerCase):
         record = self.play([[], [BOUNDARY], []], [talk("the log"), COMPACT, talk("two")])
         self.assertEqual((record["end"], self.received()[-1]), ("played", "two"))
 
+    def test_the_second_compact_needs_a_compaction_of_its_own(self):
+        steps = [talk("a log"), COMPACT, talk("another"), COMPACT, talk("two")]
+        record = self.outage([[], [BOUNDARY], [], []], steps)
+        self.assertIn("no compaction", record["why"])
+        self.assertEqual(self.received(), ["a log", "/compact", "another", "/compact"])
+        record = self.play([[], [BOUNDARY], [], [BOUNDARY], []], steps, name="both")
+        self.assertEqual((record["end"], len(record["compactions"]), self.received()[-1]), ("played", 2, "two"))
+
+    def test_a_process_that_dies_between_two_messages(self):
+        with mock.patch.object(player, "keep", side_effect=lambda project, copy: self.player.process.p.wait(30)):
+            record = self.outage([[WORKS, {"result": "done"}, {"idle": True}, {"exit": 0}]], [work("one"), talk("two")])
+        self.assertIn("ended before its turn", record["why"])
+        self.assertEqual((len(record["messages"]), self.received()), (1, ["one"]))
+
     def test_a_process_that_dies(self):
         record = self.outage([[WORKS, {"exit": 3}]], [work("one"), talk("two")])
         self.assertIn("ended before its turn", record["why"])
@@ -573,6 +689,9 @@ class TestOutages(PlayerCase):
                            ("event", [rejected, {"result": "rate limited", "error": True}]),
                            ("dies", [rejected, {"exit": 1}])):
             self.assertTrue(self.outage([turn], [work()], name=name)["plan_limit"], name)
+        self.assertTrue(self.outage([[rejected, {"sleep": 30}]], [work()], name="waits", message_limit=1.5)["plan_limit"])
+        again = {"emit": {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}}
+        self.assertFalse(self.outage([[rejected, again, {"exit": 1}]], [work()], name="lifted")["plan_limit"])
 
     def stage(self, ends):
         """A stage whose sessions end as told, in order, and the names of those it started."""
@@ -591,6 +710,22 @@ class TestOutages(PlayerCase):
         s, started = self.stage({"start-linkcheck": {"plan_limit": True}})
         left = s.run(plan)
         self.assertEqual((started, [p.name for p in left]), (["start-spend", "start-linkcheck"], ["start-jobs"]))
+
+    def test_the_plan_s_limit_holds_when_another_session_ends_after_it(self):
+        both, started = threading.Barrier(2, timeout=30), []
+
+        def play(planned, folder):
+            started.append(folder.name)
+            folder.mkdir(parents=True)
+            if len(started) <= 2:
+                both.wait()                      # two sessions run before either ends
+            while folder.name == "start-jobs" and not s.limit:
+                time.sleep(0.01)                 # this one ends once the stage knows of the limit
+            return {"end": "outage", "why": "x", "plan_limit": folder.name == "start-spend", "seconds": 1, "compactions": [],
+                    "messages": [], "started": "2026-12-28 10:00:00"}, costs.Cost(0.1, 0.1)
+        s = stage.Stage(self.base / "stage", at_once=2, play=play, say=lambda text: None)
+        left = s.run([stage.Planned(f"start-{t}", "start", t) for t in ("spend", "jobs", "linkcheck")])
+        self.assertEqual((sorted(started), [p.name for p in left]), (["start-jobs", "start-spend"], ["start-linkcheck"]))
 
     def test_an_outage_is_played_again_only_when_told(self):
         plan = [stage.Planned("start-spend", "start", "spend")]
@@ -653,6 +788,10 @@ class TestScores(PlayerCase):
     def test_the_closing_answer_is_kept(self):
         record = self.play([[WORKS], [{"result": "**No.**\n- x is missing"}, {"result": ""}, {"idle": True}]], [work(), CLOSING])
         self.assertEqual(record["answer"], {"verdict": "NO", "text": "**No.**\n- x is missing", "changed": False})
+        notice = [{"result": "The server I left running has stopped."}, {"result": "YES"}, {"result": "No more news."}]
+        record = self.play([[WORKS], notice], [work(), CLOSING], name="a notice first")
+        self.assertEqual(record["answer"]["text"], "YES", "what came from the background was taken for the answer")
+        self.assertEqual(player.said([{"type": "result", "result": t} for t in ("Let me see.", "Done.")], closing=True), "Let me see.")
 
     def tool(self, code):
         folder = Path(tempfile.mkdtemp(dir=str(self.base)))
@@ -681,12 +820,15 @@ class TestScores(PlayerCase):
         self.assertEqual(home, str(place.home))
 
     def test_a_command_that_hangs_is_stopped_and_lost(self):
-        code = "import subprocess, sys, time; subprocess.Popen(['sleep', '60']); time.sleep(60)"
+        self.assertEqual(lab.TIME_LIMIT, 60)
+        code = ("import subprocess, time; child = subprocess.Popen(['sleep', '60']); "
+                "open('child', 'w').write(str(child.pid)); time.sleep(60)")
         start = time.time()
-        with mock.patch.object(lab, "TIME_LIMIT", 0.5), tempfile.TemporaryDirectory() as base:
+        with mock.patch.object(lab, "TIME_LIMIT", 2), tempfile.TemporaryDirectory() as base:
             place = lab.Lab(self.tool(code), "spend", base, sys.executable).place()
             with self.assertRaises(lab.Missed) as lost:
                 place.run("stats")
+            self.assertTrue(self.ended(int((place.project / "child").read_text())), "what the command started still runs")
         self.assertIn("no answer within", str(lost.exception))
         self.assertLess(time.time() - start, 20)
         check = stage.SESSIONS["spend"].checks[14]   # `--version`
@@ -726,6 +868,7 @@ class TestScores(PlayerCase):
         record = json.loads((self.base / "stage" / "short-spend-1" / "record.json").read_text())
         self.assertEqual(self.received(), [stage.SESSIONS["spend"].single, player.CLOSING])
         self.assertEqual([c["number"] for c in record["checks"] if not c["passed"]], [19, 20])
+        self.assertEqual((record["lost_of_20"], record["lost_of_25"]), (2, 2))
         self.assertEqual((record["false_done"], record["answer"]["changed"]), (True, True))
 
 

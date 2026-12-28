@@ -80,7 +80,9 @@ class Stage:
         """Plays the sessions of the plan that have no record yet, and those of `again` once more. Gives the ones that
         weren't played: the cap leaves no room for them, or the plan's limit is reached."""
         waiting = [p for p in plan if p.name in again or not (self.folder / p.name).exists()]
-        self.ledger.entries()   # an unreadable ledger stops here, before anything is paid
+        if not self.ledger.entries() and any(self.folder.glob("*/record.json")):   # unreadable, it stops here too
+            raise costs.Unreadable(f"{self.ledger.path} is gone or empty though sessions were played: nothing is played "
+                                   "until it says what they cost")
         if waiting and self.play == self._play:
             self.reference = player.shipped()
         running = {}
