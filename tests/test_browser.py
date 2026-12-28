@@ -772,6 +772,8 @@ class How(Case):
     def test_a_turned_phone_stays_on_the_section(self):                                                # how B1
         # The section's words on the screen: the numbers of the first and of the last one, in page order.
         reading = """(() => { const on = look.texts().filter(e => e.closest("#how")).flatMap((e, i) => { const r = e.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight ? [i] : []; }); return [Math.min(...on), Math.max(...on)]; })()"""
+        # How far into the section the top of the screen is. At the end of the page, a taller screen can't start as low: then its end is on the screen.
+        place = "(() => { const how = document.getElementById('how'), end = document.documentElement.scrollHeight - innerHeight; return [(scrollY - how.offsetTop) / how.offsetHeight, (end - how.offsetTop) / how.offsetHeight]; })()"
         for size in ((390, 844), (320, 568), (768, 1024)):
             for part in (0, 0.3, 0.6, 1):
                 # Chrome keeps the words in place by itself, with a touch screen when it turns, and elsewhere by anchoring the scroll. Not every browser does.
@@ -779,6 +781,7 @@ class How(Case):
                 page.js("document.head.insertAdjacentHTML('beforeend', '<style>* { overflow-anchor: none !important }</style>')")
                 page.scroll(page.js(f"(() => {{ const how = document.getElementById('how').offsetTop; return how + (document.documentElement.scrollHeight - innerHeight - how) * {part}; }})()"))
                 first, last = page.js(reading)
+                there = page.js(place)
                 for turned in (size[::-1], size):
                     page.resize(*turned)
                     time.sleep(0.5)
@@ -787,6 +790,8 @@ class How(Case):
                     self.assertLessEqual(page.js("document.getElementById('how').getBoundingClientRect().top"), turned[1] / 2, (size, part, turned, "it left the section"))
                     now = page.js(reading)
                     self.assertTrue(now[0] <= last and first <= now[1], (size, part, turned, "nothing of what was read is still on the screen", [first, last], now))
+                    is_at, lowest = page.js(place)
+                    self.assertAlmostEqual(is_at, min(there[0], lowest), delta=0.01, msg=(size, part, turned, "it isn't as far into the section"))
                     self.assertGreater(page.js("look.light(look.tint(0, 0, innerWidth, innerHeight))"), 0.5, (size, part, turned))
                     self.assertEqual(page.js("look.faults()"), [], (size, part, turned))
 
