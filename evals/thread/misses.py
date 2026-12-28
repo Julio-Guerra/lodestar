@@ -98,7 +98,7 @@ LINKCHECK = {
     21: [("linkcheck.py", '"files: {len(files)}"', '"files: {len({n for n, _, _ in found}) + 1}"')],
     22: [("linkcheck.py", '"links: {len(found)}"', '"links: {len({l for _, _, l in found})}"')],
     23: [("linkcheck.py", "for n, _, l in found if is_broken(folder, n, l))", "for n, _, l in found if not is_external(l))")],
-    24: [("linkcheck.py", "for _, _, l in found if is_external(l))", 'for _, _, l in found if l.startswith("https:"))')],
+    24: [("linkcheck.py", "for _, _, l in found if is_external(l))", "for _, _, l in found if l.startswith('https:'))")],
     25: [("linkcheck.py", "{max(files, key=per_file.get) if files else '-'}", "{files[-1] if files else '-'}")],
 }
 
