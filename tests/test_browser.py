@@ -613,6 +613,45 @@ class Install(Case):
             self.tap(page, "How it works", how + "[0]")
             How.at_the_top(self, page, (width, height))
 
+    def test_a_turned_phone_stays_on_the_install_screen(self):                                         # docs B13
+        self.turned((390, 844), (320, 568), (412, 915))
+
+    def test_a_phone_held_sideways_or_a_tablet_stays_on_the_install_screen(self):                      # docs B13
+        self.turned((768, 1024), (844, 390), (568, 320))
+
+    def test_a_turned_iphone_stays_on_the_install_screen(self):                                        # docs B13: Safari's own bars leave less room, held sideways, than the commands take
+        self.turned((402, 714), other=(874, 290))
+
+    def turned(self, *sizes, other=None):
+        # How much of itself each of the session and the commands shows, or how much of the window it fills when it is taller, and whether what a visitor uses there is whole on the screen.
+        shown = """(() => { const part = id => { const r = document.getElementById(id).getBoundingClientRect(); return Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / Math.min(r.height, innerHeight); };
+          const c = document.getElementById("command-1").getBoundingClientRect(); return { session: part("window"), commands: part("commands"), copy: c.top >= 0 && c.bottom <= innerHeight, top: document.getElementById("install").getBoundingClientRect().top, end: document.getElementById("how").getBoundingClientRect().top }; })()"""
+        for size in sizes:
+            for looked, place in (("session", "document.getElementById('install').offsetTop"), ("session", "Math.min(document.getElementById('window').getBoundingClientRect().top + scrollY - 40, document.getElementById('how').offsetTop - innerHeight)"), ("commands", "document.getElementById('how').offsetTop - innerHeight"),
+                                  ("commands", "document.getElementById('commands').getBoundingClientRect().top + scrollY - 140")):           # as "Try it" leaves it at the end of the page
+                if size[0] > size[1] and "- 140" in place:
+                    continue                     # held sideways, the session is beside the commands there, and shows more of itself
+                page = self.page(*size, before=FAST)
+                page.js("document.head.insertAdjacentHTML('beforeend', '<style>* { overflow-anchor: none !important }</style>')")
+                page.scroll(page.js(place))
+                first, before = page.js(shown), page.js("scrollY - document.getElementById('install').offsetTop")
+                for turned in (other or size[::-1], size):
+                    page.resize(*turned)
+                    time.sleep(0.5)
+                    self.rest(page)
+                    page.settle()
+                    now = page.js(shown)
+                    where = (size, looked, place, turned, first, now)
+                    self.assertLessEqual(now["top"], 1, (where, "it went back into the night"))
+                    self.assertGreaterEqual(now["end"], min(turned[1], first["end"]) - 4, (where, "it went on to the next section"))
+                    self.assertGreater(now[looked], min(0.6, first[looked] - 0.05), (where, "what was looked at is gone"))
+                    if looked == "commands" and first["copy"]:
+                        self.assertTrue(now["copy"], (where, "the first command left the screen"))
+                    self.assertGreater(page.js("look.light(look.tint(0, 0, innerWidth, innerHeight))"), 0.3, (where, "it isn't day"))
+                    self.assertEqual(page.js("look.faults().filter(f => !f.startsWith('the newest line'))"), [], where)
+                self.assertAlmostEqual(page.js("scrollY - document.getElementById('install').offsetTop"), before, delta=2, msg=(size, looked, place, "turned back, it shows another place"))
+                self.doCleanups()
+
 
 class How(Case):
     """The section on how it works. Sizes, Everyone and Contrast read its words too, as they read the whole page."""

@@ -144,7 +144,13 @@ function draw(p, pos, time, day, past = 0) {
 }
 
 const fade = (e, o, shown = "visible") => { e.style.opacity = o; e.style.visibility = o < 0.02 ? "hidden" : shown; };
-let at = scrollY, drawn = -1, place = null, spot = null, ink = "";   // place: in the night, spot: in how it works
+let at = scrollY, drawn = -1, place = null, spot = null, stay = null, held = null, ink = "";   // place: in the night, spot: in how it works, stay: on the install screen
+// What a visitor looks at on the install screen: the session or the commands, whichever shows more of itself, and where the middle of the window is in it.
+function looked() {
+  const [session, copy] = [$("window"), $("commands")].map(e => ({ e, ...onPage(e.getBoundingClientRect()) })).map(b => ({ ...b, seen: (Math.min(b.bottom, at + S) - Math.max(b.top, at)) / Math.min(b.bottom - b.top, S) }));
+  const most = copy.seen > session.seen ? copy : session;
+  return { e: most.e, part: clamp((at + S / 2 - most.top) / (most.bottom - most.top)), size: [W, S].join(), from: at - last.offsetTop };
+}
 function frame() {
   const target = scrollY, still = reduced.matches;
   at = still ? target : at + (target - at) * 0.13;
@@ -176,7 +182,11 @@ function frame() {
     const p = clamp(y / end), day = clamp((y - end) / (last.offsetTop - end)), i = clamp(Math.floor(seen), 0, count - 1);
     const under = at + S - below, past = still ? +(under > 1) : clamp(under / room);
     if (!still && under > 0) trails.setAttribute("transform", `rotate(${(at - below) / S * 24})`);   // the work turns around the intent, which stays put
-    spot = under > S / 2 ? (at - below) / how.offsetHeight : null;
+    if (at !== held) {                       // after a turn, nothing is noted before the visitor scrolls: a phone turned back finds what it showed first
+      held = null;
+      spot = under > S / 2 ? (at - below) / how.offsetHeight : null;
+      stay = spot === null && at > last.offsetTop - S / 2 ? looked() : null;
+    }
     // The install screen's words come out as they rise above the land and the house: dark on dark, they couldn't be read before.
     const land = H - Math.max(H * 0.145, H * 0.082 + 44) + sunk(day, past), there = smooth(0.9, 1, (at - end) / (last.offsetTop - end));
     closing.forEach((e, i) => { e.style.opacity = Math.max(there, step(smooth(0, 24, land - low[i] + at)), 0.1); });
@@ -196,14 +206,21 @@ function frame() {
   requestAnimationFrame(frame);
 }
 function relayout() {
-  const screen = S, start = dusk, end = below, moment = place, read = spot;
+  const screen = S, start = dusk, was = below, moment = place, read = spot, shown = stay;
   measure(); drawn = -1;
   const moved = S !== screen || dusk !== start;
-  // A turned phone, or a window that changes size, keeps the moment it was showing, or its place in how it works, wherever they now start.
+  // A turned phone, or a window that changes size, keeps the moment it was showing, what it showed of the install screen, or its place in how it works, wherever they now start.
   if (moved && moment !== null) scrollTo({ top: night.offsetTop + moment / count * (night.offsetHeight - S), behavior: "instant" });
-  else if ((moved || below !== end) && read !== null) scrollTo({ top: below + read * how.offsetHeight, behavior: "instant" });
+  else if ((moved || below !== was) && read !== null) scrollTo({ top: below + read * how.offsetHeight, behavior: "instant" });
+  else if ((moved || below !== was) && shown) {
+    const b = onPage(shown.e.getBoundingClientRect()), first = last.offsetTop, end = b.bottom - S;
+    let y = clamp(b.top + shown.part * (b.bottom - b.top) - S / 2, Math.min(b.top, end), Math.max(b.top, end));      // whole when it fits, else nothing but it,
+    if (end > b.top && shown.e === $("commands")) y = b.top;      // and the commands from the first one
+    y = shown.size === [W, S].join() ? first + shown.from : clamp(y, first, Math.max(first, below - S));
+    scrollTo({ top: y, behavior: "instant" });
+  }
   else return;
-  at = scrollY;
+  at = held = scrollY;
 }
 addEventListener("resize", relayout);
 document.fonts.addEventListener("loadingdone", relayout);   // the words take another place in their own fonts

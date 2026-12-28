@@ -33,4 +33,3 @@ This branch, `gh-pages`, is the website and nothing else. It shares no history w
 
 - Look at screenshots while you work: open one with `tests/chrome.py` at any size, then `page.call("Page.captureScreenshot")`.
 - Chrome isn't enough. Open the page in Safari on an iPhone, or in its simulator, play the session and turn the phone. Safari cuts `position: fixed` boxes above its own bar, which is why the sky is sticky, and tells the new size before it changes layout.
-- Known fault: on the install screen, turning a phone upright goes back into the night.
