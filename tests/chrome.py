@@ -117,7 +117,7 @@ class Page:
     """A page of that size and pixel density, on its first visit. `before` is JavaScript run before the page's own.
     Whatever the machine's own settings, motion is reduced only when `reduced` is true, and the system is dark only when `dark` is."""
     def __init__(self, socket_url, url, width=1440, height=900, density=1, touch=False, reduced=False, scripts=True, before="", dark=False):
-        self.socket, self.calls, self.events, self.density = Socket(socket_url), 0, [], density
+        self.socket, self.calls, self.events, self.density, self.scripts = Socket(socket_url), 0, [], density, scripts
         for domain in ("Page", "Runtime", "Network"):
             self.call(domain + ".enable")
         self.resize(width, height, touch)
@@ -181,7 +181,11 @@ class Page:
         start = self.js("scrollY")
         self.js(f"scrollTo({{top: {y}, behavior: 'instant'}})")
         glide = abs(self.js("scrollY") - start)
-        time.sleep(0.1 + (math.log(max(glide, 1) / 0.4) / 0.139 / 60 if glide else 0))   # the glide at 60 images a second, then make sure
+        if self.scripts:                         # the glide, counted in images: a slow machine draws fewer in a second
+            images = 6 + (math.ceil(math.log(max(glide, 1) / 0.4) / 0.139) if glide else 0)
+            self.js(f"new Promise(done => {{ let left = {images}; const next = () => left-- ? requestAnimationFrame(next) : done(); next(); }})")
+        else:                                    # nothing glides, and Chrome counts no image
+            time.sleep(0.1)
         self.settle()
 
     def settle(self):
