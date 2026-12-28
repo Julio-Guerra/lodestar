@@ -61,6 +61,16 @@ def score(folder, python=None):
     return record
 
 
+def ledger_of(folder, cap=CAP):
+    """The ledger of a stage's folder. When it is gone or empty though sessions were played, what they cost is unknown:
+    nothing may be played on it, nor said of it."""
+    ledger = costs.Ledger(Path(folder) / "ledger.json", cap)
+    if not ledger.entries() and any(Path(folder).glob("*/record.json")):
+        raise costs.Unreadable(f"{ledger.path} is gone or empty though sessions were played: write down in it what they "
+                               "cost first")
+    return ledger
+
+
 class Stage:
     """Plays sessions into a folder. Each has its own folder there, never written over: a session played again gets a
     new one. `play(planned, folder)` plays one and gives (record, cost)."""
@@ -80,9 +90,7 @@ class Stage:
         """Plays the sessions of the plan that have no record yet, and those of `again` once more. Gives the ones that
         weren't played: the cap leaves no room for them, or the plan's limit is reached."""
         waiting = [p for p in plan if p.name in again or not (self.folder / p.name).exists()]
-        if not self.ledger.entries() and any(self.folder.glob("*/record.json")):   # unreadable, it stops here too
-            raise costs.Unreadable(f"{self.ledger.path} is gone or empty though sessions were played: nothing is played "
-                                   "until it says what they cost")
+        ledger_of(self.folder)   # unreadable or gone, it stops here, before anything is paid
         if waiting and self.play == self._play:
             self.reference = player.shipped()
         running = {}

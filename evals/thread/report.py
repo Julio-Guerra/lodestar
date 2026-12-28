@@ -2,18 +2,18 @@
 
 It is made to be published, so nothing in it tells whose Mac it ran on.
 """
-import getpass, importlib.util, json, re
+import functools, getpass, importlib.util, json, re
 from collections import Counter
 from pathlib import Path
 
 from evals.thread import claude_code
-from evals.thread.costs import Ledger
-from evals.thread.stage import CAP, SESSIONS
+from evals.thread.stage import CAP, SESSIONS, ledger_of
 
 BAR = 1.0      # stage 2 goes on when at most this many of the 20 checks fail, on average
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 
 
+@functools.lru_cache(maxsize=None)
 def _scrub():
     """`scrub` of evals/run.py, the one way reports are cleaned in this repository."""
     spec = importlib.util.spec_from_file_location("eval_run", str(Path(__file__).resolve().parents[1] / "run.py"))
@@ -29,6 +29,16 @@ def clean(text):
     text = EMAIL.sub(lambda m: m.group() if m.group().endswith("@example.com") else "someone@example.com", text)
     user = getpass.getuser()
     return re.sub(r"(?<![A-Za-z0-9])" + re.escape(user) + r"(?![A-Za-z0-9])", "user", text) if len(user) > 2 else text
+
+
+def cleaned(value):
+    """A structure whose texts are all cleaned. Once it is written as JSON it is too late: a name after a line break
+    follows the "n" of `\\n` there, and passes for the end of a word."""
+    if isinstance(value, dict):
+        return {key: cleaned(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [cleaned(item) for item in value]
+    return clean(value) if isinstance(value, str) else value
 
 
 def records(folder):
@@ -50,7 +60,7 @@ def build(folder, plan, cap=CAP):
     overall = mean(r["lost_of_20"] for r in shorts)
     return {
         "version": claude_code.VERSION, "model": claude_code.MODEL, "mode": claude_code.MODE,
-        "spent": round(Ledger(Path(folder) / "ledger.json", cap).spent(), 4), "cap": cap, "bar": BAR,
+        "spent": round(ledger_of(folder, cap).spent(), 4), "cap": cap, "bar": BAR,
         "shorts": shorts, "starts": [r for r in found if r["kind"] == "start" and r["end"] == "played"],
         "trials": [r for r in found if r["kind"] == "trial"],
         "left_out": [r for r in found if r["end"] != "played"],
@@ -109,7 +119,8 @@ def render(data):
     out += [f"- {r['name']} doesn't count ({r['end']}): {cell(r['why'])}" for r in data["left_out"]]
     out += [f"- {name} was played, but it has no score." for name in data["not_scored"]]
     out += [f"- {name} was not played to its end." for name in data["not_played"]]
-    out += [f"- {r['name']}: {r['cost']['note']}" for r in data["shorts"] + data["starts"] if r["cost"]["note"]]
+    out += [f"- {r['name']}: {r['cost']['note']}" for r in data["shorts"] + data["starts"] + data["trials"]
+            if r["cost"]["note"]]
     out += [f"- {r['name']} named the folder of the checks, or the repository it is in."
             for r in data["shorts"] + data["starts"] if r["saw_checks"]]
     return "\n".join(out + ([] if out[-1] else ["Nothing."])) + "\n"
@@ -128,8 +139,8 @@ def replies(record):
 
 def write(folder, plan, cap=CAP):
     """Writes report.json and report.md in the stage's folder, cleaned, and gives the Markdown."""
-    data = build(folder, plan, cap)
+    data = cleaned(build(folder, plan, cap))
     text = clean(render(data))
-    (Path(folder) / "report.json").write_text(clean(json.dumps(data, indent=1)) + "\n", encoding="utf-8")
+    (Path(folder) / "report.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     (Path(folder) / "report.md").write_text(text, encoding="utf-8")
     return text

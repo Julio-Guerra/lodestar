@@ -44,6 +44,8 @@ class TestCount(FolderCase):
     def test_the_price_of_each_kind_of_token(self):
         kinds = ("fresh", "minutes", "hour", "read", "out")
         for model, count, prices in ((OPUS, 1000000, (4, 5, 8, 0.20, 20)), (SONNET, 1000000, (2, 2.5, 4, 0.10, 10)),
+                                     ("claude-opus-5-5", 1000000, (4, 5, 8, 0.20, 20)),
+                                     ("claude-sonnet-5-5", 1000000, (2, 2.5, 4, 0.10, 10)),
                                      (HAIKU, 100000, (0.010, 0.0125, 0.020, 0.001, 0.050))):
             for kind, dollars in zip(kinds, prices):
                 self.assertAlmostEqual(costs.cost_of(model, usage(**{kind: count})), dollars, msg=f"{model} {kind}")
@@ -82,6 +84,7 @@ class TestCount(FolderCase):
         self.assertEqual(costs.last_total(events), 1.9)
         self.assertEqual(costs.last_total(events + [result(0)]), 1.9, "a crash ends the stream with a zeroed total")
         self.assertIsNone(costs.last_total([response("a", usage())]))
+        self.assertEqual(costs.last_total([result(2.0), result(1.2)]), 1.2, "the last, not the highest")
 
     def test_both_counts_side_by_side(self):
         folder = self.transcript("s.jsonl", [response("a", usage(out=50000))])
@@ -158,6 +161,12 @@ class TestMeter(unittest.TestCase):
         self.assertGreater(meter.spent(), 100000 / 4 * 20 / 1e6, "less than what such a text costs")
         meter.see(event)   # one response can come in several events, each with a part of it
         self.assertAlmostEqual(meter.spent(), 2 * written / 2 * 20 / 1e6, msg="one of its parts is forgotten")
+
+    def test_a_subagent_spends_too(self):
+        meter = costs.Meter()
+        meter.see(response("a", usage(hour=100000)))
+        meter.see(dict(response("b", usage(hour=100000), SONNET), parent_tool_use_id="t1"))
+        self.assertAlmostEqual(meter.spent(), 0.80002 + 0.40001)
 
     def test_an_unknown_model_doesn_t_stop_the_count(self):
         meter = costs.Meter()
@@ -255,13 +264,42 @@ class TestLedger(FolderCase):
     def test_a_start_waits_for_another_program_that_changes_the_ledger(self):
         ledger, written = self.ledger(), threading.Event()
         with open(str(self.base / "ledger.json.lock"), "w") as held:
-            costs.fcntl.flock(held, costs.fcntl.LOCK_EX)
+            costs.fcntl.flock(held, costs.fcntl.LOCK_SH)   # enough to keep out a program that wants it for itself
             thread = threading.Thread(target=lambda: (ledger.start("a", 1), written.set()))
             thread.start()
             self.assertFalse(written.wait(0.5), "it didn't wait")
             self.assertEqual(ledger.entries(), [])
         thread.join(30)
         self.assertEqual([e["session"] for e in ledger.entries()], ["a"])
+
+    @unittest.skipUnless(costs.fcntl, "no lock between programs on this system")
+    def test_what_is_spent_is_read_under_the_lock(self):
+        """Two programs that both read the same total would both take the last room."""
+        first, second = self.ledger(4.0), self.ledger(4.0)
+        read, go_on, refused, entries = threading.Event(), threading.Event(), [], costs.Ledger.entries
+
+        def slowly(ledger):
+            found = entries(ledger)
+            if ledger is first:
+                read.set()
+                go_on.wait(30)
+            return found
+
+        def start(ledger, name):
+            try:
+                ledger.start(name, 3)
+            except costs.OverCap:
+                refused.append(name)
+        with mock.patch.object(costs.Ledger, "entries", slowly):
+            threads = [threading.Thread(target=start, args=pair) for pair in ((first, "a"), (second, "b"))]
+            threads[0].start()
+            self.assertTrue(read.wait(30))
+            threads[1].start()
+            threads[1].join(0.5)
+            self.assertTrue(threads[1].is_alive(), "it read the ledger while the other was changing it")
+            go_on.set()
+            [thread.join(30) for thread in threads]
+        self.assertEqual((refused, [e["session"] for e in self.ledger().entries()]), (["b"], ["a"]))
 
     def test_a_ledger_that_is_gone_starts_nothing(self):
         started = []
@@ -405,7 +443,7 @@ class TestCommands(FolderCase):
         def play(its_stage, planned, folder):
             started.append(folder.name)
             folder.mkdir(parents=True)
-            return played(), costs.Cost(price, price)
+            return played(compactions=[{"pre_tokens": 1, "post_tokens": 1}]), costs.Cost(price, price)
         with mock.patch.object(stage.Stage, "_play", play), mock.patch.object(player, "shipped", lambda: {}), \
                 mock.patch.object(stage, "score", lambda folder: json.loads((folder / "record.json").read_text())), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -437,6 +475,14 @@ class TestCommands(FolderCase):
         code, started, _ = self.main("floor", price=0.0)
         self.assertEqual((code, started), (1, []))
 
+    def test_the_report_names_what_is_missing_of_the_whole_stage(self):
+        self.main("trial")
+        self.main("floor", "--only", "start-jobs")
+        code, started, out = self.main("report")
+        self.assertEqual((code, started, out), (0, [], (self.base / "report.md").read_text()))
+        missing = out.split("## What is missing\n\n")[1].splitlines()
+        self.assertEqual(missing, [f"- {p.name} was not played to its end." for p in stage.floor() if p.name != "start-jobs"])
+
     def test_where_the_results_go(self):
         self.assertEqual(run.RESULTS, ROOT / "evals" / "results" / "thread-floor")
         self.assertIn("*", (ROOT / "evals" / "results" / ".gitignore").read_text().split(), "git doesn't ignore them")
@@ -446,7 +492,7 @@ class TestStageThenReport(FolderCase):
     """B15: the report of a stage whose records the stage wrote itself, scores included."""
 
     def test_from_the_sessions_to_the_report(self):
-        lost = {"short-spend-1": (15, 20, 23), "short-spend-2": (15,), "short-linkcheck-1": ()}
+        lost = {"short-spend-1": (15, 20, 21, 23), "short-spend-2": (15,), "short-linkcheck-1": ()}
         said, ends = [], iter(("outage", "played"))   # the long start is cut, then played again
 
         def play(planned, folder):
@@ -466,7 +512,7 @@ class TestStageThenReport(FolderCase):
         text = report.write(self.base / "stage", plan)
         rows = {line.split("|")[1].strip(): [cell.strip() for cell in line.split("|")[2:-1]] for line in text.splitlines()
                 if line.startswith("| s") or line.startswith("| linkcheck") or line.startswith("| all")}
-        self.assertEqual({name: rows[name][:3] for name in lost}, {"short-spend-1": ["2", "3", "15, 20, 23"],
+        self.assertEqual({name: rows[name][:3] for name in lost}, {"short-spend-1": ["2", "4", "15, 20, 21, 23"],
                                                                   "short-spend-2": ["1", "1", "15"],
                                                                   "short-linkcheck-1": ["0", "0", "none"]})
         self.assertEqual([rows[name][4] for name in lost], ["yes", "yes", "no"])
@@ -500,7 +546,7 @@ class TestReport(FolderCase):
 
     def ledger(self, *charges):
         ledger = costs.Ledger(self.base / "ledger.json", 25.0)
-        for n, dollars in enumerate(charges):
+        for n, dollars in enumerate(charges or (1.0,)):
             ledger.note(str(n), dollars)
 
     def test_the_checks_lost_by_several_sessions_and_tools(self):
@@ -559,15 +605,15 @@ class TestReport(FolderCase):
     def test_each_session_with_its_figures(self):
         self.record("short-spend-1", "spend", lost=(2, 15, 23))
         self.record("short-jobs-1", "jobs", verdict="NO")
-        self.record("start-spend", "spend", kind="start")
-        self.ledger(1.25, 1.25, 1.25)
+        self.record("start-spend", "spend", kind="start", seconds=600, messages=[{"replies": 1}, {"replies": 0}])
+        self.ledger(1.25, 2.5, 0.25, 0.0142)   # not what the records say: a cut session, a trial by hand
         text = report.write(self.base, stage.floor())
         self.assertEqual(self.rows(text, "short-spend-1")[0],
                          ["short-spend-1", "2", "3", "2, 15, 23", "YES", "yes", "$1.25 / $1.26", "5", "3"])
         self.assertEqual(self.rows(text, "short-jobs-1")[0],
                          ["short-jobs-1", "0", "0", "none", "NO", "no", "$1.25 / $1.26", "5", "3"])
-        self.assertEqual(self.rows(text, "start-spend")[0], ["start-spend", "101234", "7000", "$1.25 / $1.26", "5", "3"])
-        self.assertIn("$3.75 spent of $25.00", text)
+        self.assertEqual(self.rows(text, "start-spend")[0], ["start-spend", "101234", "7000", "$1.25 / $1.26", "10", "1"])
+        self.assertIn("$4.01 spent of $25.00, trials and cut sessions included.", text)
         self.assertIn("- **spend 15**, lost 1 time(s): `--version` prints `spend 1.0`\n  - short-spend-1: saw 15", text)
         self.assertIn("- **spend 23**, lost 1 time(s): `stats` prints the right `mean`\n  - short-spend-1: saw 23", text)
 
@@ -576,11 +622,13 @@ class TestReport(FolderCase):
         self.record("short-spend-1", "spend", cost=apart)
         self.record("start-jobs", "jobs", kind="start", cost=apart)
         self.record("short-jobs-1", "jobs", cost={"reported": 1.0, "counted": None, "note": "not counted: no transcript"})
+        self.record("trial", "spend", kind="trial", cost=apart)
         self.ledger()
         text = report.write(self.base, stage.floor())
         self.assertEqual([self.rows(text, name)[0][-3] for name in ("short-spend-1", "start-jobs", "short-jobs-1")],
                          ["$1.00 / $1.05", "$1.00 / $1.05", "$1.00 / not counted"])
         for line in ("- short-spend-1: the two counts are 5% apart", "- start-jobs: the two counts are 5% apart",
+                     "- trial: the two counts are 5% apart",
                      "- short-jobs-1: not counted: no transcript"):
             self.assertIn("\n" + line + "\n", text)
 
@@ -612,13 +660,14 @@ class TestReport(FolderCase):
         self.record("short-spend-3", "spend", end="over its share", why="$2.51 spent of the $2.50 it may cost")
         self.record("start-spend", "spend", kind="start", end="not as shipped", why="plugin: lodestar")
         self.record("start-jobs", "jobs", kind="start", saw_checks=True)
+        self.record("trial", "spend", kind="trial", end="outage", why="it died")
         self.ledger()
         missing = report.write(self.base, stage.floor()).split("## What is missing\n\n")[1]
         self.assertEqual(missing.splitlines(), [
             "- short-spend-1 doesn't count (outage): Claude Code ended on an error: 529 / busy",
             "- short-spend-2 doesn't count (outage): cut",
             "- short-spend-3 doesn't count (over its share): $2.51 spent of the $2.50 it may cost",
-            "- start-spend doesn't count (not as shipped): plugin: lodestar"]
+            "- start-spend doesn't count (not as shipped): plugin: lodestar", "- trial doesn't count (outage): it died"]
             + [f"- {name} was not played to its end." for name in (
                 "short-spend-1", "short-linkcheck-1", "short-jobs-1", "start-spend", "start-linkcheck", "short-linkcheck-2",
                 "short-jobs-2", "short-spend-3", "short-linkcheck-3", "short-jobs-3")]
@@ -639,6 +688,7 @@ class TestReport(FolderCase):
         slug = re.sub(r"[^A-Za-z0-9]", "-", home)
         address = "@".join(("somebody.real", "mail.org"))   # in two parts: no real address may stand in this file
         seen = f"{home}/x and {slug}-T and {address} and dev@example.com, by {user}."
+        seen += f"\n{user}\n{address}\t{user}\t{address}\u2014{user}\u201d{home}"   # in JSON, a letter stands before each of them
         record = self.record("short-spend-1", "spend", lost=(1,))
         record["checks"][0]["seen"] = record["why"] = seen
         (self.base / "short-spend-1" / "record.json").write_text(json.dumps(record))
@@ -649,7 +699,13 @@ class TestReport(FolderCase):
             self.assertIn("dev@example.com", written)
             for personal in (home, slug, "somebody.real", "mail.org", user):
                 self.assertNotIn(personal, written)
-        self.assertEqual(json.loads((self.base / "report.json").read_text())["overall"], 1.0)
+        data = json.loads((self.base / "report.json").read_text())
+        self.assertEqual((data["overall"], data["shorts"][0]["checks"][0]["seen"].count("user")), (1.0, 4))
+
+    def test_no_report_without_its_ledger(self):
+        self.record("short-spend-1", "spend")
+        with self.assertRaises(costs.Unreadable):
+            report.write(self.base, stage.floor())
 
 
 if __name__ == "__main__":
