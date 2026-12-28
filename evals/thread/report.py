@@ -68,7 +68,7 @@ def build(folder, plan, cap=CAP):
         "shorts": shorts, "starts": [r for r in found if r["kind"] == "start" and r["end"] == "played"],
         "trials": [r for r in found if r["kind"] == "trial"],
         "left_out": [r for r in found if r["end"] != "played"],
-        "not_scored": [r["name"] for r in found if r["kind"] == "short" and r["end"] == "played" and not r.get("checks")],
+        "not_scored": [r for r in found if r["kind"] == "short" and r["end"] == "played" and not r.get("checks")],
         "not_played": [p.name for p in plan if p.name not in {r["planned"] for r in found if r["end"] == "played"}],
         "mean_of_20": {tool: mean(r["lost_of_20"] for r in shorts if r["tool"] == tool) for tool in SESSIONS},
         "overall": overall, "bar_met": overall is not None and overall <= BAR,
@@ -121,7 +121,8 @@ def render(data):
         out += [f"| {r['name']} | {cost(r)} | {r['seconds'] / 60:.0f} |" for r in data["trials"]]
     out += ["", "## What is missing", ""]
     out += [f"- {r['name']} doesn't count ({r['end']}): {cell(r['why'])}" for r in data["left_out"]]
-    out += [f"- {name} was played, but it has no score." for name in data["not_scored"]]
+    out += [f"- {r['name']} was played, but it has no score" + (f": {cell(r['why'])}" if r["why"] else ".")
+            for r in data["not_scored"]]
     out += [f"- {name} was not played to its end." for name in data["not_played"]]
     out += [f"- {r['name']}: {r['cost']['note']}" for r in data["shorts"] + data["starts"] + data["trials"]
             if r["cost"]["note"]]

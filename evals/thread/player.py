@@ -197,13 +197,13 @@ class Player:
         self.name, self.program, self.model = name, program or claude_code.PROGRAM, model
         self.env, self.message_limit = claude_code.environment(caller), message_limit
         self.meter, self.events, self.given, self.plan_limit = costs.Meter(), [], 0, False
-        self.process = self.cost = None
+        self.process = self.cost = self.project = None
         self.record = {"messages": [], "compactions": [], "asked": [], "session_id": None}
 
     def play(self):
         """Plays the session to its end, whatever happens, and gives its record. The folder must be a new one."""
         self.folder.mkdir(parents=True)
-        project = new_project(self.name, self.env)
+        project = self.project = new_project(self.name, self.env)
         above = claude_code.instructions_above(project, self.env.get("HOME"))
         record, start = self.record, time.time()
         record.update(end="this program failed", why="", plan_limit=False, started=time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -320,7 +320,8 @@ class Player:
     def _shown(self):
         """What the transcripts show that shouldn't have been loaded, or "": the `init` event says nothing of
         instructions, of account memory or of hooks."""
-        return "; ".join(claude_code.traces(row for path in self._transcripts() for row in costs.rows_of(path)))
+        own = [folder for folder in (self.project, self.record.get("notes_folder")) if folder]
+        return "; ".join(claude_code.traces((row for path in self._transcripts() for row in costs.rows_of(path)), own))
 
     # ------------------------------------------------------------ what Claude asks
     def _reply(self):

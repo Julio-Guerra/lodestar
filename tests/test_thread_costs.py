@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from evals.thread import costs, misses, player, report, run, stage   # noqa: E402
+from evals.thread import claude_code, costs, misses, player, report, run, stage   # noqa: E402
 
 OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 
@@ -30,6 +30,9 @@ class FolderCase(unittest.TestCase):
     def setUp(self):
         self.base = Path(tempfile.mkdtemp(prefix="thread-costs-")).resolve()
         self.addCleanup(shutil.rmtree, str(self.base), True)
+        real = mock.patch.object(claude_code, "PROGRAM", self.base / "no Claude Code here")
+        real.start()   # a mutation of the code once made a test ignore its stand-in: real sessions were started, and paid
+        self.addCleanup(real.stop)
 
     def transcript(self, name, rows):
         path = self.base / "transcripts" / name
@@ -339,6 +342,12 @@ def played(**more):
 class TestStage(FolderCase):
     """B14: a stage plays at most three sessions at once, and stops at its cap."""
 
+    def test_no_test_can_start_the_real_program(self):
+        self.assertFalse(claude_code.PROGRAM.exists())
+        with self.assertRaises(FileNotFoundError):
+            stage.Stage(self.base / "stage").run(self.starts(1))   # it has no stand-in
+        self.assertFalse((self.base / "stage" / "ledger.json").exists())
+
     def test_the_plan_of_the_stage(self):
         names = [p.name for p in stage.floor()]
         self.assertEqual(sorted(names), sorted([f"short-{t}-{n}" for t in stage.SESSIONS for n in (1, 2, 3)]
@@ -440,6 +449,20 @@ class TestStage(FolderCase):
         s.run(self.starts(1))
         self.assertEqual(s.ledger.spent(), 3.0)
         self.assertIn("ZeroDivisionError", said[-1])
+        self.assertEqual(report.write(self.base / "stage", self.starts(1)).split("## What is missing\n\n")[1],
+                         "- start-0 doesn't count (this program failed): ZeroDivisionError: division by zero\n"
+                         "- start-0 was not played to its end.\n")
+
+    def test_a_score_that_fails_leaves_a_played_session_with_the_reason(self):
+        def play(planned, folder):
+            folder.mkdir(parents=True)
+            return played(), costs.Cost(1.0, 1.0)   # no copy of the project: there is nothing to score
+        s = stage.Stage(self.base / "stage", play=play, say=lambda text: None)
+        plan = [stage.Planned("short-spend-1", "short", "spend")]
+        s.run(plan)
+        self.assertEqual(s.ledger.spent(), 1.0)
+        missing = report.write(self.base / "stage", plan).split("## What is missing\n\n")[1]
+        self.assertRegex(missing, r"^- short-spend-1 was played, but it has no score: FileNotFoundError: no copy of the project in .*\n$")
 
 
 class TestCommands(FolderCase):

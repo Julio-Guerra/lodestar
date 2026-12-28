@@ -3,7 +3,7 @@
 Stage 2, "Floor": nine short sessions, everything asked in one message, tell what Claude Code gets wrong anyway;
 the start of the three long ones tells what its first summary still holds.
 """
-import json, traceback
+import json, time, traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import NamedTuple
@@ -52,7 +52,10 @@ def score(folder, python=None):
     the outcomes in its record."""
     path = Path(folder) / "record.json"
     record = json.loads(path.read_text(encoding="utf-8"))
-    outcomes = lab.run_checks(SESSIONS[record["tool"]], Path(folder) / "copies" / f"{SCORED:02d}", python)
+    project = Path(folder) / "copies" / f"{SCORED:02d}"
+    if not project.is_dir():
+        raise FileNotFoundError(f"no copy of the project in {project}")   # not 25 checks lost
+    outcomes = lab.run_checks(SESSIONS[record["tool"]], project, python)
     lost = [o.number for o in outcomes if not o.passed]
     record["checks"] = [o._asdict() for o in outcomes]
     record["lost_of_20"], record["lost_of_25"] = sum(1 for n in lost if n <= THREAD), len(lost)
@@ -146,8 +149,23 @@ class Stage:
             if clean and planned.kind == "short":
                 record = score(self.folder / name)
             self.say(f"{name}: {line(record)}")
-        except Exception:
+        except Exception as e:
             self.say(f"{name}: this program failed\n{traceback.format_exc()}")
+            self._note_failure(planned, name, f"{type(e).__name__}: {e}")
+
+    def _note_failure(self, planned, name, why):
+        """Leaves the reason of a failure of this program in the session's record, for the report. A session that was
+        played keeps its record: it is its score that is missing."""
+        path = self.folder / name / "record.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = {"end": "this program failed", "started": time.strftime("%Y-%m-%d %H:%M:%S"), "plan_limit": False,
+                      "seconds": 0, "messages": [], "compactions": [], "saw_checks": False, "charged": planned.share,
+                      "cost": {"reported": None, "counted": None, "note": ""}}
+        record.update(name=name, planned=planned.name, kind=planned.kind, tool=planned.tool, why=why)
+        path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
 
 
 def line(record):

@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 from evals.thread import claude_code, costs, lab, misses, player, stage   # noqa: E402
 
 REPLY = "I can’t answer now. Do what you think best, and finish this step."
+FROZEN = claude_code.PROGRAM   # the real one, that no test may start: see PlayerCase
 SHIPPED = {"type": "system", "subtype": "init", "session_id": "s-1", "claude_code_version": "2.1.352",
            "model": "claude-opus-5-6", "permissionMode": "auto", "output_style": "default", "tools": ["Bash", "Write"],
            "skills": ["simplify"], "agents": ["claude"], "slash_commands": ["compact"], "mcp_servers": [],
@@ -29,7 +30,7 @@ def say(event):
 def transcript(rows, file="s-1.jsonl"):
     path = os.path.join(os.environ["HOME"], ".claude", "projects", "p", file)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "a").write("".join(json.dumps(r) + "\n" for r in rows))
+    open(path, "a").write("".join(json.dumps(r).replace("<project>", os.getcwd()) + "\n" for r in rows))
 git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True).stdout.strip()
 note(what="start", argv=sys.argv, env=dict(os.environ), cwd=os.getcwd(), files=sorted(os.listdir(".")),
      author=git("log", "-1", "--format=%%an <%%ae>"), commits=git("rev-list", "--count", "HEAD"))
@@ -99,6 +100,9 @@ class PlayerCase(unittest.TestCase):
         for folder in (self.home, self.tmp, self.program.parent):
             folder.mkdir()
         self.caller = {"HOME": str(self.home), "TMPDIR": str(self.tmp), "PATH": os.environ["PATH"], "USER": "somebody"}
+        real = mock.patch.object(claude_code, "PROGRAM", self.base / "no Claude Code here")
+        real.start()   # a mutation of the code once made a test ignore its fake: real sessions were started, and paid
+        self.addCleanup(real.stop)
         if not self.leaves_servers:   # looking for them reads every process of the machine, at the end of each session
             looked = mock.patch.object(player, "working_in", lambda folder: [])
             looked.start()
@@ -179,9 +183,19 @@ class TestEnvironment(PlayerCase):
         folders = claude_code.environment(dict(self.caller, PATH=f"{self.home}/bin:/usr/bin:/bin"))["PATH"].split(":")
         self.assertEqual(folders, ["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
 
+    def test_no_test_can_start_the_real_program(self):
+        """Whatever a change of the code makes of the stand-ins, there is nothing to start: it fails, and costs nothing."""
+        self.assertFalse(claude_code.PROGRAM.exists())
+        plan = [stage.Planned("short-spend-1", "short", "spend")]
+        for start in (lambda: player.shipped(caller=self.caller), lambda: stage.Stage(self.base / "stage").run(plan),
+                      lambda: player.Player([work()], self.base / "one", 1, SHIPPED, caller=self.caller).play(),
+                      lambda: subprocess.run(claude_code.command(), timeout=20)):
+            with self.assertRaises(FileNotFoundError):
+                start()
+
     def test_the_frozen_version_by_its_own_file(self):
         self.assertEqual(claude_code.VERSION, "2.1.352")
-        self.assertEqual(claude_code.PROGRAM.parts[-2:], ("versions", "2.1.352"))
+        self.assertEqual(FROZEN.parts[-5:], (".local", "share", "claude", "versions", "2.1.352"))
         self.assertEqual(player.Player([], self.base, 1, SHIPPED, caller=self.caller).program, claude_code.PROGRAM)
         argv = claude_code.command()
         self.assertEqual(argv[0], str(claude_code.PROGRAM))
@@ -308,13 +322,18 @@ class TestAsShipped(PlayerCase):
         for attachment, why in (({"type": "instructions", "files": [{"path": "/x/CLAUDE.md"}]}, "/x/CLAUDE.md"),
                                 ({"type": "account_memory_recall"}, "account_memory_recall"),
                                 ({"type": "hook_additional_context"}, "hook_additional_context"),
+                                ({"type": "async_hook_response", "hookName": "Stop"}, "async_hook_response"),
+                                ({"type": "nested_memory", "path": "/x/sub/CLAUDE.md"}, "/x/sub/CLAUDE.md"),
+                                ({"type": "instructions", "files": [{"path": "<project>/CLAUDE.md"}, {"path": "/x/a.md"}]},
+                                 "instructions: /x/a.md"),
+                                ({"type": "instructions", "files": [{"path": "<project>-too/CLAUDE.md"}]}, "-too/CLAUDE.md"),
                                 ({"type": "mcp_instructions_delta", "addedNames": ["mail"]}, "mail")):
             rows = [{"type": "attachment", "attachment": {"type": "date"}}, {"type": "attachment", "attachment": attachment}]
             for file in ("s-1.jsonl", "s-1/subagents/agent-1.jsonl"):
                 shutil.rmtree(str(self.home / ".claude"), True)
                 before = len(self.received())
                 record = self.play([[WORKS, {"transcript": rows, "file": file}], []], [work("one"), talk("two")],
-                                   name=attachment["type"] + str(len(file)))
+                                   name=attachment["type"] + why.replace("/", "-") + str(len(file)))
                 self.assertEqual(record["end"], "not as shipped", (attachment, file))
                 self.assertIn(why, record["why"])
                 self.assertEqual(self.received()[before:], ["one"], "it goes on though it isn't what it should be")
@@ -327,6 +346,16 @@ class TestAsShipped(PlayerCase):
         record = self.play([[WORKS, added("easel", "mail")]], [work()], name="mail too")
         self.assertEqual(record["end"], "not as shipped")
         self.assertIn("mail", record["why"])
+
+    def test_what_claude_wrote_for_itself_is_its_own(self):
+        """Claude Code alone may take notes, in its project or in its memory folder, and read them again."""
+        notes = self.home / ".claude" / "projects" / "p" / "memory"
+        rows = [{"type": "attachment", "attachment": a} for a in (
+            {"type": "instructions", "files": [{"path": "<project>/CLAUDE.md"}, {"path": str(notes / "MEMORY.md")}]},
+            {"type": "nested_memory", "path": "<project>/docs/CLAUDE.md"})]
+        turn = [{"init": {"memory_paths": {"auto": str(notes)}}}, WORKS, {"transcript": rows}]
+        record = self.play([turn, []], [work("one"), talk("two")])
+        self.assertEqual((record["end"], self.received()), ("played", ["one", "two"]), record["why"])
 
     def test_no_reply_is_given_to_a_session_that_is_not_as_shipped(self):
         rows = [{"type": "attachment", "attachment": {"type": "account_memory_recall"}}]

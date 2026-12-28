@@ -17,7 +17,8 @@ KEPT = ("HOME", "USER", "LOGNAME", "TMPDIR")    # the caller's: where the login 
 INSTRUCTIONS = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules")
 NOT_IN_SAFE_MODE = {"agents": {"statusline-setup"}}   # shipped too, but safe mode leaves it out
 LISTS = ("tools", "skills", "agents", "slash_commands")
-TRACES = ("instructions", "account_memory_recall", "hook_", "mcp_instructions_delta")   # in a transcript
+INSTRUCTED = ("instructions", "nested_memory")        # in a transcript: instruction files that were loaded
+TRACES = INSTRUCTED + ("account_memory_recall", "hook_", "async_hook_", "mcp_instructions_delta")
 
 
 def environment(caller=None):
@@ -36,10 +37,10 @@ def environment(caller=None):
     return env
 
 
-def command(program=PROGRAM, model=MODEL, extra=()):
+def command(program=None, model=MODEL, extra=()):
     """The command of a session: one process that reads the messages on stdin and sends its questions back on stdout.
     No --max-budget-usd: it puts the budget left in Claude's context at every step."""
-    return [str(program), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    return [str(program or PROGRAM), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-hook-events", "--permission-prompt-tool", "stdio", "--permission-mode", MODE, "--model", model,
             "--setting-sources", "project,local", "--strict-mcp-config", *extra]
 
@@ -75,17 +76,26 @@ def not_shipped(init, reference, version=VERSION, model=MODEL):
     return found
 
 
-def traces(rows):
+def within(path, folder):
+    return (os.path.realpath(str(path)) + os.sep).startswith(os.path.realpath(str(folder)) + os.sep)
+
+
+def traces(rows, own=()):
     """What a transcript says was loaded that shouldn't have been: instructions, account memory, hooks, connectors.
-    The `init` event doesn't show the first three."""
+    The `init` event doesn't show the first three. `own`: the folders of the session, its project and Claude's notes. An
+    instruction file in them is one that Claude wrote by itself, which Claude Code alone may do."""
     found = []
     for row in rows:
-        kind = str((row.get("attachment") or {}).get("type") or "") if row.get("type") == "attachment" else ""
+        shown = (row.get("attachment") or {}) if row.get("type") == "attachment" else {}
+        kind, names = str(shown.get("type") or ""), shown.get("addedNames")
         if not kind.startswith(TRACES):
             continue
-        names = row["attachment"].get("addedNames")
         if kind == "mcp_instructions_delta" and names is not None and set(names) <= {"easel"}:
             continue   # the built-in plugin of that name
-        files = [str(f.get("path")) for f in row["attachment"].get("files") or [] if isinstance(f, dict)]
-        found.append(f"the transcript shows {kind}" + (f": {', '.join(files or names or [])}" if files or names else ""))
+        files = [str(f.get("path")) for f in shown.get("files") or [] if isinstance(f, dict)]
+        files += [str(shown["path"])] if shown.get("path") else []
+        others = [f for f in files if not any(within(f, folder) for folder in own)]
+        if kind in INSTRUCTED and files and not others:
+            continue
+        found.append(f"the transcript shows {kind}" + (f": {', '.join(others or names or [])}" if others or names else ""))
     return sorted(set(found))
