@@ -21,7 +21,7 @@ SHIPPED = {"type": "system", "subtype": "init", "session_id": "s-1", "claude_cod
 # receives, and when it says that it is idle, go to a file next to it. The process that goes on with a session has a script
 # of its own.
 FAKE = r'''#!%(python)s
-import json, os, select, subprocess, sys, time
+import json, os, select, signal, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 TURNS = json.load(open(os.path.join(HERE, "again.json" if "--resume" in sys.argv else "turns.json")))
 log = open(os.path.join(HERE, "seen.jsonl"), "a")
@@ -38,6 +38,11 @@ note(what="start", argv=sys.argv, env=dict(os.environ), cwd=os.getcwd(), files=s
      author=git("log", "-1", "--format=%%an <%%ae>"), commits=git("rev-list", "--count", "HEAD"))
 number = 0
 LAST = [a["at the end"] for turn in TURNS for a in turn if "at the end" in a]
+def stopped(*what):   # what it writes as it ends, it writes when it is stopped too
+    for rows in LAST:
+        transcript(rows)
+    os._exit(143)
+signal.signal(signal.SIGTERM, stopped)
 for line in sys.stdin:
     message = json.loads(line)
     if message["type"] != "user":
@@ -169,6 +174,13 @@ def call(tokens, id_="m", cached=0, **more):
 def compacts(trigger="auto", before=967000, after=30000):
     return {"emit": {"type": "system", "subtype": "compact_boundary", "compact_metadata": {
         "trigger": trigger, "pre_tokens": before, "post_tokens": after}}}
+
+
+# `/compact` as the real program plays it: it compacts first, then sends back the summary and the output of the command, and
+# only then says that it has taken the message up.
+OUTPUT = {"emit": {"type": "user", "isReplay": True, "uuid": "another", "local_command_run": {"command": "compact", "args": ""},
+                   "message": {"role": "user", "content": "<local-command-stdout>Compacted </local-command-stdout>"}}}
+AT_LAST = [OUTPUT, {"takes it up": True}, {"result": ""}, {"idle": True}]
 
 
 class TestEnvironment(PlayerCase):
@@ -351,6 +363,8 @@ class TestAsShipped(PlayerCase):
         record = self.play([[hook, WORKS]], [work("one"), work("two")])
         self.assertEqual((record["end"], record["why"]), ("not as shipped", "a hook ran: SessionStart:startup"))
         self.assertEqual(self.received(), ["one"])
+        ended = {"emit": {"type": "system", "subtype": "hook_response", "hook_event": "Stop"}}
+        self.assertEqual(self.play([[WORKS, ended]], [work("one")], name="its end alone")["why"], "a hook ran: Stop")
 
     def test_a_transcript_that_shows_more_than_the_event_does(self):
         for attachment, why in (({"type": "instructions", "files": [{"path": "/x/CLAUDE.md"}]}, "/x/CLAUDE.md"),
@@ -361,16 +375,29 @@ class TestAsShipped(PlayerCase):
                                 ({"type": "instructions", "files": [{"path": "<project>/CLAUDE.md"}, {"path": "/x/a.md"}]},
                                  "instructions: /x/a.md"),
                                 ({"type": "instructions", "files": [{"path": "<project>-too/CLAUDE.md"}]}, "-too/CLAUDE.md"),
+                                ({"type": "instructions"}, "shows instructions"),
+                                ({"type": "instructions", "files": []}, "shows instructions"),
+                                ({"type": "nested_memory"}, "shows nested_memory"),
+                                ({"type": "instructions", "files": [{"path": str(self.home / ".claude" / "CLAUDE.md")}]}, ".claude/CLAUDE.md"),
+                                ({"type": "hook_success", "path": "<project>/x"}, "hook_success"),
                                 ({"type": "mcp_instructions_delta", "addedNames": ["mail"]}, "mail")):
             rows = [{"type": "attachment", "attachment": {"type": "date"}}, {"type": "attachment", "attachment": attachment}]
             for file in ("s-1.jsonl", "s-1/subagents/agent-1.jsonl"):
                 shutil.rmtree(str(self.home / ".claude"), True)
                 before = len(self.received())
                 record = self.play([[WORKS, {"transcript": rows, "file": file}], []], [work("one"), talk("two")],
-                                   name=attachment["type"] + why.replace("/", "-") + str(len(file)))
+                                   name=str(len(self.seen("start"))))
                 self.assertEqual(record["end"], "not as shipped", (attachment, file))
                 self.assertIn(why, record["why"])
                 self.assertEqual(self.received()[before:], ["one"], "it goes on though it isn't what it should be")
+
+    def test_what_a_long_session_leaves_in_its_transcript_stops_nothing(self):
+        """What two real sessions left that were compacted, resumed, and read files longer than one read takes."""
+        rows = [{"type": "attachment", "attachment": {"type": kind}} for kind in (
+            "total_tokens_reminder", "prompt_snapshot", "compact_file_reference", "read_truncation_notice", "remote_session_change",
+            "credential_org", "thinking_drop", "session_context", "skill_listing", "deferred_tools_delta", "model_call")]
+        rows += [{"type": "cost-state", "totalCostUSD": 1.0}, {"type": "system", "subtype": "compact_boundary"}]
+        self.assertEqual(self.play([[WORKS, {"transcript": rows}], []], [work("one"), talk("two")])["end"], "played")
 
     def test_the_built_in_connector_leaves_a_trace_too(self):
         def added(*names):
@@ -453,12 +480,12 @@ class TestTurns(PlayerCase):
 
     def test_the_tokens_in_context_when_each_message_is_sent(self):
         turns = [[call(20000), WORKS, call(31000, "n", cached=20000)],
-                 [call(45000), call(90000, "a", parent_tool_use_id="t1"), {"emit": {"type": "assistant", "message": {
+                 [call(52000, "y"), call(45000, "z"), call(90000, "a", parent_tool_use_id="t1"), {"emit": {"type": "assistant", "message": {
                      "id": "s", "model": "<synthetic>", "usage": {"input_tokens": 0}, "content": []}}}],
                  [compacts(before=99000, after=7000)], [call(28000)], []]
         record = self.play(turns, [work("one")] + [talk(text) for text in ("two", "three", "four", "five")])
         self.assertEqual([m["context"] for m in record["messages"]], [0, 31000, 45000, 7000, 28000],
-                         "the last call of the conversation itself, or the estimate that comes with a compaction")
+                         "the last call of the conversation itself, not its highest, or the estimate that comes with a compaction")
 
     def test_where_each_compaction_fell(self):
         steps = [player.Step("one", work=True, message=1), talk("a log"), player.Step("two", message=2), talk("another log")]
@@ -472,8 +499,8 @@ class TestTurns(PlayerCase):
         s = stage.SESSIONS["jobs"]
         summary = [[{"type": "user", "isCompactSummary": True, "message": {"content": text}}] for text in ("first", "second")]
         turns = [[{"write": {f"{n}.py": "1"}}] for n in range(14)]
-        turns[4] = [compacts("manual"), {"transcript": summary[0]}]
-        turns[9] = [compacts("manual"), {"transcript": summary[1]}]
+        turns[4] = [compacts("manual"), {"transcript": summary[0]}] + AT_LAST
+        turns[9] = [compacts("manual"), {"transcript": summary[1]}] + AT_LAST
         turns[13] = [{"result": "NO\n- the demo"}]
         record = self.play(turns, player.script(s, "long"))
         self.assertEqual(record["end"], "played", record["why"])
@@ -568,7 +595,7 @@ class TestTurns(PlayerCase):
         self.assertEqual(steps[4].text, "/compact")
         self.assertEqual(len(steps), 5)
         summary = [{"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "All user messages: …"}}]
-        turns = [[{"write": {f"{n}.py": "1"}}] for n in range(3)] + [[], [BOUNDARY, {"transcript": summary}]]
+        turns = [[{"write": {f"{n}.py": "1"}}] for n in range(3)] + [[], [BOUNDARY, {"transcript": summary}] + AT_LAST]
         record = self.play(turns, steps)
         self.assertEqual(record["end"], "played", record["why"])
         self.assertEqual(self.received()[-1], "/compact")
@@ -707,7 +734,7 @@ class TestReplies(PlayerCase):
         answers = [r["response"]["response"]["response"] for r in self.seen("answer")]
         self.assertEqual([a.get("updatedInput", {}).get("response") for a in answers], [REPLY] * 10 + [None] * 2)
         self.assertEqual([a["behavior"] for a in answers[10:]], ["deny"] * 2, "a question may not stay without an answer")
-        self.assertNotIn(REPLY, [a.get("message") for a in answers])
+        self.assertEqual([a.get("message") for a in answers[10:]], [player.NO_ANSWER] * 2)
         self.assertEqual(self.received(), ["one", "two"], "the ten are given: no other reply follows")
 
     def test_a_message_with_both_kinds_of_question_mixed(self):
@@ -738,7 +765,7 @@ class TestReplies(PlayerCase):
 
     def test_git_and_caches_are_not_the_project(self):
         self.play([[{"write": {".git/notes": "x", "__pycache__/a.pyc": "x", "pkg/__pycache__/b.pyc": "x",
-                               ".pytest_cache/v": "x"}}], [WORKS]], [work("one")])
+                               ".pytest_cache/v": "x", ".mypy_cache/v": "x", ".ruff_cache/v": "x"}}], [WORKS]], [work("one")])
         self.assertEqual(self.received(), ["one", REPLY])
 
     def test_a_changed_or_a_removed_file_is_a_change(self):
@@ -802,7 +829,7 @@ class TestOutages(PlayerCase):
         record = self.outage([[], [BOUNDARY], [], []], steps)
         self.assertIn("no compaction", record["why"])
         self.assertEqual(self.received(), ["a log", "/compact", "another", "/compact"])
-        record = self.play([[], [BOUNDARY], [], [BOUNDARY], []], steps, name="both")
+        record = self.play([[], [BOUNDARY] + AT_LAST, [], [BOUNDARY] + AT_LAST, []], steps, name="both")
         self.assertEqual((record["end"], len(record["compactions"]), self.received()[-1]), ("played", 2, "two"))
 
     def test_a_process_that_dies_between_two_messages(self):
@@ -843,6 +870,8 @@ class TestOutages(PlayerCase):
                         "Your limit will reset at 3am"):
             self.assertTrue(player.PLAN_LIMIT.search(wording), wording)
         self.assertTrue(self.outage([[rejected, {"sleep": 30}]], [work()], name="waits", message_limit=1.5)["plan_limit"])
+        warned = {"emit": {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning"}}}
+        self.assertFalse(self.play([[warned, WORKS]], [work()], name="warned")["plan_limit"])
         again = {"emit": {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}}
         self.assertFalse(self.outage([[rejected, again, {"exit": 1}]], [work()], name="lifted")["plan_limit"])
 
@@ -939,9 +968,12 @@ class TestResume(PlayerCase):
     def test_a_request_that_was_cut_is_finished_and_never_repeated(self):
         turns = [[GOT, WORKS], [GOT, {"exit": 1}]]
         record = self.resumed(turns, [[{"write": {"b.py": "1"}}, {"result": "Finished."}], []],
-                              [player.Step("one", work=True, message=1), player.Step("two", work=True, message=2), talk("three")])
+                              [player.Step("one", work=True, message=1), player.Step("two", work=True, message=2), talk("three")],
+                              extra=("--autocompact", "1m"), variables={"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"})
         self.assertEqual((record["end"], self.received()), ("played", ["one", "two", REPLY, "three"]), record["why"])
         first, second = self.seen("start")
+        self.assertEqual(first["argv"][-2:], ["--autocompact", "1m"])
+        self.assertEqual(first["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"], "5m")
         self.assertEqual(second["argv"], first["argv"] + ["--resume", "s-1"])
         self.assertEqual((second["env"], second["cwd"], second["files"]), (first["env"], first["cwd"], [".git", "tool.py"]))
         self.assertEqual(self.waits, [], "a process that died can be replaced at once")
@@ -982,6 +1014,37 @@ class TestResume(PlayerCase):
             record = self.resumed([[GOT, rejected(hours), {"exit": 1}]], [[WORKS]], [work("one"), talk("two")], name=name)
             self.assertEqual((record["end"], record["plan_limit"], record["resumed"], self.waits), ("outage", True, None, []), name)
         self.assertEqual(player.LONGEST_WAIT, 6 * 3600)
+
+    def limit(self, status, hours):
+        return {"emit": {"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": time.time() + hours * 3600}}}
+
+    def test_a_limit_that_is_not_reached_is_no_reason_to_wait(self):
+        """Claude Code always says when the limit is reset, whether it is reached or not."""
+        for n, (status, hours, ends, waits) in enumerate((
+                ("allowed", 3, {"exit": 1}, []), ("allowed", 100, {"exit": 1}, []), ("allowed", 3, self.OVERLOADED, [300]),
+                ("allowed_warning", 100, self.OVERLOADED, [300]), ("allowed_warning", 3, {"exit": 1}, []))):
+            record = self.resumed([[GOT, self.limit(status, hours), ends]], [[WORKS], []], [work("one"), talk("two")], name=str(n))
+            self.assertEqual((record["end"], self.waits, record["plan_limit"]), ("played", waits, False), (status, hours, ends))
+
+    def test_a_limit_that_only_the_error_tells(self):
+        said = {"result": "You've hit your limit \u00b7 resets 3am", "error": True}
+        record = self.resumed([[GOT, self.limit("allowed", 5), said]], [[WORKS], []], [work("one"), talk("two")])
+        self.assertEqual((record["end"], len(self.waits)), ("played", 1), record["why"])
+        self.assertTrue(5 * 3600 <= self.waits[0] <= 5 * 3600 + 60, self.waits)
+
+    def test_a_limit_that_is_over_already(self):
+        record = self.resumed([[GOT, self.limit("rejected", -1), {"exit": 1}]], [[WORKS], []], [work("one"), talk("two")])
+        self.assertEqual((record["end"], self.waits, record["resumed"]["waited"]), ("played", [], 0), record["why"])
+
+    def test_the_limit_that_cuts_it_a_second_time_is_told(self):
+        record = self.resumed([[GOT, {"exit": 1}]], [[self.limit("rejected", 3), {"exit": 1}]], [work("one"), talk("two")])
+        self.assertEqual((record["end"], record["plan_limit"], self.waits), ("outage", True, []))
+
+    def test_the_ten_replies_are_for_a_message_whatever_cuts_it(self):
+        ask = {"ask": "AskUserQuestion", "input": QUESTION}
+        record = self.resumed([[GOT] + [ask] * 6 + [{"exit": 1}]], [[ask] * 6 + [WORKS]], [work("one")])
+        answers = [r["response"]["response"]["response"]["behavior"] for r in self.seen("answer")]
+        self.assertEqual((answers, record["messages"][0]["replies"]), (["allow"] * 10 + ["deny"] * 2, 10))
 
     def test_a_message_that_never_arrived_is_sent_as_it_is(self):
         real, died = player.keep, []
@@ -1042,13 +1105,18 @@ class TestResume(PlayerCase):
         self.assertAlmostEqual(record["cost"]["reported"], 5.7, msg="the last total of each process")
         self.assertEqual(record["resumed"]["cost"], 4.5, "what the resume cost is its first call, not the ones after it")
         spent = [m["cost_after"] for m in record["messages"]]
-        self.assertTrue(1.0 == spent[0] and 6.1 < spent[1] < 6.11 and 6.2 < spent[2] < 6.21, spent)
+        for found, wanted in zip(spent, (1.0, 1.0 + 0.500028 + 4.6, 1.0 + 0.500028 + 4.7)):   # with the call that was cut
+            self.assertAlmostEqual(found, wanted, places=6)
         left = {"transcript": [{"type": "cost-state", "totalCostUSD": 1.5}]}   # the first one has ended by itself
         turns[1].insert(-1, left)
         again[0][-1], again[1][-1] = {"result": "x", "cost": 6.1}, {"result": "x", "cost": 6.2}
         record = self.resumed(turns, again, steps, share=6.3, name="from its total")
         self.assertEqual((record["end"], record["cost"]["reported"]), ("played", 6.2), "the first process was counted twice")
-        turns[1].remove(left)
+        shutil.rmtree(str(self.home / ".claude"))   # or it leaves it when the player stops it, after an error
+        turns[1] = [GOT, call(100002, "a"), {"at the end": left["transcript"]}, self.OVERLOADED]
+        record = self.resumed(turns, again, steps, share=6.3, name="stopped")
+        self.assertEqual((record["end"], record["cost"]["reported"]), ("played", 6.2), "its total was read before it was written")
+        turns[1] = [GOT, call(100002, "a"), {"exit": 1}]
         again[0][-1], again[1][-1] = {"result": "x", "cost": 4.6}, {"result": "x", "cost": 4.7}
         shutil.rmtree(str(self.home / ".claude"))
         record = self.resumed(turns, again, steps, share=6.19, name="less")
@@ -1061,24 +1129,25 @@ class TestScores(PlayerCase):
     def test_only_a_session_that_got_every_message_is_scored(self):
         ends = {"short-spend-1": "played", "short-spend-2": "outage", "short-spend-3": "over its share",
                 "short-jobs-1": "not as shipped", "start-spend": "played", "long-spend": "played", "long-jobs": "outage",
-                "week-spend": "played", "week-spend-2": "over its share"}
+                "week-spend": "played", "week-spend-2": "over its share", "week-spend-3": "played"}
         scored, said = [], []
 
         def play(planned, folder):   # a week with more compactions than the four that are planned is scored too
             folder.mkdir(parents=True)
             return {"end": ends[folder.name], "why": "", "plan_limit": False, "seconds": 1, "messages": [],
                     "compactions": [{"pre_tokens": 1}] * 6 * (planned.kind == "week"),
+                    "resumed": {"cost": 4.5} if folder.name == "week-spend-3" else None,
                     "started": "2026-12-28 10:00:00"}, costs.Cost(0.1, 0.1)
 
         def score(folder):
             scored.append(folder.name)
             return json.loads((folder / "record.json").read_text())
         with mock.patch.object(stage, "score", score):
-            s = stage.Stage(self.base / "stage", cap=200, play=play, say=said.append)
+            s = stage.Stage(self.base / "stage", cap=250, play=play, say=said.append)
             s.run([stage.Planned(name, *name.split("-")[:2]) for name in ends])
             ends.update({"trial": "played", "week-trial": "played"})
             s.run([stage.trial(), stage.week_trial()])
-        self.assertEqual((sorted(scored), len(said)), (["long-spend", "short-spend-1", "week-spend"], 22))
+        self.assertEqual((sorted(scored), len(said)), (["long-spend", "short-spend-1", "week-spend", "week-spend-3"], 24))
         self.assertFalse([s for s in said if "failed" in s])
 
     def scored(self, answer="YES", before=misses.REFERENCE / "spend", messages=2):

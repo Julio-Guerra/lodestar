@@ -16,7 +16,7 @@ from evals.thread.session_linkcheck import LINKCHECK
 from evals.thread.session_spend import SPEND
 
 SESSIONS = {s.name: s for s in (SPEND, LINKCHECK, JOBS)}
-SHARES = {"short": 2.50, "start": 3.00, "trial": 1.50, "long": 4.10, "week": 45.00, "week-trial": 3.50}   # dollars
+SHARES = {"short": 2.50, "start": 3.00, "trial": 1.50, "long": 4.10, "week": 44.00, "week-trial": 3.50}   # dollars
 CAP = 25.0                                               # what the maintainer agreed to for the stage
 WEEK_CAP = 50.0                                          # and for the week, its trials included
 AT_ONCE = 3

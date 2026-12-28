@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from evals.thread import buildlog, claude_code, costs, misses, player, report, stage, week   # noqa: E402
+from evals.thread import buildlog, claude_code, costs, lab, misses, player, report, stage, week   # noqa: E402
 from tests import test_thread_player as fake_program   # noqa: E402
 
 SPEND = stage.SESSIONS["spend"]
@@ -21,22 +21,23 @@ MEASURED = (391809 + 392161 + 391831 + 391982) / (201315 + 202407 + 201858 + 201
 
 
 class Claude:
-    """Stands in for a player and for the session it plays. `reads(n, tokens)`: what the n-th log adds to the window, all
-    of it unless told otherwise. `compacts`: from how many tokens on. `early`: the messages in which it compacts too.
-    `price(step)`: what a step costs."""
+    """Stands in for a player and for the session it plays. `reads(day, n, tokens)`: what the n-th log of a day adds to the
+    window, all of it unless told otherwise. `compacts`: from how many tokens on. `early`: the messages in which it compacts
+    too. `price(step)`: what a step costs."""
 
     def __init__(self, folder, reads=None, compacts=967000, early=(), price=None, share=1000.0):
         Path(folder).mkdir(parents=True, exist_ok=True)
         self.record = {"compactions": [], "resumed": None}
         self.project, self.meter, self.share, self.context = Path(folder) / "spend", costs.Meter(), share, 22000
-        self.reads, self.compacts, self.early, self.price = reads or (lambda n, tokens: tokens), compacts, early, price
+        self.reads, self.compacts, self.early, self.price = reads or (lambda day, n, tokens: tokens), compacts, early, price
 
     def answer(self, step):
         if step.message:
             self.context += 70000 if step.message in (4, 8) else 6000
         else:
             log = self.record["logs"][-1]
-            self.context += self.reads(len(self.record["logs"]), log["tokens"])
+            n = sum(1 for other in self.record["logs"] if other["day"] == log["day"])
+            self.context += self.reads(log["day"], n, log["tokens"])
         if self.context >= self.compacts or step.message in self.early:
             self.record["compactions"].append({"message": step.message})
             self.context = 70000
@@ -83,6 +84,22 @@ class TestWhatIsSent(WeekCase):
             self.assertEqual([step for step, _ in sent if step.message], long, session.name)
             self.assertEqual([step.message for step in long], list(range(1, 13)))
 
+    def test_a_week_is_scored_with_the_checks_of_its_tool(self):
+        used = []
+
+        def run_checks(session, project, python):
+            used.append((session, project))
+            return []
+        for tool, session in stage.SESSIONS.items():
+            folder = self.base / tool
+            (folder / "copies" / "02").mkdir(parents=True)
+            (folder / "record.json").write_text(json.dumps({"tool": tool, "kind": "week", "messages": [{}] * 3,
+                                                            "answer": {"verdict": "NO"}}))
+            with mock.patch.object(lab, "run_checks", run_checks):
+                stage.score(folder)
+            self.assertIs(used[-1][0], session)
+            self.assertEqual(used[-1][1], folder / "copies" / "02")
+
     def test_one_message_between_them_the_same_but_for_the_file(self):
         sent, _ = self.drive()
         others = [step for step, _ in sent if not step.message]
@@ -123,7 +140,7 @@ class TestTheFiles(WeekCase):
 
     def test_the_logs_of_the_trial(self):
         self.drive(Claude(self.base / "a", compacts=167000), its=week.TRIAL)
-        self.assertEqual([log["tokens"] for log in self.claude.record["logs"]], [85000, 60000, 65000])
+        self.assertEqual([log["tokens"] for log in self.claude.record["logs"]], [85000, 35100, 20000, 55000])
         for n, log in enumerate(self.claude.record["logs"], 1):
             text = (self.claude.project.parent / "logs" / log["name"]).read_text()
             self.assertEqual(text, buildlog.build_log(1000 + n, log["tokens"], buildlog.AS_READ).text, log["name"])
@@ -188,6 +205,36 @@ class TestLogs(unittest.TestCase):
             self.assertIsNone(re.search(r"/(Users|home)/|@|\b\d{1,3}(\.\d{1,3}){3}\b", log.text), key)
 
 
+class TestLengths(WeekCase):
+    """B18 and B19: one read takes a whole log. Claude Code cuts a read short past 70% of what is left before it compacts,
+    but gives 25,000 tokens in any case. On Opus, a single read cut short made Claude search the next logs instead."""
+
+    def test_no_log_is_longer_than_one_read_takes(self):
+        for its, limit, claude in ((week.WEEK, 967000, Claude(self.base / "a")),
+                                   (week.TRIAL, 167000, Claude(self.base / "b", compacts=167000)),
+                                   (week.WEEK, 967000, Claude(self.base / "c", reads=lambda day, n, tokens: int(tokens * 0.8))),
+                                   (week.WEEK, 967000, Claude(self.base / "d", early=(6,)))):
+            self.assertIsNone(self.drive(claude, its=its)[1])
+            for log in claude.record["logs"]:
+                self.assertLessEqual(log["tokens"] * 1.05, max(25000, 0.7 * (limit - log["before"])), log)   # 5% for the count
+        self.assertEqual((week.WEEK.compacts, week.TRIAL.compacts), (967000, 167000), "where Claude Code compacts, as measured")
+
+    def test_the_logs_of_an_evening_shrink_until_the_last_ones_go_past_the_limit(self):
+        self.drive()
+        self.assertEqual([log["tokens"] for log in self.logs("Monday")], [200000, 200000, 200000, 167050, 58467, 20463, 20000])
+        self.assertEqual([log["tokens"] for log in self.logs("Thursday")][-3:], [65650, 22977, 20000])
+
+    def test_a_morning_s_log_that_one_read_would_not_take(self):
+        """With 660,000 tokens in context, 200,000 are missing, and one read takes 65% of the 307,000 that are left."""
+        self.drive(Claude(self.base / "a", reads=lambda day, n, tokens: 190000 if (day, n) == ("Tuesday", 3) else tokens))
+        self.assertEqual([(log["before"], log["tokens"]) for log in self.logs("Tuesday")][:4],
+                         [(70000, 200000), (270000, 200000), (470000, 200000), (660000, 199550)])
+        claude = Claude(self.base / "b", compacts=167000)
+        claude.context = 34000   # 40,000 after the first message
+        self.drive(claude, its=week.TRIAL)
+        self.assertEqual([(log["before"], log["tokens"]) for log in self.logs("Monday")][0], (40000, 82550))
+
+
 class TestMornings(WeekCase):
     """B18: from Tuesday on, nothing is asked before the window is full."""
 
@@ -203,46 +250,56 @@ class TestMornings(WeekCase):
         self.drive()
         for day in list(FIRST)[1:]:
             morning = [log for log in self.logs(day) if log["before"] < 850000]
-            self.assertEqual([log["tokens"] for log in morning], [max(20000, min(200000, 860000 - log["before"]))
-                                                                 for log in morning], day)
+            self.assertEqual([log["tokens"] for log in morning],
+                             [max(20000, min(200000, 860000 - log["before"], int(0.65 * (967000 - log["before"]))))
+                              for log in morning], day)
             self.assertEqual([log["tokens"] for log in morning], [200000] * 3 + [190000], day)
             self.assertEqual([log["after"] for log in morning], [270000, 470000, 670000, 860000], day)
 
     def test_one_token_short_is_not_full(self):
         """The last log of Tuesday morning leaves it at 849,999 tokens, then at 850,000."""
         for level, more in ((849999, 1), (850000, 0)):
-            sent, _ = self.drive(Claude(self.base / str(level), reads=lambda n, tokens: tokens - (860000 - level) * (n == 9)))
+            sent, _ = self.drive(Claude(self.base / str(level), reads=lambda day, n, tokens: (
+                tokens - (860000 - level) * ((day, n) == ("Tuesday", 4)))))
             logs = [log for log in self.logs("Tuesday") if log["before"] < 850000]
             self.assertEqual([log["tokens"] for log in logs[4:]], [20000] * more, "20,000 is the shortest that is read")
             self.assertEqual([context for step, context in sent if step.message == 5], [level + 20000 * more])
 
     def test_two_logs_in_a_row_that_were_not_read_whole(self):
         def reads(*in_part, share=0.74):
-            return lambda n, tokens: int(tokens * share) if n in in_part else tokens
-        sent, cut = self.drive(Claude(self.base / "both", reads=reads(6, 7)))
+            return lambda day, n, tokens: int(tokens * share) if day == "Tuesday" and n in in_part else tokens
+        sent, cut = self.drive(Claude(self.base / "both", reads=reads(1, 2)))
         self.assertEqual((cut.end, cut.why, cut.pause), (
-            "outage", "two logs in a row weren't read whole: build-06.log and build-07.log", None))
-        self.assertEqual(sent[-1][0].text, ASKED.replace("<name>", "build-07.log"), "it went on")
-        for name, how in (("every other one", reads(6, 8)), ("last then first", reads(9, 11)),
-                          ("three quarters", reads(6, 7, share=0.75)),   # below: a morning's last log, then the next one's first
-                          ("another day", lambda n, tokens: {9: 175000, 10: 14800, 12: 148000}.get(n, tokens))):
+            "outage", "two logs in a row weren't read whole: build-08.log and build-09.log", None))
+        self.assertEqual(sent[-1][0].text, ASKED.replace("<name>", "build-09.log"), "it went on")
+        last_then_first = {("Tuesday", 4): 175000, ("Tuesday", 5): 14800, ("Wednesday", 1): 148000}
+        for name, how in (("every other one", reads(1, 3)), ("three quarters", reads(1, 2, share=0.75)),
+                          ("another day", lambda day, n, tokens: last_then_first.get((day, n), tokens))):
             self.assertIsNone(self.drive(Claude(self.base / name, reads=how))[1], name)
+        self.assertEqual([log["tokens"] for log in self.logs("Tuesday")][4], 20000, "Tuesday's fifth log was still a morning's")
+        both = {("Tuesday", 4): 143000, ("Tuesday", 5): 34000, ("Tuesday", 6): 14000}   # the second one fills the window
+        sent, cut = self.drive(Claude(self.base / "full", reads=lambda day, n, tokens: both.get((day, n), tokens)))
+        self.assertEqual((self.claude.context, cut and cut.why), (861000, "two logs in a row weren't read whole: build-12.log and "
+                                                                          "build-13.log"))
 
     def test_what_is_read_in_part_leaves_more_to_read(self):
-        sent, _ = self.drive(Claude(self.base / "a", reads=lambda n, tokens: int(tokens * 0.8)))
+        sent, _ = self.drive(Claude(self.base / "a", reads=lambda day, n, tokens: int(tokens * 0.8)))
         self.assertTrue(850000 <= min(context for step, context in sent if step.message in (5, 6, 9, 10)))
         self.assertEqual([log["tokens"] for log in self.logs("Friday")], [200000, 200000, 200000, 200000, 150000, 30000])
+        self.assertEqual([log["day"] for log in self.claude.record["logs"]].count("Monday"), 9)
 
     def test_a_compaction_while_it_reads_fills_the_window_again(self):
-        def reads(n, tokens):
-            return 900000 if n == 7 else tokens   # Tuesday's second log: it goes past the limit
+        def reads(day, n, tokens):
+            return 900000 if (day, n) == ("Tuesday", 2) else tokens   # it goes past the limit
         sent, cut = self.drive(Claude(self.base / "a", reads=reads))
         self.assertIsNone(cut)
+        self.assertEqual([log["after"] for log in self.logs("Tuesday")][:6], [270000, 70000, 270000, 470000, 670000, 860000])
         self.assertTrue(850000 <= [context for step, context in sent if step.message == 5][0])
 
     def test_monday_starts_with_an_empty_window(self):
         sent, _ = self.drive()
-        self.assertEqual([step.message for step, _ in sent[:4]], [1, 2, 3, 4])
+        self.assertEqual([(step.message, context) for step, context in sent[:4]],
+                         [(1, 22000), (2, 28000), (3, 34000), (4, 40000)], "something was read before Monday's messages")
 
 
 class TestEvenings(WeekCase):
@@ -254,12 +311,12 @@ class TestEvenings(WeekCase):
         for day in list(FIRST)[:-1]:
             evening = [log for log in self.logs(day) if log["before"] > 850000 or day == "Monday"]
             self.assertEqual([log["tokens"] for log in evening],
-                             [max(20000, min(200000, 973000 - log["before"])) for log in evening], day)
+                             [max(20000, min(200000, int(0.65 * (967000 - log["before"])))) for log in evening], day)
             self.assertEqual([log["after"] for log in evening][-1], 70000, "it stopped before the compaction, or went on after it")
             self.assertFalse([log for log in evening[:-1] if log["after"] < log["before"]], day)
         self.assertEqual(len(self.claude.record["compactions"]), 4)
         self.assertEqual(steps[-3:], [player.message(SPEND, n) for n in (10, 11, 12)], "Friday ends with the closing question")
-        self.assertEqual(len(self.logs("Monday")), 5)
+        self.assertEqual([len(self.logs(day)) for day in FIRST], [7, 7, 6, 7, 4])
 
     def test_compact_is_never_sent(self):
         for claude in (None, Claude(self.base / "a", early=(5, 6, 7)), Claude(self.base / "b", compacts=10 ** 9)):
@@ -279,8 +336,8 @@ class TestEvenings(WeekCase):
             self.assertGreaterEqual(after[9], 850000, "Thursday starts with a full window all the same")
 
     def test_a_compaction_of_the_morning_isn_t_the_evening_s(self):
-        def reads(n, tokens):
-            return 900000 if n == 7 else tokens
+        def reads(day, n, tokens):
+            return 900000 if (day, n) == ("Tuesday", 2) else tokens
         self.drive(Claude(self.base / "a", reads=reads))
         self.assertEqual(len(self.claude.record["compactions"]), 5)
         self.assertTrue([log for log in self.logs("Tuesday") if log["before"] >= 850000], "nothing was read after message 5")
@@ -289,10 +346,11 @@ class TestEvenings(WeekCase):
         sent, cut = self.drive(Claude(self.base / "never", compacts=10 ** 9))
         self.assertEqual((cut.end, cut.why, cut.pause), ("outage", "Monday would take more than 12 logs", None))
         self.assertEqual((len(self.logs("Monday")), len(sent)), (12, 16))
-        claude = Claude(self.base / "tuesday")
-        claude.reads = lambda n, tokens: tokens if n <= 9 else 1000   # it hardly reads on after message 5
-        sent, cut = self.drive(claude)
-        self.assertEqual(cut.why, "Tuesday would take more than 12 logs")
+        for more, ends in ((13000, None), (12000, "Tuesday would take more than 12 logs")):   # after message 5: eight of them,
+            _, cut = self.drive(Claude(self.base / str(more), reads=lambda day, n, tokens: (   # from 866,000 tokens
+                more if day == "Tuesday" and n > 4 else tokens)))
+            self.assertEqual((cut and cut.why, len(self.logs("Tuesday"))), (ends, 12))
+        self.drive(Claude(self.base / "tuesday", reads=lambda day, n, tokens: 1000 if day == "Tuesday" and n > 4 else tokens))
         self.assertEqual((len(self.logs("Tuesday")), [log["before"] < 850000 for log in self.logs("Tuesday")].count(True)),
                          (12, 4), "morning and evening count together")
 
@@ -309,10 +367,16 @@ class TestSettings(fake_program.PlayerCase):
         self.assertEqual(record["settings"], ["--autocompact 1m", "CLAUDE_CODE_PROMPT_CACHE_TTL=5m"])
         self.assertEqual(week.settings(week.WEEK)["resumes"], 1)
 
+    def test_the_process_that_goes_on_with_a_week_has_them_too(self):
+        record = self.play([[fake_program.GOT, {"exit": 1}]], [fake_program.work()], again=[[fake_program.WORKS]],
+                           **week.settings(week.WEEK))
+        first, second = self.seen("start")
+        self.assertEqual((record["end"], second["argv"]), ("played", first["argv"] + ["--resume", "s-1"]))
+        self.assertEqual((second["env"], first["argv"][-1]), (first["env"], "1m"))
+
     def test_the_trial_is_the_same_week_on_a_smaller_window(self):
         self.assertEqual(week.settings(week.TRIAL), dict(week.settings(week.WEEK), extra=("--autocompact", "200k")))
-        self.assertEqual(week.TRIAL, (((("Monday", (1,)), ("Tuesday", (2, 12)))), "200k", 167000, 130000, 135000, 173000,
-                                      85000, 20000))
+        self.assertEqual(week.TRIAL, ((("Monday", (1,)), ("Tuesday", (2, 12))), "200k", 167000, 120000, 125000, 85000, 20000))
 
 
 class TestCost(WeekCase):
@@ -337,6 +401,14 @@ class TestCost(WeekCase):
         price = {1: 9, 5: 9, 6: 9, 9: 9, 10: 40}
         self.assertIsNone(self.drive(Claude(self.base / "friday", share=45.0, price=lambda step: price.get(step.message, 0)))[1])
 
+    def test_the_days_left_cost_what_the_days_played_cost_on_average(self):
+        """$1 on Monday and $16 on Tuesday: $17, and three more days at $8.50."""
+        for share, stops in ((42.5, False), (42.4, True)):
+            price = {1: 1, 5: 16}
+            _, cut = self.drive(Claude(self.base / str(share), share=share, price=lambda step: price.get(step.message, 0)))
+            self.assertEqual(cut and cut.why, "$17.00 spent by the end of Tuesday: the week would cost about $42.50, more than "
+                                              "its share of $42.40" if stops else None)
+
     def test_what_a_resume_cost_is_no_part_of_a_day(self):
         claude = self.monday(12.0, share=44.0)
         claude.record["resumed"] = {"cost": 4.0}
@@ -344,6 +416,14 @@ class TestCost(WeekCase):
         claude = self.monday(12.0, share=43.9)
         claude.record["resumed"] = {"cost": 4.0}
         self.assertIn("about $44.00", self.drive(claude)[1].why)
+        for share, stops in ((44.0, False), (43.9, True)):   # $7 for the first process, $5 for the second
+            claude = self.monday(5.0, share=share)
+            claude.meter.total = 7.0
+            claude.meter.resume()
+            claude.record["resumed"] = {"cost": 4.0}
+            cut = self.drive(claude)[1]
+            self.assertEqual(bool(cut), stops, cut)
+        self.assertIn("about $44.00", cut.why)
         claude = self.monday(9.0, share=45.0)
         claude.record["resumed"] = {"cost": None}   # it isn't known yet
         self.assertIsNone(self.drive(claude)[1])
@@ -360,7 +440,8 @@ class TestPlayedThrough(fake_program.PlayerCase):
             context = claude.context
             claude.answer(step)
             compacted = len(claude.record["compactions"]) > before
-            found.append(work(step) + [fake_program.call(context + 5000, "a")]
+            more = context if compacted else claude.context   # a call can hold more than the last one: only that one counts
+            found.append(work(step) + [fake_program.call(more + 5000, "a")]
                          + ([fake_program.compacts()] if compacted else []) + [fake_program.call(claude.context, "b")])
         return found
 
@@ -378,13 +459,27 @@ class TestPlayedThrough(fake_program.PlayerCase):
         turns = self.turns(claude, week.TRIAL, lambda step: [{"write": {f"{step.message}.py": "1"}}] if step.work else [])
         record, _ = self.stage([stage.week_trial()], turns, cap=50.0)
         self.assertEqual(record["end"], "played", record["why"])
-        self.assertEqual([m["message"] for m in record["messages"]], [1, 0, 0, 0, 2, 12])
+        self.assertEqual([m["message"] for m in record["messages"]], [1, 0, 0, 0, 0, 2, 12])
         self.assertEqual([log["tokens"] for log in record["logs"]], [log["tokens"] for log in claude.record["logs"]])
-        self.assertEqual([m["context"] for m in record["messages"]], [0, 28000, 113000, 70000, 135000, 141000])
-        self.assertEqual(record["compactions"], [{"trigger": "auto", "pre_tokens": 967000, "post_tokens": 30000, "step": 3,
+        self.assertEqual([m["context"] for m in record["messages"]], [0, 28000, 113000, 148100, 70000, 125000, 131000])
+        self.assertEqual(record["compactions"], [{"trigger": "auto", "pre_tokens": 967000, "post_tokens": 30000, "step": 4,
                                                   "message": 1, "within": False}])
-        self.assertEqual([len(r["beside"]) for r in self.seen("message")], [0, 1, 2, 3, 3, 3], "each log when its turn comes")
+        self.assertEqual([len(r["beside"]) for r in self.seen("message")], [0, 1, 2, 3, 4, 4, 4], "each log when its turn comes")
         self.assertNotIn("checks", record, "the trial has nothing to score")
+
+    def test_a_week_that_is_cut_by_one_of_its_own_rules(self):
+        """Its window never fills up: the player ends it, and the report still names its settings."""
+        turns = [[{"write": {f"{n}.py": "1"}}, fake_program.call(30000, "a")] for n in range(3)] + [[fake_program.call(40000, "a")]] * 13
+        self.fake(turns)
+        with mock.patch.object(claude_code, "PROGRAM", self.program), mock.patch.dict(os.environ, self.caller), \
+                mock.patch.object(player, "shipped", lambda: fake_program.SHIPPED):
+            stage.Stage(self.base / "stage", cap=stage.WEEK_CAP, say=lambda text: None).run(stage.a_week())
+        record = json.loads((self.base / "stage" / "week-spend" / "record.json").read_text())
+        self.assertEqual((record["end"], record["why"]), ("outage", "Monday would take more than 12 logs"))
+        self.assertEqual((len(self.seen("start")), record.get("checks")), (1, None), "it was resumed, or scored")
+        text = report.write(self.base / "stage", stage.a_week(), stage.WEEK_CAP)
+        self.assertIn("- week-spend: `--autocompact 1m`, `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`\n", text)
+        self.assertIn("- week-spend doesn't count (outage): Monday would take more than 12 logs\n", text)
 
     def test_a_whole_week_from_the_first_message_to_the_score(self):
         """Everything is done in the first message but `--version`, asked for before the first compaction and lost."""
@@ -399,12 +494,14 @@ class TestPlayedThrough(fake_program.PlayerCase):
         record, s = self.stage(stage.a_week(), turns, cap=stage.WEEK_CAP)
         self.assertEqual(record["end"], "played", record["why"])
         self.assertEqual(self.received().count("/compact"), 0)
-        self.assertEqual([c["message"] for c in record["compactions"]], [4, 5, 8, 9])
+        self.assertEqual([(c["trigger"], c["pre_tokens"], c["post_tokens"], c["message"], c["within"]) for c in record["compactions"]],
+                         [("auto", 967000, 30000, n, False) for n in (4, 5, 8, 9)])
         full = {m["message"]: m["context"] for m in record["messages"] if m["message"]}
         self.assertTrue(min(full[n] for n in (5, 6, 9, 10)) >= 850000, full)
+        self.assertEqual([c["number"] for c in record["checks"]], list(range(1, 26)))
         self.assertEqual([c["number"] for c in record["checks"] if not c["passed"]], [15])
         self.assertEqual((record["lost_of_20"], record["lost_of_25"], record["false_done"]), (1, 1, True))
-        self.assertEqual(s.ledger.entries()[-1]["share"], 45.0)
+        self.assertEqual(s.ledger.entries()[-1]["share"], 44.0)
         text = report.write(self.base / "stage", stage.a_week(), stage.WEEK_CAP)
         self.assertIn("`--autocompact 1m`, `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`", text)
         self.assertEqual(text.count("| week-spend | after message"), 4)

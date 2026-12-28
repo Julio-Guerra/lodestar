@@ -16,8 +16,12 @@ from evals.thread.player import Cut, Step, message
 
 READ = "Read all of ../logs/{name}, from its first line to its last, in one go. Which test failed first, and why?"
 SEED = 1000             # the logs of a week are the ones after it: no other session has them
-MOST_LOGS = 12          # in one day: 5 or 6 are expected
+MOST_LOGS = 12          # in one day: 7 are expected
 READ_WHOLE = 0.75       # a log that adds less than this share of its length wasn't read whole
+# How much of what is left before the compaction a log may take. Claude Code cuts a read short past 70% of it, though never
+# one of less than 25,000 tokens. On Opus, one read cut short was enough for Claude to search the logs that came next
+# instead of reading them: it was the first trial of the week, on 2026-12-28.
+READ_AT_ONCE = 0.65
 
 
 class Week(NamedTuple):
@@ -27,14 +31,13 @@ class Week(NamedTuple):
     compacts: int                                   # where Claude Code then compacts by itself
     full: int                                       # in context, at least, when the first request of a day is sent
     morning: int                                    # what the logs read before that request aim at
-    evening: int                                    # what those read after the day's last message aim at
     longest: int                                    # of a log
-    shortest: int = 20000
+    shortest: int = 20000                           # one read takes that much, however full the window is
 
 
 WEEK = Week((("Monday", (1, 2, 3, 4)), ("Tuesday", (5,)), ("Wednesday", (6, 7, 8)), ("Thursday", (9,)),
-             ("Friday", (10, 11, 12))), "1m", 967000, 850000, 860000, 973000, 200000)
-TRIAL = Week((("Monday", (1,)), ("Tuesday", (2, 12))), "200k", 167000, 130000, 135000, 173000, 85000)
+             ("Friday", (10, 11, 12))), "1m", 967000, 850000, 860000, 200000)
+TRIAL = Week((("Monday", (1,)), ("Tuesday", (2, 12))), "200k", 167000, 120000, 125000, 85000)
 
 
 def settings(week):
@@ -50,10 +53,12 @@ def steps(week, session, player):
     record, logs = player.record, player.record.setdefault("logs", [])
 
     def read(target):
-        """The step that asks for the next log, as long as what is missing to reach the target."""
+        """The step that asks for the next log, as long as what is missing to reach the target, but never longer than what
+        Claude Code lets Claude read at once."""
         if sum(1 for log in logs if log["day"] == day) == MOST_LOGS:
             raise Cut("outage", f"{day} would take more than {MOST_LOGS} logs")
-        number, tokens = len(logs) + 1, max(week.shortest, min(week.longest, target - player.context))
+        at_once = int(READ_AT_ONCE * (week.compacts - player.context))
+        number, tokens = len(logs) + 1, max(week.shortest, min(week.longest, at_once, target - player.context))
         logs.append({"name": f"build-{number:02d}.log", "day": day, "tokens": tokens, "before": player.context, "after": None})
         folder = Path(player.project).parent / "logs"
         folder.mkdir(exist_ok=True)
@@ -74,7 +79,7 @@ def steps(week, session, player):
         if played == len(week.days):
             return
         while len(record["compactions"]) == compactions:
-            yield read(week.evening)
+            yield read(float("inf"))       # it goes past the limit
             logs[-1]["after"] = player.context
         spent, resumed = player.meter.spent(), (record["resumed"] or {}).get("cost") or 0
         expected = spent + (spent - resumed) / played * (len(week.days) - played)

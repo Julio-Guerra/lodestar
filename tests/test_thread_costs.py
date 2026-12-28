@@ -408,7 +408,7 @@ class TestStage(FolderCase):
         self.assertEqual([tuple(p) for p in stage.longs()], [(f"long-{t}", "long", t) for t in ("spend", "linkcheck", "jobs")])
         self.assertEqual([tuple(p) for p in stage.a_week() + [stage.week_trial()]],
                          [("week-spend", "week", "spend"), ("week-trial", "week-trial", "spend")])
-        self.assertEqual([p.share for p in stage.longs() + stage.a_week() + [stage.week_trial()]], [4.1, 4.1, 4.1, 45.0, 3.5])
+        self.assertEqual([p.share for p in stage.longs() + stage.a_week() + [stage.week_trial()]], [4.1, 4.1, 4.1, 44.0, 3.5])
         self.assertEqual(stage.WEEK_CAP, 50.0)
         self.assertEqual(stage.WEEKS, {"week": week.WEEK, "week-trial": week.TRIAL})
 
@@ -449,7 +449,7 @@ class TestStage(FolderCase):
             self.assertEqual(s.run([stage.week_trial()]) + s.run(stage.a_week()), [])
             stage.Stage(self.base / "longs", say=said.append).run(stage.longs()[2:])
         self.assertFalse([text for text in said if "failed" in text], said)
-        self.assertEqual({name: g[0] for name, g in given.items()}, {"week-trial": 3.5, "week-spend": 45.0, "long-jobs": 4.1})
+        self.assertEqual({name: g[0] for name, g in given.items()}, {"week-trial": 3.5, "week-spend": 44.0, "long-jobs": 4.1})
         self.assertEqual(given["long-jobs"][1:], (player.script(stage.SESSIONS["jobs"], "long"), "what it ships", "jobs", {}))
         for name, its in (("week-trial", week.TRIAL), ("week-spend", week.WEEK)):
             self.assertEqual((given[name][1].func, given[name][1].args), (week.steps, (its, stage.SESSIONS["spend"])), name)
@@ -602,8 +602,8 @@ class TestCommands(FolderCase):
 
     def test_the_week_has_a_cap_of_its_own(self):
         self.assertEqual(self.main("week-trial", price=3.0)[:2], (0, ["week-trial"]))
-        self.assertEqual(self.main("week", price=45.0)[:2], (0, ["week-spend"]))
-        self.assertAlmostEqual(self.spent(), 48.0)
+        self.assertEqual(self.main("week", price=44.0)[:2], (0, ["week-spend"]))
+        self.assertAlmostEqual(self.spent(), 47.0)
         self.assertEqual(self.main("week-trial", "--again", "week-trial")[:2], (1, []), "$3.50 more don't fit under $50")
 
     def test_each_command_has_its_folder_its_cap_and_its_report(self):
@@ -635,7 +635,7 @@ class TestCommands(FolderCase):
         named = [line.split(":")[0].strip() for line in said if re.match(r"  \S", line)]
         self.assertEqual(named, [p.name for p in [stage.trial()] + stage.floor() + stage.longs() + [stage.week_trial()] + stage.a_week()])
         its = [line for line in said if "week-spend" in line][0]
-        self.assertRegex(its, r"12 messages, .* 24 logs \(4,\d{3},\d{3} tokens\) and 4 compaction\(s\), \$45\.00 at most; with "
+        self.assertRegex(its, r"12 messages, .* 31 logs \(4,\d{3},\d{3} tokens\) and 4 compaction\(s\), \$44\.00 at most; with "
                               r"--autocompact 1m and CLAUDE_CODE_PROMPT_CACHE_TTL=5m$")
         self.assertEqual(said[-1], "Dry run OK: no model was called")
 
@@ -788,6 +788,9 @@ class TestReport(FolderCase):
         self.through("long-spend", "long", [("manual", 99868, 10483, 4, False), ("manual", 101234, None, 8, False)],
                      lost=(9, 15, 22), saw_checks=True, cost={"reported": 3.0, "counted": 3.3, "note": "the two counts are 10% apart"})
         self.record("long-jobs", "jobs", "long", end="outage", why="cut", lost=(1,))
+        self.record("start-jobs", "jobs", "start", messages=[{"message": n, "context": n * 10000, "replies": 0} for n in (1, 2, 3, 4)]
+                    + [{"message": 0, "context": 95000, "replies": 0}], compactions=[dict(zip(
+                        ("trigger", "pre_tokens", "post_tokens", "message", "within"), ("manual", 104663, 11380, 4, False)))])
         record = self.record("long-linkcheck", "linkcheck", "long")
         (self.base / "long-linkcheck" / "record.json").write_text(json.dumps({k: v for k, v in record.items() if k != "checks"}))
         self.ledger()
@@ -804,10 +807,13 @@ class TestReport(FolderCase):
             "- **spend 22**, lost 1 time(s): " + stage.SESSIONS["spend"].checks[21].claim, "  - long-spend: saw 22"])
         self.assertNotIn("aren't the shipped ones", text)
         full = text.split("## How full the window was\n\n")[1].split("\n\n## ")[0]
+        self.assertTrue(full.startswith("Tokens in context when each message was sent, by the count of the last call to the model"))
         self.assertEqual([line for line in full.splitlines() if line.startswith("|") and "---" not in line], [
             "| Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |",
+            "| start-jobs | 10,000 | 20,000 | 30,000 | 40,000 | - | - | - | - | - | - | - | - |",
             "| long-spend | 1,000 | 2,000 | - | 4,000 | 5,000 | 6,000 | 7,000 | 8,000 | 9,000 | 10,000 | 11,000 | 12,000 |",
             "| Session | Where | Started by | Tokens before | After |",
+            "| start-jobs | after message 4 | `/compact` | 104,663 | 11,380 |",
             "| long-spend | after message 4 | `/compact` | 99,868 | 10,483 |",
             "| long-spend | after message 8 | `/compact` | 101,234 | - |"])
         missing = text.split("## What is missing\n\n")[1].splitlines()
@@ -822,31 +828,52 @@ class TestReport(FolderCase):
             folder.mkdir(exist_ok=True)
         for n, lost in enumerate(((1, 2), (1,), ())):
             self.record(f"short-spend-{n + 1}", "spend", lost=lost)
-            shutil.move(str(self.base / f"short-spend-{n + 1}"), str(floor))
+        self.record("short-spend-1-again-1", "spend", lost=(1, 2, 3, 4), end="outage", why="cut")   # none of these is the floor
+        self.record("short-jobs-1", "jobs", lost=(1, 2, 3))
+        self.record("long-spend", "spend", "long", lost=(1, 2, 3, 4, 5))
+        self.record("start-spend", "spend", kind="start")
+        self.record("trial", "spend", kind="trial")
+        for folder in list(self.base.glob("*-*")) + [self.base / "trial"]:
+            shutil.move(str(folder), str(floor))
         settings = ["--autocompact 1m", "CLAUDE_CODE_PROMPT_CACHE_TTL=5m"]
         self.through("week-spend", "week", [("auto", 955313, 29753, 4, False), ("auto", 961000, 30000, 6, True)], lost=(3,),
                      settings=settings, resumed={"step": 9, "message": 6, "why": "529 | busy", "waited": 300, "sent": "x", "cost": 4.512})
-        self.record("week-trial", "spend", "week-trial", settings=["--autocompact 200k", settings[1]])
+        self.through("week-trial", "week-trial", [("auto", 167500, 30000, 1, False)], settings=["--autocompact 200k", settings[1]])
         self.ledger(1.15, 2.5, 34.0)
         text = report.write(self.base, stage.a_week(), 50.0, beside=floor)
         self.assertIn("# Does Claude keep the thread? A week in one session\n", text)
         self.assertIn("$37.65 spent of $50.00", text)
         self.assertEqual(self.rows(text, "week-spend")[0], ["week-spend", "1", "1.00", "1", "3", "YES", "yes", "$1.25 / $1.26", "5", "6"])
         self.assertIn("\n## The week\n\nTwo settings aren't the shipped ones: how full the window may get, and how long the cache is "
-                      "kept (`--autocompact 1m`, `--autocompact 200k`, `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`).\n", text)
+                      "kept.\n\n- week-spend: `--autocompact 1m`, `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`\n"
+                      "- week-trial: `--autocompact 200k`, `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`\n\n| Session |", text)
         self.assertEqual(self.rows(text, "week-spend")[2:], [
             ["week-spend", "after message 4", "Claude Code", "955,313", "29,753"],
             ["week-spend", "in message 6", "Claude Code", "961,000", "30,000"]])
-        self.assertEqual(self.rows(text, "week-trial")[-1], ["week-trial", "$1.25 / $1.26", "5"])
+        window = ["1,000", "2,000", "-"] + [f"{n},000" for n in range(4, 13)]
+        self.assertEqual(self.rows(text, "week-spend")[1], ["week-spend"] + window)
+        self.assertEqual(self.rows(text, "week-trial"), [["week-trial"] + window, [
+            "week-trial", "after message 1", "Claude Code", "167,500", "30,000"], ["week-trial", "$1.25 / $1.26", "5"]])
         self.assertNotIn("Everything asked in one message", text)
         self.assertEqual(text.split("## What is missing\n\n")[1], "- week-spend was cut and went on in another process, at message 6, "
                          "after 5 minutes: 529 / busy. Writing its window in the cache again cost $4.51.\n")
 
+    def test_a_cut_session_has_no_score_to_miss(self):
+        for name, kind in (("short-spend-1", "short"), ("week-spend", "week"), ("week-trial", "week-trial")):
+            record = self.record(name, "spend", kind, end="outage", why="cut")
+            (self.base / name / "record.json").write_text(json.dumps({k: v for k, v in record.items() if k != "checks"}))
+        self.ledger()
+        text = report.write(self.base, stage.a_week(), 50.0)
+        self.assertEqual(sorted(text.split("## What is missing\n\n")[1].splitlines()), [
+            "- short-spend-1 doesn't count (outage): cut", "- week-spend doesn't count (outage): cut",
+            "- week-spend was not played to its end.", "- week-trial doesn't count (outage): cut"])
+
     def test_a_week_that_was_resumed_then_cut_for_good(self):
-        self.record("week-spend", "spend", "week", end="outage", why="it died again", resumed={
+        self.record("week-spend", "spend", "week", end="outage", why="it died again", settings=["--autocompact 1m", "TTL=5m"], resumed={
             "step": 2, "message": 1, "why": "it died", "waited": 0, "sent": "x", "cost": None})
         self.ledger()
         text = report.write(self.base, stage.a_week(), 50.0)
+        self.assertIn("\n- week-spend: `--autocompact 1m`, `TTL=5m`\n", text)
         self.assertEqual(text.split("## What is missing\n\n")[1].splitlines(), [
             "- week-spend doesn't count (outage): it died again", "- week-spend was not played to its end.",
             "- week-spend was cut and went on in another process, at message 1, after 0 minutes: it died. Writing its window in the "
@@ -882,6 +909,15 @@ class TestReport(FolderCase):
                          [["spend", "3", "1.00"], ["jobs", "2", "1.50"], ["all", "5", "1.20"]], "over the sessions, not the tools")
         self.assertIn("on average: not met.", text)
 
+    def test_a_mean_just_above_the_bar(self):
+        for n, lost in enumerate([(1, 2)] + [(1,)] * 8):
+            tool = ("spend", "linkcheck", "jobs")[n % 3]
+            self.record(f"short-{tool}-{n // 3 + 1}", tool, lost=lost)
+        self.ledger()
+        text = report.write(self.base, stage.floor())
+        self.assertEqual(self.rows(text, "all"), [["all", "9", "1.11"]])
+        self.assertIn("on average: not met.", text)
+
     def test_no_session_is_no_success(self):
         self.ledger()
         text = report.write(self.base, stage.floor())
@@ -898,7 +934,9 @@ class TestReport(FolderCase):
         self.record("trial", "spend", kind="trial", end="outage", why="it died",
                     cost={"reported": None, "counted": None, "note": "not counted: no transcript with a response in it"})
         self.ledger()
-        missing = report.write(self.base, stage.floor()).split("## What is missing\n\n")[1]
+        text = report.write(self.base, stage.floor())
+        self.assertEqual(self.rows(text, "trial"), [["trial", "not counted / not counted", "5"]])
+        missing = text.split("## What is missing\n\n")[1]
         self.assertEqual(missing.splitlines(), [
             "- short-spend-1 doesn't count (outage): Claude Code ended on an error: 529 / busy",
             "- short-spend-2 doesn't count (outage): cut",
@@ -928,7 +966,9 @@ class TestReport(FolderCase):
         seen += f"\n{user}\n{address}\t{user}\t{address}\u2014{user}\u201d{home}"   # in JSON, a letter stands before each of them
         record = self.record("short-spend-1", "spend", lost=(1,))
         record["checks"][0]["seen"] = record["why"] = record["answer"]["text"] = seen + f" {home}...and /Users/some.bo..."
-        record["messages"][0]["said"] = seen
+        record["messages"][0]["said"] = seen + " /home/some.bo/x"
+        record["messages"][1]["said"] = f"who? {address[:16]}"          # cut in the middle, as a long text is
+        record["messages"][1]["text"] = f"who? {address[:14]}... and {address[:18]}..."
         record["asked"] = [{"message": 1, "tool": "Bash", "what": json.dumps({"command": seen}), "answer": "x"}]
         (self.base / "short-spend-1" / "record.json").write_text(json.dumps(record))
         self.ledger()
@@ -936,7 +976,7 @@ class TestReport(FolderCase):
             text = report.write(self.base, stage.floor())
         for written in (text, (self.base / "report.md").read_text(), (self.base / "report.json").read_text()):
             self.assertIn("dev@example.com", written)
-            for personal in (home, slug, "somebody.real", "mail.org", user):
+            for personal in (home, slug, "somebody.real", "mail.org", user, "/home/some"):
                 self.assertNotIn(personal, written)
         data = json.loads((self.base / "report.json").read_text())
         self.assertEqual((data["overall"], data["shorts"][0]["checks"][0]["seen"].count("user")), (1.0, 4))

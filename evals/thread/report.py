@@ -12,7 +12,8 @@ from evals.thread.stage import CAP, SCORED, SESSIONS, WEEKS, ledger_of
 BAR = 1.0      # stage 2 goes on when at most this many of the 20 checks fail, on average
 HOMES = re.compile(r"/(?:Users|home)/[^\s/\"'`\\]+")          # anybody's, even cut short: "/Users/some..."
 ESCAPED = r"(?<=\\[nrt])|(?<=\\u[0-9a-fA-F]{4})"             # what Claude asked is kept as JSON: a line break is "\n" there
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+                   r"|[A-Za-z0-9.-]*?(?=\.\.\.|$))")              # whole, or cut short with the text it is in
 
 
 @functools.lru_cache(maxsize=None)
@@ -140,10 +141,10 @@ def shorts_and_starts(data):
 def played_through(data):
     """The sessions that got the 12 messages one by one, beside the short ones of the same tool."""
     out = ["", "## " + ("The week" if data["week"] else "The long sessions, to the end"), ""]
-    settings = sorted({setting for r in data["through"] + data["trials"] for setting in r.get("settings") or []})
-    if settings:
-        out += ["Two settings aren't the shipped ones: how full the window may get, and how long the cache is kept ("
-                + ", ".join(f"`{setting}`" for setting in settings) + ").", ""]
+    changed = {r["name"]: r["settings"] for r in data["through"] + data["left_out"] + data["trials"] if r.get("settings")}
+    if changed:
+        out += ["Two settings aren't the shipped ones: how full the window may get, and how long the cache is kept.", ""]
+        out += [f"- {name}: " + ", ".join(f"`{setting}`" for setting in settings) for name, settings in changed.items()] + [""]
     out += table(("Session", "Lost of 20", "Mean of the short ones", "Lost of 25", "Which", "Closing answer", "False done",
                   "Cost", "Minutes", "Replies"),
                  [[r["name"], r["lost_of_20"], number(data["mean_of_20"][r["tool"]]), *scores(r), *spent(r)]
