@@ -891,6 +891,7 @@ class How(Case):
                 self.tap(page, target, button)
                 self.rest(page)
                 self.assertTrue(page.js(f"(() => {{ const r = document.querySelector('#{target} h2, #{target} h3').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }})()"), (size, target))
+            self.assertTrue(page.js("(() => { const r = document.getElementById('command-1').getBoundingClientRect(); return look.seen(document.getElementById('command-1')) === 1 && r.top >= 0 && r.bottom <= innerHeight; })()"), (size, "after \"Try it\", the first command isn't on the screen"))
             (self.around if page.js(self.RING) else self.listed)(page, size)
 
     # Every line of the section's words that is whole on the screen, from three pictures: the screen, the screen without its words, and its words alone. Behind a line there
