@@ -245,7 +245,7 @@ class Files(unittest.TestCase):
         steps = self.steps(read)
         self.assertEqual(len(steps), 4)
         for step, (number, what, *why) in zip(steps, (
-                ("1", "An agent looks for gaps in the draft.", "Claude brings you its questions before you approve", "it raised 96 % of the ambiguities we had planted"),
+                ("1", "An agent looks for gaps in the draft.", "On medium and large tasks, Claude brings you its questions before you approve", "it raised 96 % of the ambiguities we had planted"),
                 ("2", "You approve behaviours, not tests.", "Agents already write those well, so you now decide what to build", "Lodestar has the tests checked"),
                 ("3", "Three models review the tests.", "Two of three must accept each test file", "caught about 92 % of weak tests, the ones that still pass when the code is wrong", "rejected about 2 % of good ones"),
                 ("4", "A separate evaluator reads the final code.", "none of the session’s history", "isn’t done until it says PASS and a script finds every check met"))):
@@ -269,7 +269,7 @@ class Files(unittest.TestCase):
         self.assertEqual(len(steps), 4)
         for old, new in [*((s, f"<!--{s}-->") for s in steps), *((s, f"<template>{s}</template>") for s in steps), (steps[0] + steps[1], steps[1] + steps[0]),
                          (link, f"<template>{link}</template>"), (link, f"<!--{link}-->"), (link, ""), (link, link * 2), (link, link.replace("/main/", "/dev/")),
-                         ("<h1", link + "<h1"), ("Agents already write those well, ", ""), ("brings you its questions before you approve", ""), ("of weak tests", "of tests"), ("<strong>2%</strong>", "few"), ("not on your code", "")]:
+                         ("<h1", link + "<h1"), ("Agents already write those well, ", ""), ("brings you its questions before you approve", ""), ("On medium and large tasks, ", ""), ("of weak tests", "of tests"), ("<strong>2%</strong>", "few"), ("not on your code", "")]:
             self.assertEqual(self.page.count(old), 1, old)
             with self.assertRaises(AssertionError, msg=new):
                 self.explained(self.page.replace(old, new))
