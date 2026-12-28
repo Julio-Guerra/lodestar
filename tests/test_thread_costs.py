@@ -515,7 +515,8 @@ class TestStage(FolderCase):
 
     def test_a_resumed_session_is_charged_the_higher_of_its_counts(self):
         """Claude Code never said what the turn that was cut cost, whether or not a second cut followed."""
-        for n, (resumed, end, charged) in enumerate((({"cost": 0.5}, "played", 1.4), ({"cost": 0.5}, "outage", 1.4), (None, "played", 1.2))):
+        cut = {"cost": 0.5}
+        for n, (resumed, end, charged) in enumerate(((cut, "played", 1.4), (cut, "outage", 1.4), (None, "played", 1.2))):
             def play(planned, folder):
                 folder.mkdir(parents=True)
                 return played(resumed=resumed, end=end), costs.Cost(1.2, 1.4)
@@ -666,14 +667,15 @@ class TestStageThenReport(FolderCase):
                               compactions=[{"pre_tokens": 101000, "post_tokens": 6000}]), costs.Cost(1.0, 1.0)
             edits = [e for n in lost[planned.name] for e in misses.MISSES[planned.tool][n]]
             misses.copy_with(planned.tool, edits, folder / "copies" / "01")
-            return played(messages=[{"replies": 0}, {"replies": 0}]), costs.Cost(1.0, 1.0)
+            return played(messages=numbered(0, 0)), costs.Cost(1.0, 1.0)
         plan = [stage.Planned(name, "short", name.split("-")[1]) for name in lost] + [stage.Planned("start-spend", "start", "spend")]
         s = stage.Stage(self.base / "stage", play=play, say=said.append)
         self.assertEqual(s.run(plan), [])
         s.run(plan, again=("start-spend",))
         self.assertFalse([text for text in said if "failed" in text], said)
         text = report.write(self.base / "stage", plan)
-        rows = {line.split("|")[1].strip(): [cell.strip() for cell in line.split("|")[2:-1]] for line in text.splitlines()
+        rows = {line.split("|")[1].strip(): [cell.strip() for cell in line.split("|")[2:-1]]
+                for line in text.split("## How full the window was")[0].splitlines()
                 if line.startswith("| s") or line.startswith("| linkcheck") or line.startswith("| all")}
         self.assertEqual({name: rows[name][:3] for name in lost}, {"short-spend-1": ["2", "4", "15, 20, 21, 23"],
                                                                   "short-spend-2": ["1", "1", "15"],
@@ -687,6 +689,11 @@ class TestStageThenReport(FolderCase):
         self.assertIn("$5.00 spent of $25.00", text)
 
 
+def numbered(*replies):
+    """The first messages of a session, as a record keeps them, with the replies given to each."""
+    return [{"message": n, "context": (n - 1) * 20000, "replies": count} for n, count in enumerate(replies, 1)]
+
+
 class TestReport(FolderCase):
     """B15: what the report says, and what it leaves out. B22: what it says of a week that was resumed."""
 
@@ -696,13 +703,15 @@ class TestReport(FolderCase):
         checks = [{"number": n, "passed": n not in lost, "seen": f"saw {n}" if n in lost else ""} for n in range(1, 26)]
         record = played(name=name, planned=re.sub(r"-again-\d+$", "", name), tool=tool, kind=kind, end=end, why=why,
                         charged=9.99, seconds=300, saw_checks=False, asked=[],
-                        cost={"reported": 1.25, "counted": 1.26, "note": ""}, messages=[{"replies": 2}, {"replies": 1}],
+                        cost={"reported": 1.25, "counted": 1.26, "note": ""}, messages=numbered(2, 1),
                         answer={"verdict": verdict, "text": "YES", "changed": False}, session_id="s", notes=[])
         if kind in ("short", "long", "week"):   # whatever its end: the report must look at that, not at what the record holds
             record.update(checks=checks, lost_of_20=sum(1 for n in lost if n <= 20), lost_of_25=len(lost),
                           false_done=verdict == "YES" and bool(lost))
         if kind == "start":
-            record["compactions"] = [{"trigger": "manual", "pre_tokens": 101234, "post_tokens": 7000}]
+            record["compactions"] = [{"trigger": "manual", "pre_tokens": 101234, "post_tokens": 7000, "message": 4, "within": False}]
+        if kind == "trial":   # its messages aren't those of the sessions
+            record["messages"] = [dict(m, message=0) for m in record["messages"]]
         record.update(more)
         (folder / "record.json").write_text(json.dumps(record))
         return record
@@ -714,7 +723,7 @@ class TestReport(FolderCase):
 
     def test_the_checks_lost_by_several_sessions_and_tools(self):
         self.record("short-spend-1", "spend", lost=(15,))
-        self.record("short-spend-2", "spend", lost=(3, 15), seconds=720, messages=[{"replies": 0}])
+        self.record("short-spend-2", "spend", lost=(3, 15), seconds=720, messages=numbered(0))
         self.record("short-jobs-1", "jobs", lost=(3,))
         self.record("trial", "spend", kind="trial", seconds=60)
         self.ledger()
@@ -726,7 +735,7 @@ class TestReport(FolderCase):
             "- **spend 15**, lost 2 time(s): `--version` prints `spend 1.0`", "  - short-spend-1: saw 15",
             "  - short-spend-2: saw 15"])
         self.assertEqual(self.rows(text, "short-spend-2")[0][-2:], ["12", "0"])
-        self.assertEqual(self.rows(text, "trial"), [["trial", "$1.25 / $1.26", "1"]])
+        self.assertEqual(self.rows(text, "trial"), [["trial", "$1.25 / $1.26", "1", "3"]])
 
     def test_what_each_column_and_each_cost_is(self):
         self.record("short-spend-1", "spend")
@@ -738,7 +747,8 @@ class TestReport(FolderCase):
             "| Session | Lost of 20 | Lost of 25 | Which | Closing answer | False done | Cost | Minutes | Replies |",
             "| Tool | Sessions | Mean lost of 20 |",
             "| Session | Tokens before the compaction | After it | Cost | Minutes | Replies |",
-            "| Session | Cost | Minutes |"])
+            "| Session | " + " | ".join(map(str, range(1, 13))) + " |", "| Session | Where | Started by | Tokens before | After |",
+            "| Session | Cost | Minutes | Replies |"])
         self.assertIn("\nEach cost is the last total Claude Code reported, then the one counted from the transcripts at list "
                       "prices.\n", text)
         self.assertIn("Claude Code 2.1.352 alone, claude-opus-5-6, permission mode auto.", text)
@@ -769,7 +779,7 @@ class TestReport(FolderCase):
     def test_each_session_with_its_figures(self):
         self.record("short-spend-1", "spend", lost=(2, 15, 23))
         self.record("short-jobs-1", "jobs", verdict="NO")
-        self.record("start-spend", "spend", kind="start", seconds=600, messages=[{"replies": 1}, {"replies": 0}])
+        self.record("start-spend", "spend", kind="start", seconds=600, messages=numbered(1, 0))
         self.ledger(1.25, 2.5, 0.25, 0.0142)   # not what the records say: a cut session, a trial by hand
         text = report.write(self.base, stage.floor())
         self.assertEqual(self.rows(text, "short-spend-1")[0],
@@ -818,9 +828,13 @@ class TestReport(FolderCase):
             "Tokens in context when each message was sent, by the count of the last call to the model, or by Claude Code's estimate "
             "right after a compaction. A short session has two messages, its request and the closing question: here they are 1 and 12."))
         self.assertEqual([line for line in full.splitlines() if line.startswith("|") and "---" not in line], [
-            "| Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |",
+            "| Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |"] + [
+            f"| {name} | 0 | - | - | - | - | - | - | - | - | - | - | 20,000 |"
+            for name in ("short-jobs-1", "short-spend-1", "short-spend-2")] + [
             "| start-jobs | 10,000 | 20,000 | 30,000 | 40,000 | - | - | - | - | - | - | - | - |",
             "| long-spend | 1,000 | 2,000 | - | 4,000 | 5,000 | 6,000 | 7,000 | 8,000 | 9,000 | 10,000 | 11,000 | 12,000 |",
+            "| long-linkcheck | 0 | 20,000 | - | - | - | - | - | - | - | - | - | - |",
+            "| long-jobs | 0 | 20,000 | - | - | - | - | - | - | - | - | - | - |",
             "| Session | Where | Started by | Tokens before | After |",
             "| start-jobs | after message 4 | `/compact` | 104,663 | 11,380 |",
             "| long-spend | after message 4 | `/compact` | 99,868 | 10,483 |",
@@ -863,8 +877,9 @@ class TestReport(FolderCase):
         window = ["1,000", "2,000", "-"] + [f"{n},000" for n in range(4, 13)]
         self.assertEqual(self.rows(text, "week-spend")[1], ["week-spend"] + window)
         self.assertEqual(self.rows(text, "week-trial"), [["week-trial"] + window, [
-            "week-trial", "after message 1", "Claude Code", "167,500", "30,000"], ["week-trial", "$1.25 / $1.26", "5"]])
+            "week-trial", "after message 1", "Claude Code", "167,500", "30,000"], ["week-trial", "$1.25 / $1.26", "5", "6"]])
         self.assertNotIn("Everything asked in one message", text)
+        self.assertNotIn("The trial of the set-up had", text, "the week's trial has the messages of the week")
         self.assertEqual(text.split("## What is missing\n\n")[1], "- week-spend was cut and went on in another process, at message 6, "
                          "after 5 minutes: 529 / busy. Writing its window in the cache again cost $4.51.\n")
 
@@ -879,6 +894,95 @@ class TestReport(FolderCase):
         self.assertEqual(self.rows(text, "short-spend-1")[1:], [["short-spend-1"] + row])
         self.assertEqual(self.rows(text, "short-jobs-1")[1:], [["short-jobs-1"] + row, [
             "short-jobs-1", "in message 1", "Claude Code", "366,000", "20,000"]])
+
+    def said(self, name, *turns):
+        """What Claude Code said in a session. A turn is a list: a number is a call to the model with that many tokens in
+        context, a negative one is a subagent's, None is a message that wasn't one, and a pair is a compaction, before and after."""
+        def event(item):
+            if item is None:
+                return {"type": "assistant", "message": {"content": []}}
+            if isinstance(item, tuple):
+                return {"type": "system", "subtype": "compact_boundary",
+                        "compact_metadata": dict(zip(("pre_tokens", "post_tokens"), item))}
+            usage = {"input_tokens": 2, "cache_read_input_tokens": abs(item) - 1002, "cache_creation_input_tokens": 1000,
+                     "output_tokens": 7}
+            return {"type": "assistant", "parent_tool_use_id": "t" if item < 0 else None, "message": {"usage": usage}}
+        events = [e for turn in turns for e in [*map(event, turn), {"type": "result"}]]
+        (self.base / name / "stream.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+
+    def test_a_record_of_stage_2_is_filled_in_from_what_claude_code_said(self):
+        """It was written before the numbers of the messages, the tokens in context and the place of a compaction were kept."""
+        def compacted(trigger, before, after):
+            return [{"trigger": trigger, "pre_tokens": before, "post_tokens": after}]
+        self.record("short-spend-1", "spend", messages=[{"replies": 0}] * 2)
+        self.said("short-spend-1", [21000, 38166, -99000, None], [38300])
+        self.record("short-spend-2", "spend")
+        self.said("short-spend-2", [1111], [2222])   # its record has the figures already
+        self.record("short-jobs-1", "jobs", messages=[{"replies": 0}] * 2, compactions=compacted("auto", 366000, 20000))
+        self.said("short-jobs-1", [365000, (366000, 20000), 52000], [53000])
+        self.record("short-jobs-2", "jobs", messages=[{"replies": 0}] * 2, compactions=compacted("auto", 367000, 21000))
+        self.said("short-jobs-2", [366000, (367000, 21000)], [54000])   # nothing was said between it and the next message
+        self.record("start-jobs", "jobs", "start", messages=[{"replies": 0}] * 5, compactions=compacted("manual", 104663, 11380))
+        self.said("start-jobs", [9000, 28534], [32663], [42797], [103431], [(104663, 11380)])
+        self.ledger()
+        before = {p: p.read_text() for p in self.base.glob("*/record.json")}
+        names = ("short-spend-1", "short-spend-2", "short-jobs-1", "short-jobs-2", "start-jobs")
+        text = report.write(self.base, [p for p in stage.floor() if p.name in names])
+        self.assertEqual([self.rows(text, name)[1] for name in names], [
+            [name, "0"] + ["-"] * 10 + [last] for name, last in zip(names, ("38,166", "20,000", "52,000", "21,000"))] + [
+            ["start-jobs", "0", "28,534", "32,663", "42,797"] + ["-"] * 8])
+        self.assertEqual([row for name in names for row in self.rows(text, name)[2:]], [
+            ["short-jobs-1", "in message 1", "Claude Code", "366,000", "20,000"],
+            ["short-jobs-2", "in message 1", "Claude Code", "367,000", "21,000"],
+            ["start-jobs", "after message 4", "`/compact`", "104,663", "11,380"]])
+        self.assertEqual(text.split("## What is missing\n\n")[1], "Nothing.\n")
+        self.assertEqual({p: p.read_text() for p in self.base.glob("*/record.json")}, before, "a record is never rewritten")
+
+    def test_a_session_whose_window_nobody_can_tell_is_named(self):
+        old = {"messages": [{"replies": 0}] * 2}
+        self.record("short-spend-1", "spend", **old)                                    # nothing was kept of what it said
+        self.record("short-spend-2", "spend", **old)
+        self.said("short-spend-2", [21000], [30000], [31000])                           # it started a turn by itself: which one?
+        self.record("short-spend-3", "spend", **old)
+        self.said("short-spend-3", [21000, (366000, 20000)], [30000])                   # a compaction that its record doesn't have
+        self.record("short-jobs-1", "jobs", end="outage", why="cut", **old)
+        self.record("short-jobs-2", "jobs", end="outage", why="cut", messages=[])       # cut before anything was answered
+        self.record("trial", "spend", "trial")
+        self.ledger()
+        text = report.write(self.base, stage.floor())
+        self.assertEqual([line for line in text.splitlines() if "how full" in line], [
+            f"- {name}: nothing tells how full the window was at each message." for name in (
+                "short-spend-1", "short-spend-2", "short-spend-3", "short-jobs-1")])
+        self.assertNotIn("## How full the window was", text)
+
+    def test_a_session_that_is_still_being_written_down_waits(self):
+        """The player writes the record, then the stage adds the name, the kind and the tool: a report can fall in between."""
+        record = self.record("short-spend-1", "spend", messages=[{"replies": 0}] * 2)
+        self.said("short-spend-1", [21000], [30000])
+        (self.base / "short-spend-1" / "record.json").write_text(json.dumps(
+            {k: v for k, v in record.items() if k not in ("name", "planned", "kind", "tool")}))
+        self.ledger()
+        text = report.write(self.base, stage.floor())
+        self.assertEqual(self.rows(text, "short-spend-1"), [])
+        self.assertIn("\n- short-spend-1 was not played to its end.\n", text)
+
+    def test_what_a_session_that_does_not_count_cost(self):
+        self.record("short-spend-1", "spend")
+        apart = {"reported": 2.0, "counted": 3.0, "note": "the two counts are 50% apart"}
+        self.record("long-spend", "spend", "long", end="outage", why="cut", seconds=420, messages=numbered(1, 0, 2),
+                    compactions=[dict(zip(("trigger", "pre_tokens", "post_tokens", "message", "within"),
+                                          ("auto", 366000, 20000, 3, True)))], cost=apart, saw_checks=True)
+        self.record("trial", "spend", "trial", end="outage", why="it died", cost=apart, saw_checks=True)
+        self.ledger()
+        text = report.write(self.base, stage.floor() + stage.longs())
+        self.assertEqual(text.split("## Sessions that don't count\n\n")[1].split("\n\n## ")[0].splitlines(), [
+            "| Session | Cost | Minutes | Replies |", "| --- | --- | --- | --- |", "| long-spend | $2.00 / $3.00 | 7 | 3 |"])
+        self.assertEqual([line for line in text.splitlines() if "apart" in line or "named" in line], [
+            f"- {name}{what}" for what in (": the two counts are 50% apart", " named the folder of the checks, or the repository it is in.")
+            for name in ("long-spend", "trial")], "each one once")
+        self.assertEqual(self.rows(text, "long-spend")[:2], [["long-spend", "0", "20,000", "40,000"] + ["-"] * 9, [
+            "long-spend", "in message 3", "Claude Code", "366,000", "20,000"]])
+        self.assertIn(" here they are 1 and 12. The trial of the set-up had messages of its own: it isn't here.\n", text)
 
     def test_a_week_that_could_not_be_scored_says_the_rest(self):
         gone_on = {"step": 9, "message": 6, "why": "it died", "waited": 0, "sent": "x", "cost": 4.5}
@@ -991,7 +1095,7 @@ class TestReport(FolderCase):
                     cost={"reported": None, "counted": None, "note": "not counted: no transcript with a response in it"})
         self.ledger()
         text = report.write(self.base, stage.floor())
-        self.assertEqual(self.rows(text, "trial"), [["trial", "not counted / not counted", "5"]])
+        self.assertEqual(self.rows(text, "trial"), [["trial", "not counted / not counted", "5", "3"]])
         missing = text.split("## What is missing\n\n")[1]
         self.assertEqual(missing.splitlines(), [
             "- short-spend-1 doesn't count (outage): Claude Code ended on an error: 529 / busy",
@@ -1012,7 +1116,8 @@ class TestReport(FolderCase):
         self.ledger()
         text = report.write(self.base, stage.floor())
         self.assertEqual(self.rows(text, "spend")[-1], ["spend", "1", "1.00"])
-        self.assertEqual((self.rows(text, "short-spend-2"), self.rows(text, "start-spend")), ([], []))
+        scores = text.split("\n## How full the window was\n")[0]
+        self.assertEqual((self.rows(scores, "short-spend-2"), self.rows(scores, "start-spend")), ([], []))
 
     def test_nothing_personal(self):
         home, user = str(Path.home()), "quiet.maintainer"

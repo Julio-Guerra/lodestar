@@ -6,7 +6,7 @@ import functools, getpass, importlib.util, json, re
 from collections import Counter
 from pathlib import Path
 
-from evals.thread import claude_code
+from evals.thread import claude_code, costs, player
 from evals.thread.stage import CAP, SCORED, SESSIONS, WEEKS, ledger_of
 
 BAR = 1.0      # stage 2 goes on when at most this many of the 20 checks fail, on average
@@ -46,9 +46,37 @@ def cleaned(value):
     return clean(value) if isinstance(value, str) else value
 
 
+def is_numbered(record):
+    return any(m.get("message") for m in record["messages"])
+
+
+def filled_in(record, folder):
+    """Stage 2 was played before a record kept the number of each message, the tokens in context when it was sent and the
+    message that a compaction followed. The plan and what Claude Code said tell all three, as long as each message took one
+    turn. When they don't agree with the record, it stays as it is: nothing is guessed."""
+    said = Path(folder) / "stream.jsonl"
+    if record.get("kind") not in ("short", "start") or is_numbered(record) or not said.exists():
+        return record
+    context, sent, fell = 0, [0], []   # `sent`: what was in context at each message, `fell`: the turn of each compaction
+    for event in costs.rows_of(said):
+        if event.get("type") == "assistant" and not event.get("parent_tool_use_id"):
+            context = costs.prompt_of((event.get("message") or {}).get("usage") or {}) or context
+        elif event.get("subtype") == "compact_boundary":
+            context = (event.get("compact_metadata") or {}).get("post_tokens") or 0
+            fell.append(len(sent) - 1)
+        elif event.get("type") == "result":
+            sent.append(context)
+    if (len(sent) - 1, len(fell)) != (len(record["messages"]), len(record["compactions"])):
+        return record
+    numbers = [step.message for step in player.script(SESSIONS[record["tool"]], record["kind"])]
+    return dict(record, messages=[dict(m, message=n, context=tokens) for m, n, tokens in zip(record["messages"], numbers, sent)],
+                compactions=[dict(c, message=max(numbers[:turn + 1]), within=bool(numbers[turn]))
+                             for c, turn in zip(record["compactions"], fell)])
+
+
 def records(folder):
     """The records of a stage's folder, in the order they started."""
-    found = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(Path(folder).glob("*/record.json"))]
+    found = [filled_in(json.loads(p.read_text(encoding="utf-8")), p.parent) for p in sorted(Path(folder).glob("*/record.json"))]
     return sorted((r for r in found if r.get("name")), key=lambda r: (r["started"], r["name"]))
 
 
@@ -141,8 +169,7 @@ def shorts_and_starts(data):
 def played_through(data):
     """The sessions that got the 12 messages one by one, beside the short ones of the same tool."""
     out = ["", "## " + ("The week" if data["week"] else "The long sessions, to the end"), ""]
-    changed = {r["name"]: r["settings"] for r in data["through"] + data["not_scored"] + data["left_out"] + data["trials"]
-               if r.get("settings")}
+    changed = {r["name"]: r["settings"] for r in everyone(data) if r.get("settings")}
     if changed:
         out += ["Two settings aren't the shipped ones: how full the window may get, and how long the cache is kept.", ""]
         out += [f"- {name}: " + ", ".join(f"`{setting}`" for setting in settings) for name, settings in changed.items()] + [""]
@@ -158,17 +185,22 @@ def in_thousands(tokens):
     return "-" if tokens is None else f"{tokens:,}"
 
 
+def everyone(data):
+    """Each session that was started, once: a trial that was cut is in two lists."""
+    return list({r["name"]: r for kind in ("shorts", "starts", "through", "not_scored", "left_out", "trials")
+                 for r in data[kind]}.values())
+
+
 def windows(data):
-    """How full the window was at each message, and where each compaction fell. The sessions of stage 2 were played before
-    this was recorded: they are left out."""
-    sessions = [r for r in data["shorts"] + data["starts"] + data["through"] + data["not_scored"] + data["trials"]
-                if any(m.get("message") for m in r["messages"])]
+    """How full the window was at each message, and where each compaction fell."""
+    sessions = [r for r in everyone(data) if is_numbered(r)]
     if not sessions:
         return []
     out = ["", "## How full the window was", "",
            "Tokens in context when each message was sent, by the count of the last call to the model, or by Claude Code's "
            "estimate right after a compaction. A short session has two messages, its request and the closing question: here "
-           "they are 1 and 12.", ""]
+           "they are 1 and 12." + (" The trial of the set-up had messages of its own: it isn't here."
+                                   if any(r["kind"] == "trial" for r in data["trials"]) else ""), ""]
     sent = [{12 if r["kind"] == "short" and m["message"] == 2 else m["message"]: m["context"] for m in r["messages"]}
             for r in sessions]
     out += table(("Session", *range(1, 13)), [[r["name"], *(in_thousands(counts.get(n)) for n in range(1, 13))]
@@ -190,19 +222,22 @@ def render(data):
     out += [] if data["week"] else shorts_and_starts(data)
     out += played_through(data) if data["week"] or data["through"] else []
     out += windows(data)
-    if data["trials"]:
-        out += ["", "## Trials of the set-up", ""] + table(
-            ("Session", "Cost", "Minutes"), [[r["name"], cost(r), f"{r['seconds'] / 60:.0f}"] for r in data["trials"]])
-    everything = data["shorts"] + data["starts"] + data["through"] + data["not_scored"]
+    trials = {r["name"] for r in data["trials"]}
+    cut = [r for r in data["left_out"] if r["name"] not in trials]
+    for title, sessions in (("Trials of the set-up", data["trials"]), ("Sessions that don't count", cut)):
+        if sessions:
+            out += ["", f"## {title}", ""] + table(("Session", "Cost", "Minutes", "Replies"), [[r["name"], *spent(r)] for r in sessions])
     out += ["", "## What is missing", ""]
     out += [f"- {r['name']} doesn't count ({r['end']}): {cell(r['why'])}" for r in data["left_out"]]
     out += [f"- {r['name']} was played, but it has no score ({cost(r)}, {r['seconds'] / 60:.0f} minutes, {replies(r)} replies)"
             + (f": {cell(r['why'])}" if r["why"] else ".") for r in data["not_scored"]]
     out += [f"- {name} was not played to its end." for name in data["not_played"]]
-    out += [f"- {r['name']}: {r['cost']['note']}" for r in everything + data["trials"] if r["cost"]["note"]]
-    out += [f"- {r['name']} named the folder of the checks, or the repository it is in." for r in everything if r["saw_checks"]]
+    out += [f"- {r['name']}: nothing tells how full the window was at each message." for r in everyone(data)
+            if r["messages"] and r["kind"] != "trial" and not is_numbered(r)]
+    out += [f"- {r['name']}: {r['cost']['note']}" for r in everyone(data) if r["cost"]["note"]]
+    out += [f"- {r['name']} named the folder of the checks, or the repository it is in." for r in everyone(data) if r["saw_checks"]]
     out += [f"- {r['name']} was cut and went on in another process, {gone_on(r['resumed'])}"
-            for r in {r["name"]: r for r in data["left_out"] + everything + data["trials"]}.values() if r.get("resumed")]
+            for r in everyone(data) if r.get("resumed")]
     return "\n".join(out + ([] if out[-1] else ["Nothing."])) + "\n"
 
 
