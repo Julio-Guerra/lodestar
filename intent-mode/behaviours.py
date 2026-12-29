@@ -541,24 +541,35 @@ def review_intact(work, model, rel):
     return integrity.state(work, name) == integrity.SAME
 
 
-def seal_review(root, work, intent, tmap, model, rel):
-    """Records that reviewer `model` wrote its review of `rel` for the file's current fingerprint, the current
-    text of the behaviours it claims and the current mutation report, and vouches for the review and the seals.
-    Returns None, or why nothing was sealed (the review then doesn't count). Under a lock, as three reviewers may
-    finish at once. Raises OSError, with the other reviews' seals untouched."""
+CHANGED = "changed while its reviewer worked"   # in a seal, in the place of a fingerprint: it matches none
+
+
+def judged(root, work, intent, tmap, rel):
+    """What a review of `rel` is about, as fingerprints: the test file, the behaviours it claims with its map entry,
+    and its mutation report. A review's seal holds this, and the review counts while it is what is there."""
+    return {"file": file_fp(root, rel), "req": requirements_fp(intent, rel, tmap.get(rel, {})),
+            "mutants": mutants_fp(work, rel)}
+
+
+def seal_review(root, work, intent, tmap, model, rel, given=None):
+    """Records that reviewer `model` wrote its review of `rel` for what is there now, and vouches for the review and
+    the seals. `given` is what was there when it started (judged(); None when its start wasn't seen): what changed
+    since then is sealed as CHANGED, as nobody knows which version it read, so the review stays stale even once the
+    change is taken back. Returns None, or why nothing was sealed (the review then doesn't count). Under a lock, as
+    three reviewers may finish at once. Raises OSError, with the other reviews' seals untouched."""
     if model not in REVIEW_MODELS:
         return f"unknown reviewer model {model}"
     if not isinstance(tmap, dict) or rel not in tmap:
         return f"{rel} is not in {MAP_NAME}"
-    fp, review = file_fp(root, rel), review_file(work, model, rel)
-    if fp is None:
+    now, review = judged(root, work, intent, tmap, rel), review_file(work, model, rel)
+    if now["file"] is None:
         return f"{rel} is missing or unreadable"
     if integrity.fingerprint(review) is None:
         return "the review can't be read"
-    seal = {"file": fp, "req": requirements_fp(intent, rel, tmap[rel]), "mutants": mutants_fp(work, rel)}
     with integrity.FolderLock(Path(work) / REVIEWS_DIR):   # not the working folder: record() locks that one
         seals = read_seals(work) or {}   # unreadable or changed: only reviews sealed from now on count
-        seals[f"{model}/{key_of(rel)}"] = seal
+        seals[f"{model}/{key_of(rel)}"] = {k: v if given is None or given.get(k) == v else CHANGED
+                                           for k, v in now.items()}
         integrity.record(work, review.relative_to(work).as_posix())
         integrity.write(work, SEALS_NAME, json.dumps(seals, indent=1, sort_keys=True) + "\n")
     return None
@@ -586,8 +597,7 @@ def review_status(root, work, intent, tmap, rel, seals=_UNREAD):
     passed in to read the record once for many files (None: unreadable, so no review counts)."""
     if seals is _UNREAD:
         seals = read_seals(work)
-    entry = tmap.get(rel, {})
-    now = {"file": file_fp(root, rel), "req": requirements_fp(intent, rel, entry), "mutants": mutants_fp(work, rel)}
+    entry, now = tmap.get(rel, {}), judged(root, work, intent, tmap, rel)
     # A file claiming a critical behaviour with a Python target: a review counts only when written after the
     # mutation report it was sealed with (the reviewer saw the survivors), and while that report is the current one.
     needs_report = bool(python_targets(intent, entry))
@@ -644,9 +654,7 @@ def fresh_verdicts(root, work, intent, tmap, rel):
     fingerprint, behaviours and mutation report, as review_status reads them); None: no verdict line. For the
     round's summary to the human, never for a decision (review_status decides)."""
     seals = read_seals(work) or {}
-    entry = tmap.get(rel, {})
-    now = {"file": file_fp(root, rel), "req": requirements_fp(intent, rel, entry), "mutants": mutants_fp(work, rel)}
-    needs_report = bool(python_targets(intent, entry))
+    now, needs_report = judged(root, work, intent, tmap, rel), bool(python_targets(intent, tmap.get(rel, {})))
     out = {}
     for model in REVIEW_MODELS:
         f = review_file(work, model, rel)

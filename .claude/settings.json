@@ -15,6 +15,9 @@
       { "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
         "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/intent-mode/intent.py\" post-tool" }] }
     ],
+    "SubagentStart": [
+      { "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/intent-mode/intent.py\" subagent-start" }] }
+    ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/intent-mode/intent.py\" stop", "timeout": 1800 }] }
     ]
