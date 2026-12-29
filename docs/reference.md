@@ -66,10 +66,10 @@ Launching an agent whose model is fixed with another `model` (a full id or `inhe
 | `UserPromptSubmit` | recalls the intent's state |
 | `PreToolUse` (edit tools, Bash) | refuses code before approval, asks for approval of the source of truth, guards the kit's files |
 | `PreToolUse` (`Agent`, `Task`) | refuses a fixed-model agent launched with another model |
-| `PostToolUse` | records approvals, seals verdicts, mappings and reviews, records agent runs in the metrics |
-| `SubagentStart` | gives the subagent the flow, the approved behaviours (or criteria) and the open done conditions as `additionalContext` |
+| `PostToolUse` | records approvals, seals verdicts, mappings and reviews (a review also when its reviewer saved it through the shell), records agent runs in the metrics |
+| `SubagentStart` | gives the subagent the flow, the approved behaviours (or criteria) and the open done conditions as `additionalContext`; for a test reviewer, also records what it is given to judge |
 | `Notification` (`permission_prompt`, `idle_prompt`, `agent_needs_input`) | a desktop notification through `terminalSequence` (OSC 777), preceded by the terminal bell only when the `bell` option is on |
-| `Stop` | runs the check and holds the session until it is green, or hands back to you |
+| `Stop` | lets the session wait while a background subagent is at work; otherwise runs the check and holds the session until it is green, or hands back to you |
 
 Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done conditions`). A refusal, a held Stop or a hand-back also gives you a one-line `systemMessage`. A held Stop exits 2 with a JSON `decision: block`, whose `reason` is the full report Claude gets (also written to stderr).
 
@@ -114,8 +114,8 @@ Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done cond
 | `insights-notes.md` | you or Claude: your remarks (a false alarm, a useless question), included in the digest |
 | `eval.md` | the `intent-evaluator` agent only |
 | `mapping.md` | the `example-mapper` agent only |
-| `reviews/<model>/<key>.md` | the matching `test-reviewer-<model>` agent only |
-| `.integrity.json` (fingerprints of the approval record, the verdict, the mapping, the reviews and their seals, as Lodestar or their agent last wrote them), `.lock.json` (approved fingerprints, and the test files' snapshot from the first approval), `.approved/` (the approved text of `INTENT.md` and `criteria.json`, for `restore`), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (the test file, behaviours and mutation report each review read), `.mutants/` (mutation reports), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check and the inputs it saw), `.hooks.log` (what the hooks decided; a line logged before the working folder exists, such as the "ask" on the first `INTENT.md` write, waits in the system temp folder and is moved in once the folder exists, or dropped after a day) | Lodestar only |
+| `reviews/<model>/<key>.md` | the matching `test-reviewer-<model>` agent only (Lodestar copies it there from a stray folder that names the model, such as `reviews/haiku-5-5/`) |
+| `.integrity.json` (fingerprints of the approval record, the verdict, the mapping, the reviews, their seals and what each test reviewer was given, as Lodestar or their agent last wrote them), `.lock.json` (approved fingerprints, and the test files' snapshot from the first approval), `.approved/` (the approved text of `INTENT.md` and `criteria.json`, for `restore`), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (the test file, behaviours and mutation report each reviewer was given), `.mutants/` (mutation reports), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.agents/` (what each test reviewer was given when it started, what its reviews were just before a shell command, and when a stop first listed a subagent whose transcript can't be found), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check and the inputs it saw), `.hooks.log` (what the hooks decided; a line logged before the working folder exists, such as the "ask" on the first `INTENT.md` write, waits in the system temp folder and is moved in once the folder exists, or dropped after a day) | Lodestar only |
 
 ## `INTENT.md` format (behaviour flow)
 
@@ -172,7 +172,7 @@ None.
 - Limiter.allow#3: equivalent — the reason
 ```
 
-The first line is `VERDICT: ACCEPT` or `VERDICT: REJECT`. A review counts only while it is as its reviewer wrote it and its seal matches now: the test file's fingerprint, the text and critical flag of the behaviours it claims plus its map entry, and the mutation report (for a file claiming a critical Python behaviour, a review sealed before any report doesn't count). An edit elsewhere in `INTENT.md` voids nothing. 2 fresh ACCEPTs accept the file; 2 fresh REJECTs fail `check`, which names the reviews to read; anything else is pending.
+The first line is `VERDICT: ACCEPT` or `VERDICT: REJECT`. A review counts only while it is as its reviewer wrote it and its seal matches now: the test file's fingerprint, the text and critical flag of the behaviours it claims plus its map entry, and the mutation report (for a file claiming a critical Python behaviour, a review sealed before any report doesn't count). The seal holds these as they were when the reviewer started, or was last resumed, so an edit made while it works makes its review stale, even once taken back. An edit elsewhere in `INTENT.md` voids nothing. 2 fresh ACCEPTs accept the file; 2 fresh REJECTs fail `check`, which names the reviews to read; anything else is pending.
 
 ## Mutation reports (`.mutants/`)
 

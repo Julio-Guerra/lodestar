@@ -307,10 +307,11 @@ class TestSecondReview(unittest.TestCase):
         r.write_intent(verify="false"); r.approve()
         shell = {"background_tasks": [{"id": "b1", "type": "shell", "command": "npm run dev"}]}
         self.assertEqual(r.hook("stop", shell).returncode, 2)
-        mixed = {"background_tasks": [{"type": "subagent"}, {"type": "shell"}]}
-        self.assertEqual(r.hook("stop", mixed).returncode, 2)
         unknown = {"background_tasks": ["something"]}
         self.assertEqual(r.hook("stop", unknown).returncode, 2)
+        mixed = {"background_tasks": [{"type": "subagent"}, {"type": "shell"}]}   # tests/test_stop_waits.py
+        self.assertEqual(r.hook("stop", mixed).returncode, 0)
+        self.assertEqual(r.hook("stop", shell).returncode, 2)   # the agent has ended: held again
 
     def test_ask_warns_when_the_file_already_has_unapproved_changes(self):
         r = Repo()

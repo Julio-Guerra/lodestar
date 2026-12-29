@@ -346,7 +346,7 @@ class TestFailuresLeaveItAlone(NotesCase):
         self.assertIn("uses: actions/checkout@v4", lines[ours[0]])
         self.assertIn("ref: dev", lines[ours[0]])
         self.assertIn('run: python3 .github/scripts/enrich_release_notes.py "$RELEASE_PR"', lines[ours[-1]])
-        self.assertIn("RELEASE_PR: ${{ fromJSON(steps.release.outputs.pr).number }}", lines[ours[-1]])
+        self.assertIn("RELEASE_PR: ${{ fromJSON(steps.release.outputs.pr || '{}').number }}", lines[ours[-1]])
         self.assertIn("GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}", lines[ours[-1]])
         moves_main = next(i for i, s in enumerate(steps) if ":refs/heads/main" in s)
         self.assertLess(moves_main, min(ours))

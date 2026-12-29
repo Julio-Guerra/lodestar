@@ -339,6 +339,30 @@ class TestWorkflows(unittest.TestCase):
         self.assertNotRegex(r, r"push[^\n]*\s-f\b")
         self.assertNotRegex(r, r"push[^\n]*\+")
 
+    def evaluate(self, expression, outputs):
+        """What the runner makes of `fromJSON(steps.release.outputs.<name> || '<fallback>').<property>`. An output that
+        wasn't set is an empty string, and an empty string isn't JSON: it raises here, and fails the job there."""
+        m = re.fullmatch(r"fromJSON\(steps\.release\.outputs\.(\w+)(?: \|\| '([^']*)')?\)\.(\w+)", expression)
+        self.assertIsNotNone(m, f"an expression this test can't evaluate: {expression}")
+        name, fallback, prop = m.groups()
+        value = json.loads(outputs.get(name) or fallback or "").get(prop)
+        return "" if value is None else str(value)
+
+    def test_a_push_without_a_release_pr_does_not_fail_the_release_job(self):
+        """B8: right after a release, release-please has no release PR to give. The runner evaluates a step's `env` before
+        its `if`, so the last step, though skipped, failed the job (2 runs, the 0.3.0 release and the push after it)."""
+        steps = self.step_list(self.job(self.release, "release-please"))
+        parsed = [(step, key) for step in steps for key, value in step.items() if "fromJSON" in value]
+        self.assertEqual([(step["run"], key) for step, key in parsed],
+                         [('python3 .github/scripts/enrich_release_notes.py "$RELEASE_PR"', "RELEASE_PR")])
+        self.assertEqual(self.release.count("fromJSON("), 1)
+        step, key = parsed[0]
+        expression = re.fullmatch(r"\$\{\{ (.*) \}\}", step[key]).group(1)
+        for outputs in ({}, {"pr": ""}):
+            self.assertEqual(self.evaluate(expression, outputs), "")
+        self.assertEqual(self.evaluate(expression, {"pr": '{"number": 97, "title": "chore(dev): release 0.3.1"}'}), "97")
+        self.assertEqual(step["if"], "${{ steps.release.outputs.pr }}")   # without a release PR, still skipped
+
 
 class TestReleaseConfig(unittest.TestCase):
     def test_release_please_config(self):

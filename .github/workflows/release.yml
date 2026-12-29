@@ -47,5 +47,6 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
-          RELEASE_PR: ${{ fromJSON(steps.release.outputs.pr).number }}
+          # The runner evaluates this even when the step is skipped, and with no release PR the output is empty.
+          RELEASE_PR: ${{ fromJSON(steps.release.outputs.pr || '{}').number }}
         run: python3 .github/scripts/enrich_release_notes.py "$RELEASE_PR"

@@ -86,6 +86,13 @@ def record(work, *names):
         _save(work, manifest)
 
 
+def expect(work, name):
+    """Notes that `name` should be here although it couldn't be written, so that `state` says missing (or changed) where
+    a file nobody ever wrote is unrecorded. Raises OSError."""
+    with FolderLock(work):
+        _save(Path(work), dict(read(work) or {}, **{name: ""}))
+
+
 def write(work, name, text):
     """Writes `text` to a file of the folder and vouches for it at every moment: until the file is replaced, the
     manifest accepts both the old and the new text. So neither a reader in between, nor a kill or a full disk halfway
