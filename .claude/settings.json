@@ -13,6 +13,8 @@
     ],
     "PostToolUse": [
       { "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/intent-mode/intent.py\" post-tool" }] },
+      { "matcher": "AskUserQuestion",
         "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/intent-mode/intent.py\" post-tool" }] }
     ],
     "SubagentStart": [

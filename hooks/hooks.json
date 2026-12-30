@@ -22,7 +22,10 @@
                     "statusMessage": "Lodestar: recording the change" }] },
       { "matcher": "Agent|Task",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" post-tool",
-                    "statusMessage": "Lodestar: recording the agent run" }] }
+                    "statusMessage": "Lodestar: recording the agent run" }] },
+      { "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" post-tool",
+                    "statusMessage": "Lodestar: recording your answer" }] }
     ],
     "SubagentStart": [
       { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/intent-mode/intent.py\" subagent-start",
