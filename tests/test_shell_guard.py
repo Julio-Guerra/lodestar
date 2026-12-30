@@ -18,7 +18,7 @@ RESTORE = r"intent\.py\"? restore`"   # quoted when the checkout isn't under the
 # Lodestar's own records, written out, not read from the kit: a name missing from its list would go unseen.
 RECORDS = (".integrity.json", ".lock.json", ".eval-seal", ".mapping-seal", ".review-seals.json", ".stop-blocks",
            ".hooks.log", ".check-cache", ".metrics.jsonl", ".asked", ".asked-before", ".tree-last", ".mutants/a.json",
-           ".approved/INTENT.md", ".approved/INTENT.md.replaced", ".sessions/abc")
+           ".approved/INTENT.md", ".approved/INTENT.md.replaced", ".sessions/abc", ".points/promises/a.json")
 
 
 def bash(r, command, cwd=None):
@@ -92,7 +92,7 @@ class TestTheShellIsFree(unittest.TestCase):
         f"rm -f build/x; ls -r {W}",
         f"rm -f build/x\nls -r {W}",
         f"rm -rf {W}/notes",
-        f"rm -r {W}/reviews/haiku",
+        f"rm -r {W}/reviews/promises",
         f"rm a-r {W}",
         f"rm -f {W}",
         f"grep -r alarm {W}",
@@ -123,11 +123,11 @@ class TestRefusedInTheShell(unittest.TestCase):
     """B8: a redirection onto a report or a record, and a plain `rm -r` of a task's folder; the edit tools' own deny
     covers the same records."""
 
-    NAMES = ("INTENT.md", "criteria.json", "eval.md", "mapping.md", "reviews/haiku/x.md") + RECORDS
+    NAMES = ("INTENT.md", "criteria.json", "eval.md", "mapping.md", "reviews/promises/x.md") + RECORDS
     FORMS = ("echo x > {W}/{name}", "echo x >> {W}/{name}", "echo x >{W}/{name}", "echo x > \"{W}/{name}\"",
              "echo x > '/x/my repo/{W}/{name}'", "echo x > \"/x/my repo/{W}/{name}\"",
              "W={W}; echo x > \"$W/{name}\"", "echo x > {W}/{name}; ls", "(cd /x && echo x > {W}/{name})", "cat > {W}/{name} <<'EOF'\nx\nEOF")
-    CASES = ("echo x > {W}/EVAL.MD", "echo x > .CLAUDE/WORK/main/intent.md", "echo x > .claude/WORK/main/Reviews/haiku/x.md",
+    CASES = ("echo x > {W}/EVAL.MD", "echo x > .CLAUDE/WORK/main/intent.md", "echo x > .claude/WORK/main/Reviews/promises/x.md",
              "echo x > {W}/.LOCK.json", "echo x > {W}/.Approved/INTENT.md", "cd .CLAUDE/work/main && echo x > intent.md")
     BARE = ("echo x > INTENT.md", "echo x > ./eval.md", "echo x > .lock.json", "echo x >  eval.md",
             "echo x > eval.md&& ls", "echo x > eval.md| cat")
@@ -152,7 +152,7 @@ class TestRefusedInTheShell(unittest.TestCase):
     )
     REDIRECT_REASON = ("Intent mode: change INTENT.md / criteria.json only with the edit tools (the human approves). eval.md, "
                        "mapping.md and reviews/ are each written by their own agent (intent-evaluator, example-mapper, "
-                       "test-reviewer-<model>) with its Write tool: written any other way, they don't count. The kit's other "
+                       "test-reviewer-<name>) with its Write tool: written any other way, they don't count. The kit's other "
                        "files are its own.")
     REMOVE_REASON = ("Intent mode: this would delete a task's whole working folder: its intent isn't in git, and the kept "
                      "copy of the approved text goes with it. Remove only the files you mean, or ask the human.")

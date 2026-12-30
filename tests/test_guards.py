@@ -188,11 +188,11 @@ class TestVerdictAndKitStateInAnotherCase(unittest.TestCase):
 
     def test_reviews_denied_to_others(self):
         r = approved()
-        for path in (".claude/work/main/REVIEWS/haiku/tests_x.md", ".CLAUDE/work/main/reviews/haiku/x.md",
-                     ".claude/work/main/Reviews/opus/x.md"):
+        for path in (".claude/work/main/REVIEWS/promises/tests_x.md", ".CLAUDE/work/main/reviews/promises/x.md",
+                     ".claude/work/main/Reviews/promises/x.md"):
             with self.subTest(path=path):
                 self.assertEqual(write(r, path), "deny")
-                self.assertEqual(write(r, path, agent="test-reviewer-sonnet"), "deny")
+                self.assertEqual(write(r, path, agent="test-reviewer-tests"), "deny")
 
     def test_kit_files_and_mutants_denied(self):
         r = approved()

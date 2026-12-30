@@ -13,7 +13,7 @@ from tests.test_intent import ROOT, Repo   # noqa: E402
 from tests.test_behaviour_flow import BRepo, key_of, previous_version   # noqa: E402
 
 TESTS = "tests/test_behaviours.py"          # the test file write_behaviours() maps
-REVIEW = f"reviews/haiku/{key_of(TESTS)}.md"
+REVIEW = f"reviews/promises/{key_of(TESTS)}.md"
 DRAFT = "- B1: Given two numbers, when they are added, then their sum is returned\n"
 MAPPING = "- [B1] edge: negative numbers\n"
 TOO_DEEP = "[" * 200_000   # valid so far, but nested deeper than the JSON reader follows: RecursionError
@@ -60,7 +60,7 @@ class TestChangedOutsideNoLongerCounts(unittest.TestCase):
         for name, why, again in (
                 ("eval.md", "PASS verdict not recorded by the intent-evaluator agent", BRepo.eval_pass),
                 (".eval-seal", "PASS verdict not recorded by the intent-evaluator agent", BRepo.eval_pass),
-                (REVIEW, "haiku: not sealed", lambda r: r.review(TESTS, "haiku")),
+                (REVIEW, "promises: not sealed", lambda r: r.review(TESTS, "promises")),
                 (".review-seals.json", "were changed outside Lodestar", BRepo.accept_all)):
             with self.subTest(name=name):
                 r = finished()
@@ -84,8 +84,8 @@ class TestDeletedNoLongerCounts(unittest.TestCase):
         for name, why, again in (
                 ("eval.md", "no verdict from the independent evaluator", BRepo.eval_pass),
                 (".eval-seal", "PASS verdict not recorded by the intent-evaluator agent", BRepo.eval_pass),
-                (REVIEW, "haiku: no review", lambda r: r.review(TESTS, "haiku")),
-                (".review-seals.json", "haiku: not sealed", BRepo.accept_all)):
+                (REVIEW, "promises: no review", lambda r: r.review(TESTS, "promises")),
+                (".review-seals.json", "promises: not sealed", BRepo.accept_all)):
             with self.subTest(name=name):
                 r = finished()
                 (r.work / name).unlink()
@@ -127,38 +127,50 @@ class TestWhoVouches(unittest.TestCase):
     """B14: only Lodestar and the agent a file belongs to, each for its own file."""
 
     def test_a_new_review_does_not_vouch_for_changed_seals(self):
-        """Sealing a third review must not turn the two seals someone rewrote into good ones."""
+        """Sealing a new review must not turn the other seal, which someone rewrote, into a good one."""
         r = finished()
         seals = r.work / ".review-seals.json"
         spoil(seals)
-        r.review(TESTS, "opus")
-        self.assertEqual(list(json.loads(seals.read_text())), [f"opus/{key_of(TESTS)}"])
+        r.review(TESTS, "tests")
+        self.assertEqual(list(json.loads(seals.read_text())), [f"tests/{key_of(TESTS)}"])
         out = r.check().stdout
         self.assertIn("review pending", out)
-        self.assertIn("haiku: not sealed", out)
-        self.assertIn("opus: ACCEPT", out)
+        self.assertIn("promises: not sealed", out)
+        self.assertIn("tests: ACCEPT", out)
 
     def test_a_review_that_could_not_be_sealed_costs_only_itself(self):
         """The seals of every review share one file: a full disk while sealing one must not void the others."""
-        r = finished()
+        r, rel = finished(), "tests/test_another.py"
+        r.write_file(rel, "# covers B1\n")
+        tmap = json.loads((r.work / "test-map.json").read_text())
+        r.write_map(dict(tmap, **{rel: {"supporting": True}}))
+        r.eval_pass()
         ctx = KIT.Ctx(str(r.path))
-        f = r.work / "reviews" / "opus" / (key_of(TESTS) + ".md")
-        f.parent.mkdir(parents=True)
-        f.write_text("VERDICT: REJECT\n")
+        f = r.work / "reviews" / "tests" / (key_of(rel) + ".md")
+        f.write_text("VERDICT: ACCEPT\n")
         behaviours, why = KIT.behaviours_module()
         self.assertIsNone(why)
-        with mock.patch.object(behaviours.integrity, "write", side_effect=OSError("No space left on device")):
-            KIT.seal_review_write(ctx, "opus", f.name)
+        write = behaviours.integrity.write
+
+        def full_disk(work, name, text):   # at the seals themselves: the reviewer's list was written just before
+            if name == behaviours.SEALS_NAME:
+                raise OSError("No space left on device")
+            return write(work, name, text)
+        with mock.patch.object(behaviours.integrity, "write", side_effect=full_disk):
+            KIT.seal_review_write(ctx, "tests", f.name)
         self.assertIn("review not sealed: OSError", (r.work / ".hooks.log").read_text())
-        res = r.check()
-        self.assertEqual(res.returncode, 0, res.stdout)
-        r.review(TESTS, "opus", "REJECT")
-        self.assertEqual(r.check().returncode, 0)   # two ACCEPTs still stand against one REJECT
+        failing = [line for line in r.check().stdout.splitlines() if line.startswith("✗")]
+        self.assertEqual(len(failing), 1, failing)   # the two ACCEPTs of TESTS still stand
+        self.assertIn(f"{rel} review pending", failing[0])
+        self.assertIn("test-reviewer-tests: not sealed", failing[0])
+        for name in ("promises", "tests"):
+            r.review(rel, name)
+        self.assertEqual(r.check().returncode, 0)
 
     def test_malformed_seals_count_for_nothing_even_vouched_for(self):
         behaviours, _ = KIT.behaviours_module()
         with tempfile.TemporaryDirectory() as tmp:
-            for text in ("[]", '{"haiku/x": 1}', "{not json"):
+            for text in ("[]", '{"promises/x": 1}', "{not json"):
                 (Path(tmp) / ".review-seals.json").write_text(text)
                 INTEGRITY.record(tmp, ".review-seals.json")
                 self.assertIsNone(behaviours.read_seals(tmp), text)
@@ -170,7 +182,7 @@ class TestWhoVouches(unittest.TestCase):
             spoil(r.work / name)
             r.hook("post-tool", r.edit(r.rel_work(name), "Write"))
             self.assertEqual(INTEGRITY.state(r.work, name), "changed", name)
-        r.hook("post-tool", dict(r.edit(r.rel_work(REVIEW), "Write"), agent_type="test-reviewer-sonnet"))
+        r.hook("post-tool", dict(r.edit(r.rel_work(REVIEW), "Write"), agent_type="test-reviewer-tests"))
         self.assertEqual(INTEGRITY.state(r.work, REVIEW), "changed")   # another reviewer isn't its own either
 
     def test_a_seal_holds_only_its_note(self):
@@ -318,7 +330,7 @@ class TestTheManifest(unittest.TestCase):
                 ("record", work, lambda: INTEGRITY.record(work, "a")),
                 ("write", work, lambda: INTEGRITY.write(work, "a", "new")),
                 ("seal_review", r.work / "reviews",
-                 lambda: behaviours.seal_review(r.path, r.work, intent, tmap, "haiku", TESTS))):
+                 lambda: behaviours.seal_review(r.path, r.work, intent, tmap, "promises", TESTS))):
             with self.subTest(writer=name):
                 writer = threading.Thread(target=call, daemon=True)
                 with INTEGRITY.FolderLock(folder):
@@ -328,13 +340,15 @@ class TestTheManifest(unittest.TestCase):
                 writer.join(60)
                 self.assertFalse(writer.is_alive(), "it never got the lock")
 
-    def test_three_reviews_at_the_same_time_all_count(self):
+    def test_both_reviews_at_the_same_time_count(self):
         r = finished()
+        (r.work / ".review-seals.json").unlink()   # a first round: a seal that is lost leaves no older one behind it
+        INTEGRITY.record(r.work, ".review-seals.json")
         payloads = []
-        for model in ("haiku", "sonnet", "opus"):
+        for model in ("promises", "tests"):
             f = r.work / "reviews" / model / (key_of(TESTS) + ".md")
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text("VERDICT: REJECT\n")
+            f.write_text(f"VERDICT: REJECT\n## Blocking\n1. found by {model}\n")
             payloads.append(json.dumps(dict(r.edit(r.rel_work(f"reviews/{model}/{f.name}"), "Write"), cwd=str(r.path),
                                             agent_type=f"test-reviewer-{model}")))
         hooks = [subprocess.Popen([sys.executable, str(ROOT / "intent-mode" / "intent.py"), "post-tool"], cwd=r.path,
@@ -342,8 +356,11 @@ class TestTheManifest(unittest.TestCase):
         for hook, payload in zip(hooks, payloads):
             hook.stdin.write(payload)
             hook.stdin.close()
-        self.assertEqual([h.wait() for h in hooks], [0] * 3)
-        self.assertIn(f"{TESTS} rejected by 3 reviewers", r.check().stdout)
+        self.assertEqual([h.wait() for h in hooks], [0] * 2)
+        self.assertIn(f"{TESTS} rejected by test-reviewer-promises and test-reviewer-tests", r.check().stdout)
+        for name in ("promises", "tests"):   # and no point is lost
+            points = json.loads((r.work / ".points" / name / (key_of(TESTS) + ".json")).read_text())["points"]
+            self.assertEqual([(p["text"], p["status"]) for p in points], [(f"found by {name}", "open")])
 
     def test_without_a_lock_it_still_records(self):
         with mock.patch.dict(sys.modules, {"fcntl": None}):   # a platform without it
@@ -413,7 +430,7 @@ class TestFromThePreviousVersion(unittest.TestCase):
         self.assertEqual(r.hook("stop").returncode, 0)
         self.assertEqual(sorted(json.loads((r.work / ".integrity.json").read_text())),
                          sorted([".lock.json", "eval.md", ".eval-seal", "mapping.md", ".mapping-seal", REVIEW,
-                                 REVIEW.replace("haiku", "sonnet"), ".review-seals.json"]))
+                                 REVIEW.replace("promises", "tests"), ".review-seals.json"]))
 
     def test_the_first_hook_takes_over_whatever_it_is(self):
         """A hook that writes a record itself must not leave the others out."""
@@ -431,7 +448,7 @@ class TestFromThePreviousVersion(unittest.TestCase):
 
     def test_what_its_records_do_not_vouch_for_does_not_count(self):
         for name, why in (("eval.md", "PASS verdict not recorded by the intent-evaluator agent"),
-                          (REVIEW, "haiku: not sealed"),
+                          (REVIEW, "promises: not sealed"),
                           ("mapping.md", "Example Mapping: not run")):
             with self.subTest(name=name):
                 r = finished()
@@ -455,7 +472,7 @@ class TestPartOfThePreviousVersion(unittest.TestCase):
 
     def test_seals_that_cannot_be_read_cost_only_themselves(self):
         for name in (".eval-seal", ".mapping-seal", ".review-seals.json"):
-            for text in ("{not json", "[]", "null", '{"haiku/x": 1}'):
+            for text in ("{not json", "[]", "null", '{"promises/x": 1}'):
                 with self.subTest(name=name, text=text):
                     r = Repo()
                     r.write_intent(); r.approve(); r.eval_pass()
@@ -465,7 +482,7 @@ class TestPartOfThePreviousVersion(unittest.TestCase):
 
     def test_what_a_seal_that_cannot_be_read_covered_does_not_count(self):
         for name, why in ((".eval-seal", "PASS verdict not recorded by the intent-evaluator agent"),
-                          (".mapping-seal", "Example Mapping: not run"), (".review-seals.json", "haiku: not counted")):
+                          (".mapping-seal", "Example Mapping: not run"), (".review-seals.json", "promises: not counted")):
             with self.subTest(name=name):
                 r = finished()
                 previous_version(r)
@@ -479,11 +496,11 @@ class TestPartOfThePreviousVersion(unittest.TestCase):
         r = finished()
         previous_version(r)
         seals = json.loads((r.work / ".review-seals.json").read_text())
-        del seals[f"sonnet/{key_of(TESTS)}"]["review"]
+        del seals[f"tests/{key_of(TESTS)}"]["review"]
         (r.work / ".review-seals.json").write_text(json.dumps(seals))
         (r.work / ".eval-seal").write_text('{"tree": "x"}')
         out = r.check().stdout
-        for line in ("[done] approval", "[done] Example Mapping", "haiku: ACCEPT", "sonnet: not sealed",
+        for line in ("[done] approval", "[done] Example Mapping", "promises: ACCEPT", "tests: not sealed",
                      "PASS verdict not recorded by the intent-evaluator agent"):
             self.assertIn(line, out)
 
