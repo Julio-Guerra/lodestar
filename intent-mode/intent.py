@@ -597,7 +597,7 @@ class Ctx:
         That last one can't be told without integrity.py (a partly installed plugin), nor without any manifest (none
         could be written: take_over_records would have taken the record as it is). The kit's own trouble never
         turns an approval into a refusal."""
-        human = "the human must re-approve (intent.py approve)"
+        human = f"the human must re-approve (in a terminal: {approve_cmd(self)})"
         if self.lock_lost():
             return f"the approval record is missing (deleted?): {human}"
         if not self.lock.exists():
@@ -610,7 +610,7 @@ class Ctx:
         if mod.read(self.work) is None:
             return f"the approval can't be confirmed ({mod.NAME} is unreadable): {human}"
         return ("the approval record isn't the one this Lodestar last wrote (changed outside it, or by an older version "
-                f"of it): the human must re-approve ({script_cmd()} approve)")
+                f"of it): {human}")
 
     def lock_problems(self):
         flow = self.flow()
@@ -637,7 +637,7 @@ class Ctx:
         merged = self.merged_in(changed) if changed else []
         if merged:   # explains the problem, never clears it: only the human re-approves
             probs.append(f"{', '.join(merged)}: brought in by a merge since the approval (another task's approved "
-                         f"version?); if so, the human re-approves it with {script_cmd()} approve in a terminal, "
+                         f"version?); if so, the human re-approves it with `{approve_cmd(self)}` in a terminal, "
                          "and next time closes this branch's task before merging into it")
         return probs + (self.restore_hint(lock) if changed else [])
 
@@ -951,9 +951,22 @@ def replace_file(path, data):
 def script_cmd():
     p = Path(__file__).resolve()
     try:
-        return "python3 ~/" + str(p.relative_to(Path.home()))
-    except ValueError:
-        return f'python3 "{p}"'
+        rel = str(p.relative_to(Path.home()))
+        if shlex.quote(rel) == rel:   # with a space, say, the whole path is quoted instead (the shell guard reads it)
+            return "python3 ~/" + rel
+    except (ValueError, RuntimeError):   # not under the home folder, or no home folder
+        pass
+    return f'python3 "{p}"'
+
+
+def approve_cmd(ctx):
+    """The command with which the human approves this checkout's intent, from any folder: `approve` acts on the
+    checkout the terminal is in, and each worktree has its own intent."""
+    try:
+        folder = "~/" + shlex.quote(str(ctx.root.relative_to(Path.home())))
+    except (ValueError, RuntimeError):
+        folder = shlex.quote(str(ctx.root))
+    return f"cd {folder} && {script_cmd()} approve"
 
 
 # ---------------------------------------------------------------- intent quality
@@ -2586,7 +2599,7 @@ def hook_pre_tool(ctx, data):
         ctx.log(f"deny protected-in-{data.get('permission_mode')} {ctx.canon_rel(path)}")
         decide("deny", "Intent mode: this permission mode skips approval prompts, so the source of truth "
                        "can't be changed now. Ask the human to switch to a mode with prompts (or to edit "
-                       "it themselves and run intent.py approve).")
+                       f"it themselves and run `{approve_cmd(ctx)}` in a terminal).")
     if ctx.is_protected(path):
         unformatted = format_refusal(ctx, path, data)
         if unformatted:
@@ -2649,7 +2662,8 @@ def pre_bash(ctx, data):
         decide("deny", "Intent mode: " + msg)
     if (APPROVE_CMD.search(cmd)
             or re.search(r"(env\s+(-\S+\s+)*-u\s*|unset\s+)CLAUDECODE\b", cmd)):
-        deny("approve", "approving the intent is the human's job, in their own terminal.")
+        deny("approve", "approving the intent is the human's job, in their own terminal. The command, which works "
+             f"from any folder: `{approve_cmd(ctx)}`.")
     if CLOSE_CMD.search(cmd):
         deny("close", "closing the task is the human's job: ask them to type /lodestar:close "
              f"(or to run `{script_cmd()} close` in a terminal).")
@@ -3340,6 +3354,65 @@ def unreadable_report(ctx):
     if gone and lock is not None and lock["hashes"].get(ctx.rel(ctx.criteria)) is None:
         return f"✗ {ctx.rel(ctx.intent)} is missing: restore the approved version (approval needed)."
     return f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed)."
+
+
+def cannot_approve(ctx):
+    """Why the working folder holds nothing an approval could make count, or None. Approving it all the same would
+    say "Approved" over an intent that stays unapproved (see lock_problems)."""
+    flow = ctx.flow()
+    if flow == "conflict":
+        return "INTENT.md says `Flow: behaviours` but criteria.json exists; keep one flow (remove the line or the file)"
+    if flow == "behaviours":
+        return None
+    intent, criteria = ctx.intent.exists(), ctx.criteria.exists()
+    if not intent:
+        return "INTENT.md is missing" if criteria else "there is no intent for this branch in this checkout"
+    if criteria:
+        return None
+    return "criteria.json is missing" if flow == "criteria" else \
+        "INTENT.md has no `Flow: behaviours` line, and there is no criteria.json"
+
+
+def waiting_elsewhere(ctx):
+    """[(branch, command)] for the repository's other checkouts whose current branch has an intent to approve: the
+    human's terminal may be in the wrong one. A courtesy: a checkout that can't be read is left out."""
+    out = []
+    for line in (git("worktree", "list", "--porcelain", cwd=ctx.root) or "").splitlines():
+        if not line.startswith("worktree "):
+            continue
+        try:
+            path = Path(line[len("worktree "):]).resolve()
+            other = Ctx(str(path))
+            # git answers for the checkout around a folder that lost its own .git
+            if (other.active and other.root.resolve() == path != ctx.root.resolve()
+                    and cannot_approve(other) is None and not other.approved()):
+                out.append((other.branch, approve_cmd(other)))
+        except Exception:
+            continue
+    return out
+
+
+def cmd_approve(ctx):
+    """The human's approval in a terminal (run_hook has refused everyone else). Names the branch and the folder before
+    and after, and says "Approved" only once the intent is. Returns the exit code."""
+    where, why = f"branch {ctx.branch}, folder {ctx.work}", cannot_approve(ctx)
+    print(f"Branch: {ctx.branch}\nFolder: {ctx.work}")
+    if not why:
+        print(f"Intent: {state_summary(ctx)}")
+    for branch, command in waiting_elsewhere(ctx):
+        print(f"Another checkout has an intent waiting for approval, branch {branch}: `{command}`")
+    if why:
+        print(f"Nothing to approve here: {why}.")
+        return 1
+    if input("Approve the current version of the intent? Type YES: ").strip() != "YES":
+        sys.exit("Cancelled.")
+    try:
+        ctx.relock()
+        problems = ctx.lock_problems()
+    except OSError as e:
+        problems = [f"the approval can't be recorded ({e})"]
+    print(f"NOT approved: {'; '.join(problems)} ({where})" if problems else f"Approved: {where}")
+    return 1 if problems else 0
 
 
 def cmd_restore(ctx):
@@ -4238,11 +4311,8 @@ def run_hook(cmd, data, ctx):
         if not sys.stdin.isatty() or os.environ.get("CLAUDECODE"):
             sys.exit("REFUSED: manual approval must be done by a human, in a real terminal "
                      "(not from a Claude Code tool).")
-        print(f"Intent: {state_summary(ctx)}")
-        if input("Approve the current version of the intent? Type YES: ").strip() != "YES":
-            sys.exit("Cancelled.")
-        ctx.relock()
-        print("Approved.")
+        if cmd_approve(ctx):
+            sys.exit(1)
         return
     if cmd == "restore":
         sys.exit(cmd_restore(ctx))
