@@ -185,7 +185,7 @@ The first line is `VERDICT: ACCEPT` or `VERDICT: REJECT`. A review counts only w
 A file is accepted when both reviewers have such a current review and each is an ACCEPT, or a REJECT whose every open point you accepted (`## Review decisions`). One current REJECT is enough to fail `check`, which names the list and the review to read; without one, a missing or stale review leaves the file pending. In both cases `check` says whom to ask next, and for what.
 
 **The lists (`.points/<name>/<key>.json`).** Lodestar adds each sealed review to its reviewer's list:
-- An item under `## Blocking` becomes an open point with an id: P1, P2… for the promises, T1, T2… for the tests, never reused. In a REJECT that names no point, its findings and its "not covered" lines become the points, else the rejection itself.
+- An item under `## Blocking` becomes an open point with an id: P1, P2… for the promises, T1, T2… for the tests. An id is not given twice in a list, nor when a decision names it; a list lost outside Lodestar starts again at 1, or after the last id that a decision names. In a REJECT that names no point, its findings and its "not covered" lines become the points, else the rejection itself.
 - A line under `## Points` closes a point or opens it again, with its reason. Only a review that counts for what is there now closes one. A point that isn't mentioned keeps its status.
 - What an ACCEPT leaves open or carries as blocking becomes a note.
 - A reviewer that saves several times before it ends replaces only what it had added in that run.
