@@ -20,7 +20,7 @@ Lodestar is a Claude Code plugin that makes the task explicit and "done" checkab
 
 - **No code before you approve a short written intent** for the task: behaviours written as Given/When/Then, in one approval.
 - **No silent change of plan:** when you change your mind, the intent is updated first, with your approval.
-- **No "done" on Claude's word:** it can't finish until every check passes, every behaviour is covered by tests that three reviewer agents accepted, *and* an independent evaluator agent says PASS for the current code. When it's stuck, it stops and asks you instead of looping.
+- **No "done" on Claude's word:** it can't finish until every check passes, every behaviour is covered by tests that two reviewer agents accepted, *and* an independent evaluator agent says PASS for the current code. When it's stuck, it stops and asks you instead of looping.
 - **Review it like a doc.** With a docs tool such as Claude Docs, medium and large intents and their changes come to you as suggestions and comments. Without one, the same intent is a Markdown file. Either way, one approval prompt has the last word.
 
 ## What it looks like
@@ -44,9 +44,9 @@ you     (accept two, reword one, answer the question)  Done.
         → the approval prompt opens with the agreed text: you approve
 
 claude  (writes the code and the tests, maps each test file to its behaviours,
-         runs mutants on the critical code, then the three test reviewers)
-        ✗ Stop blocked: tests/test_rate.py rejected by 2 reviewers (B3 not asserted).
-claude  (strengthens the test, has it reviewed again, runs the independent evaluator)
+         runs mutants on the critical code, then the two test reviewers)
+        ✗ Stop blocked: tests/test_rate.py rejected by test-reviewer-tests (B3 not asserted).
+claude  (strengthens the test, sends it back to that reviewer, runs the independent evaluator)
         ✓ every behaviour covered and accepted, evaluator PASS for the current code.
 
 you     /lodestar:close
@@ -58,7 +58,7 @@ you     /lodestar:close
 
 - **The rules are enforced by hooks, not by a prompt.** Code edits are refused until the intent is approved; the session can't stop until a script says the task is covered. An edit to the intent, the verdict or Lodestar's own records is asked or refused however the path is spelled. The shell is left free, apart from four plain rules: an intent or a verdict changed there, or a review changed by anyone but its reviewer, is noticed and stops counting, and `intent.py restore` brings the approved intent back. Lodestar keeps agents on the intent; it isn't a sandbox ([limitations](docs/limitations.md)).
 - **"Done" is computed.** Every check is a command, every behaviour must be named by a test file, and the reviewers' and the evaluator's verdicts are sealed to the exact files they read.
-- **You approve the intent, not every test.** A majority of three reviewer agents (Haiku, Sonnet, Opus) guards the tests, with mutation reports as evidence on critical Python code. In the research behind this design they caught about 92% of weak tests: see the [limitations](docs/limitations.md). The test files they must accept are the ones the task changed since its first approval (a snapshot Lodestar takes then), so a branch cut from `dev`, or stacked on another task's branch, never answers for tests it didn't touch; merges and rebases of other branches don't count either ([guide](docs/guide.md)).
+- **You approve the intent, not every test.** Two reviewer agents on Opus guard the tests, with mutation reports as evidence on critical Python code: one looks for a promise of the intent that is already broken, the other for wrong code that the tests would accept. Both must accept. They keep a list of what they found, so a repeat review checks that list instead of starting again, and after four reviewed versions you get one question instead of more rounds ([guide](docs/guide.md), [limitations](docs/limitations.md)). The test files they must accept are the ones the task changed since its first approval (a snapshot Lodestar takes then), so a branch cut from `dev`, or stacked on another task's branch, never answers for tests it didn't touch; merges and rebases of other branches don't count either ([guide](docs/guide.md)).
 - **The intent survives long sessions.** It is re-injected at every start, resume, `/clear` and compaction, so a fresh session picks up where the last one stopped. Hook output stays under Claude Code's 10,000-character cap: a short core of the method, the task's state, then the intent, each file cut with a notice naming it when it doesn't fit. The full method stays in `intent-mode/METHOD.md`, read on demand ([limitations](docs/limitations.md)).
 - **It scales with the task.** A small task needs three lines of intent; a large one gets clarifying questions, Example Mapping, a traceability map and delegated sub-agents.
 - **It stays out of your repository.** The working files live in `.claude/work/<branch>/`, are never committed, and are deleted when you close the task.
@@ -99,8 +99,8 @@ Auto-update is off by default for marketplaces other than Anthropic's. To turn i
 
 1. **Intent.** For each branch, Claude writes `INTENT.md`: what and why, in prose, with `Flow: behaviours`, the behaviours as Given/When/Then and the commands that must pass. For a medium or large task, an `example-mapper` agent first looks for gaps in the draft and Claude asks you its questions. You approve once, in a prompt that also flags vague words and placeholders and says whether Example Mapping ran.
 2. **Guarded work.** Until the intent is approved, code edits are refused. Any new requirement goes into the intent first, through another approval. Ideas nobody asked for go to a backlog, not into the code.
-3. **Reviewed tests.** Claude writes the tests and maps each test file to the behaviours it covers (`test-map.json`); every test file changed on the branch must be mapped. Before a review of critical Python code, `intent.py mutants` records which code changes the tests miss. Three test reviewers (Haiku, Sonnet, Opus) judge each whole file at the same time; 2 of 3 ACCEPTs accept it, Claude stops the last reviewer once two agree, and an accepted file stays accepted until it changes.
-4. **Gated finish.** Every time Claude tries to stop, a hook runs the checks, coverage and review quorum, and looks for a fresh PASS from the `intent-evaluator` agent. If something is missing, Claude goes back to work.
+3. **Reviewed tests.** Claude writes the tests and maps each test file to the behaviours it covers (`test-map.json`); every test file changed on the branch must be mapped. Before a review of critical Python code, `intent.py mutants` records which code changes the tests miss. Two test reviewers, both on Opus, judge each whole file at the same time, one on the promises of the intent and one on the strength of the tests. Both must accept it. After a fix, the one that rejected checks its own list of points and what changed; remarks that block nothing go to `review-notes.md`. An accepted file stays accepted until it changes.
+4. **Gated finish.** Every time Claude tries to stop, a hook runs the checks, the coverage and the review state, and looks for a fresh PASS from the `intent-evaluator` agent. If something is missing, Claude goes back to work.
 5. **Hand-back.** If Claude needs a decision, or keeps failing without progress, it writes a question for you, notifies you on the desktop, and stops, rather than looping or pretending.
 6. **Close.** Each backlog idea carries Claude's proposal of where it goes, and you confirm them all in one answer just before the evaluator, so the kept ones land in a `ROADMAP.md` committed with the work and finishing needs no second round of checks or CI (a change limited to `ROADMAP.md` keeps the evaluator's PASS anyway). `/lodestar:close` shows the task's insights and proposes what to keep (tests, a PR description, anything still unsorted). Typed again once the task is marked done, it only deletes the working files; in a Claude Code desktop-app worktree, archiving the session does that too.
 

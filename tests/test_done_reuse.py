@@ -261,11 +261,11 @@ class TestNoReuseOfRecords(DoneTask):
     """B3: one of the records the check reads changed, or the other intent file."""
 
     def test_b3_a_review_changed(self):
-        for model in ("haiku", "sonnet"):   # the two reviews this task has
+        for name in ("promises", "tests"):   # the two reviews this task has
             def change():
                 self.mark_done()
-                next((self.r.work / "reviews" / model).glob("*.md")).write_text("VERDICT: ACCEPT\nedited\n")
-            with self.subTest(model=model):
+                next((self.r.work / "reviews" / name).glob("*.md")).write_text("VERDICT: ACCEPT\nedited\n")
+            with self.subTest(reviewer=name):
                 self.never_reused(["behaviours"], change, green=False)
 
     def test_b3_another_file_the_check_reads_changed(self):
@@ -363,7 +363,7 @@ class TestNoReuseOfOtherInputs(DoneTask):
 
     def test_b3_lodestar_itself_changed(self):
         """Each module that decides a check, in a copy of Lodestar that the task runs from the start."""
-        for module in ("intent.py", "behaviours.py", "integrity.py", "mutants.py"):
+        for module in ("intent.py", "behaviours.py", "integrity.py", "mutants.py", "points.py"):
             for args in (("check",), ("close", "--yes", "--if-finished")):
                 with self.subTest(module=module, command=args[0]):
                     self.start("behaviours")

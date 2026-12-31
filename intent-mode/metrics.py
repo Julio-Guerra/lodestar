@@ -14,9 +14,10 @@ plus the event's fields (paths are always repository-relative):
   stop       outcome (allowed | held | handed_back), reason, restart (the count without progress), total (the
              count since the human's last message); restart and total only when held or handed back
   check      ok (bool), failing (number of ✗ lines), how (ran | reused), seconds (float)
-  review     model, file (the test file), verdict (ACCEPT | REJECT | null), behaviours ({id: covered | not
-             covered}), mutants_judged ({"missing test": n, "equivalent": n}), round (how many times this model
-             has reviewed this file, this one included), fingerprint (the test file's fingerprint the review was
+  review     reviewer (promises | tests; `model` in tasks from before the two reviewers), file (the test file),
+             verdict (ACCEPT | REJECT | null), behaviours ({id: covered | not covered}), mutants_judged
+             ({"missing test": n, "equivalent": n}), round (how many times this reviewer has reviewed this file, this one included), open_points (open in its list after this review),
+             notes (the remarks that block nothing), fingerprint (the test file's fingerprint the review was
              sealed for: two reviews with the same one saw the same version)
   mapping    behaviours (how many draft behaviours example-mapper read), questions (item lines in mapping.md,
              each one a point put to the human), ambiguities, edge_cases (items of those kinds)
@@ -230,7 +231,7 @@ def _same_version(ra, rb, pos):
 
 def flow_stats(events):
     """The measures of one flow's events (in recorded order). Review rounds and agreement are counted from the
-    review events themselves: a model's n-th review of a file is its round n. Two models agree on a file when
+    review events themselves: a reviewer's n-th review of a file is its round n. Two reviewers agree on a file when
     their latest verdicts on the same version of it (the review event's fingerprint) match; for events recorded
     without a fingerprint, when their verdicts match at the latest round both reached."""
     def of(name):
@@ -240,7 +241,7 @@ def flow_stats(events):
     reviews = {}   # file -> model -> [review events]
     verdicts = {}
     for e in of("review"):
-        model, file = str(e.get("model")), str(e.get("file"))
+        model, file = str(e.get("reviewer") or e.get("model")), str(e.get("file"))
         reviews.setdefault(file, {}).setdefault(model, []).append(e)
         v = e.get("verdict") if isinstance(e.get("verdict"), str) else "none"
         verdicts.setdefault(model, {})

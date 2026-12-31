@@ -27,6 +27,7 @@ claude plugin validate .            # plugin and marketplace manifests
 python3 evals/run.py --list         # real-Claude scenarios
 python3 evals/run.py --dry-run      # checks the plugin and builds the repos, calls no model
 python3 evals/run.py                # costs tokens; report in evals/results/
+python3 evals/missed_defects.py --side old=<another checkout> --side new=.   # what the test reviews of two versions let through (costs tokens)
 python3 evals/speckit_compare.py --kit-report evals/results/<stamp>.json   # same prompts with GitHub Spec Kit (costs tokens, needs uv)
 ```
 

@@ -24,7 +24,7 @@ NO_TYPE = {"id": "x1", "status": "running", "description": "a subagent?"}
 def agent(name="a1", **fields):
     """An agent's entry as Claude Code 2.1.358 sends it; a field given as None is left out."""
     entry = dict({"id": name, "type": "subagent", "status": "running", "description": "Haiku reviews the tests",
-                  "agent_type": "lodestar:test-reviewer-haiku"}, **fields)
+                  "agent_type": "lodestar:test-reviewer-promises"}, **fields)
     return {k: v for k, v in entry.items() if v is not None}
 
 
@@ -224,7 +224,7 @@ class SilentAgent(Waiting):
         task.last_write(minutes_ago=31)
         self.holds(task, agent(), env=MANY)
         self.holds(task, SHELL, agent(), env=MANY)
-        self.assertIn("test-reviewer-haiku a1: silent for 31 min", task.logged())
+        self.assertIn("test-reviewer-promises a1: silent for 31 min", task.logged())
         task.last_write(minutes_ago=0)   # it was only slow: the session waits for it again
         self.waits(task, agent())
 

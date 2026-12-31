@@ -45,7 +45,7 @@ In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<ver
 
 `check`'s stage list, one line per stage, just above the verdict line: `[done]`, `[pending]` or `[failing]`, then the stage and a count. Behaviour flow: draft, Example Mapping (informative), approval, tests, reviews (`4/6 files accepted`), mutants, checks, trace (M, L), evaluator. Criteria flow: approval, checks, trace, evaluator.
 
-`evals/compare_insights.py` (in a clone) merges several digests and prints median and mean per flow: approvals, restarts, review rounds, tokens, time to done, reviewer agreement per model pair.
+`evals/compare_insights.py` (in a clone) merges several digests and prints median and mean per flow: approvals, restarts, review rounds, tokens, time to done, reviewer agreement per pair.
 
 ## Agents
 
@@ -54,7 +54,8 @@ In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<ver
 | `intent-evaluator` | the session's | `eval.md` (both flows) |
 | `intent-implementer` | the session's | code and tests for the behaviours or criteria it is given, and `test-map.json` entries; never reviews |
 | `example-mapper` | `sonnet`, fixed | `mapping.md` (behaviour flow) |
-| `test-reviewer-haiku`, `test-reviewer-sonnet`, `test-reviewer-opus` | `haiku`, `sonnet`, `opus`, fixed | `reviews/<model>/` (behaviour flow) |
+| `test-reviewer-promises` | `opus`, fixed | `reviews/promises/` (behaviour flow): is a promise already broken? |
+| `test-reviewer-tests` | `opus`, fixed | `reviews/tests/` (behaviour flow): which wrong code would these tests accept? |
 
 Launching an agent whose model is fixed with another `model` (a full id or `inherit` included) through the Agent or Task tool is refused; launching it without one is allowed.
 
@@ -67,7 +68,7 @@ Launching an agent whose model is fixed with another `model` (a full id or `inhe
 | `PreToolUse` (edit tools, Bash) | refuses code before approval, asks for approval of the source of truth, guards the kit's files |
 | `PreToolUse` (`Agent`, `Task`) | refuses a fixed-model agent launched with another model |
 | `PostToolUse` | records approvals, seals verdicts, mappings and reviews (a review also when its reviewer saved it through the shell), records agent runs in the metrics |
-| `SubagentStart` | gives the subagent the flow, the approved behaviours (or criteria) and the open done conditions as `additionalContext`; for a test reviewer, also records what it is given to judge |
+| `SubagentStart` | gives the subagent the flow, the approved behaviours (or criteria) and the open done conditions as `additionalContext`; for a test reviewer, also records what it is given to judge, and gives it its lists from earlier rounds: for each file, the list and the version it last judged (the files with open points first, then the folder of those that don't fit) |
 | `Notification` (`permission_prompt`, `idle_prompt`, `agent_needs_input`) | a desktop notification through `terminalSequence` (OSC 777), preceded by the terminal bell only when the `bell` option is on |
 | `Stop` | lets the session wait while a background subagent is at work; otherwise runs the check and holds the session until it is green, or hands back to you |
 
@@ -114,8 +115,9 @@ Every hook sets a `statusMessage` for the spinner (`Lodestar: checking done cond
 | `insights-notes.md` | you or Claude: your remarks (a false alarm, a useless question), included in the digest |
 | `eval.md` | the `intent-evaluator` agent only |
 | `mapping.md` | the `example-mapper` agent only |
-| `reviews/<model>/<key>.md` | the matching `test-reviewer-<model>` agent only (Lodestar copies it there from a stray folder that names the model, such as `reviews/haiku-5-5/`) |
-| `.integrity.json` (fingerprints of the approval record, the verdict, the mapping, the reviews, their seals and what each test reviewer was given, as Lodestar or their agent last wrote them), `.lock.json` (approved fingerprints, and the test files' snapshot from the first approval), `.approved/` (the approved text of `INTENT.md` and `criteria.json`, for `restore`), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (the test file, behaviours and mutation report each reviewer was given), `.mutants/` (mutation reports), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.agents/` (what each test reviewer was given when it started, what its reviews were just before a shell command, and when a stop first listed a subagent whose transcript can't be found), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check, the inputs it saw and, for a green one, those the switch to done would give), `.hooks.log` (what the hooks decided; a line logged before the working folder exists, such as the "ask" on the first `INTENT.md` write, waits in the system temp folder and is moved in once the folder exists, or dropped after a day) | Lodestar only |
+| `reviews/<name>/<key>.md` (`promises` or `tests`) | the matching `test-reviewer-<name>` agent only (Lodestar copies it there from a stray folder that names that reviewer only, such as `reviews/test-reviewer-promises/`) |
+| `review-notes.md` | Lodestar, from the reviews: the remarks that block nothing. Yours to read or ignore |
+| `.integrity.json` (fingerprints of the approval record, the verdict, the mapping, the reviews, their seals and lists and what each test reviewer was given, as Lodestar or their agent last wrote them), `.lock.json` (approved fingerprints, and the test files' snapshot from the first approval), `.approved/` (the approved text of `INTENT.md` and `criteria.json`, for `restore`), `.eval-seal`, `.mapping-seal` (the draft behaviours `example-mapper` read), `.review-seals.json` (the test file, behaviours and mutation report each reviewer was given), `.mutants/` (mutation reports), `.points/<name>/` (each test reviewer's list per test file, `<key>.json`: its points with their status, then the rounds they come from; and `<key>.last`, the version it last judged), `.metrics.jsonl` (local metrics), `.sessions/` (sessions working on the task, restart counts), `.agents/` (what each test reviewer was given when it started, what its reviews were just before a shell command, and when a stop first listed a subagent whose transcript can't be found), `.asked` (sessions whose question is in `needs-human`), `.asked-before` (transient), `.stop-blocks`, `.tree-last`, `.check-cache` (the last check, the inputs it saw and, for a green one, those the switch to done would give), `.hooks.log` (what the hooks decided; a line logged before the working folder exists, such as the "ask" on the first `INTENT.md` write, waits in the system temp folder and is moved in once the folder exists, or dropped after a day) | Lodestar only |
 
 ## `INTENT.md` format (behaviour flow)
 
@@ -143,6 +145,7 @@ Spec: specs/004-rate-limit/spec.md
 - `## Checks`: list items with commands in backticks; each must exit 0 (they run as `K1`, `K2`… in `check`). A missing section, or one with no command, is a lint error: `check` fails until it names at least one.
 - Prose is written with one sentence per line, in both flows; in a list item, the next lines are indented to the item's text. A change that isn't is sent back once with the formatted text (`deny intent-format` in `.hooks.log`), then goes to the approval prompt whatever its format. Headings, code, tables, comments, quotes, header lines, `## Behaviours` and `## Checks` are never touched.
 - The other sections are as in the criteria flow: Goal, Context, Imposed design, Out of scope, Edge cases, Clarifications, Decisions.
+- `## Review decisions` is for a file whose reviews reached the limit, one list item per line of decision: `- tests/test_a.py: accept P1, T2` closes these points as accepted, and `- tests/test_b.py: up to 6 versions` replaces the limit of 4 for that file (both on one line, separated by `;`, work too; a reason may follow in parentheses or after a dash). An accepted point stays accepted, and no review goes stale. An item that can't be read is an error: `check` fails until it is fixed. A line that isn't approved yet accepts nothing.
 
 ## `test-map.json` format
 
@@ -160,19 +163,35 @@ Spec: specs/004-rate-limit/spec.md
 
 ## Reviews (`reviews/`)
 
-`reviews/<model>/<key>.md`, where `<key>` is the test path with `%` replaced by `%25`, then `/` by `%2F` (`tests/test_rate.py` → `tests%2Ftest_rate.py`):
+`reviews/promises/<key>.md` and `reviews/tests/<key>.md`, where `<key>` is the test path with `%` replaced by `%25`, then `/` by `%2F` (`tests/test_rate.py` → `tests%2Ftest_rate.py`):
 
 ```
-VERDICT: ACCEPT
+VERDICT: REJECT
 - B1: covered — which test checks it and how
 - B2: not covered — why
-## Findings
-None.
+## Points
+- T1: closed — what answers it now
+- T2: open — what is still missing
+## Blocking
+1. B2, "the words at stake": the wrong version of the work, what doesn't catch it, and what a test should check
+## Notes
+- a remark that blocks nothing
 ## Mutants
 - Limiter.allow#3: equivalent — the reason
 ```
 
-The first line is `VERDICT: ACCEPT` or `VERDICT: REJECT`. A review counts only while it is as its reviewer wrote it and its seal matches now: the test file's fingerprint, the text and critical flag of the behaviours it claims plus its map entry, and the mutation report (for a file claiming a critical Python behaviour, a review sealed before any report doesn't count). The seal holds these as they were when the reviewer started, or was last resumed, so an edit made while it works makes its review stale, even once taken back. An edit elsewhere in `INTENT.md` voids nothing. 2 fresh ACCEPTs accept the file; 2 fresh REJECTs fail `check`, which names the reviews to read; anything else is pending.
+The first line is `VERDICT: ACCEPT` or `VERDICT: REJECT`. A review counts only while it is as its reviewer wrote it and its seal matches now: the test file's fingerprint, the text and critical flag of the behaviours it claims plus its map entry, and the mutation report (for a file claiming a critical Python behaviour, a review sealed before any report doesn't count). The seal holds these as they were when the reviewer started, or was last resumed, so an edit made while it works makes its review stale, even once taken back. An edit elsewhere in `INTENT.md` voids nothing.
+
+A file is accepted when both reviewers have such a current review and each is an ACCEPT, or a REJECT whose every open point you accepted (`## Review decisions`). One current REJECT is enough to fail `check`, which names the list and the review to read; without one, a missing or stale review leaves the file pending. In both cases `check` says whom to ask next, and for what.
+
+**The lists (`.points/<name>/<key>.json`).** Lodestar adds each sealed review to its reviewer's list:
+- An item under `## Blocking` becomes an open point with an id: P1, P2… for the promises, T1, T2… for the tests. An id is not given twice in a list, nor when a decision names it; a list lost outside Lodestar starts again at 1, or after the last id that a decision names. In a REJECT that names no point, its findings and its "not covered" lines become the points, else the rejection itself.
+- A line under `## Points` closes a point or opens it again, with its reason. Only a review that counts for what is there now closes one. A point that isn't mentioned keeps its status.
+- What an ACCEPT leaves open or carries as blocking becomes a note.
+- A reviewer that saves several times before it ends replaces only what it had added in that run.
+- The items under `## Notes` go to `review-notes.md`.
+
+**The limit.** `check` counts the versions of the file reviewed since it was last accepted, by either reviewer. A version that changed while it was read doesn't count. The same reviewer rejecting exactly the same thing again counts as one more. At 4, or the number you allowed, its line says to stop the rounds and ask you. A list changed or deleted outside Lodestar counts as the limit reached.
 
 ## Mutation reports (`.mutants/`)
 
@@ -195,7 +214,7 @@ One JSON line per event, appended by the hooks and commands, kept in the working
 | `approval` | `file`, `requirements_changed`, `size` |
 | `stop` | `outcome` (`allowed`, `held`, `handed_back`), `reason`, `restart`, `total` |
 | `check` | `ok`, `failing` (✗ lines), `how` (`ran`, `reused`), `seconds` |
-| `review` | `model`, `file`, `verdict`, `behaviours` (`covered` or `not covered` per id), `mutants_judged`, `round`, `fingerprint` |
+| `review` | `reviewer` (`promises` or `tests`; `model` in tasks from before the two reviewers), `file`, `verdict`, `behaviours` (`covered` or `not covered` per id), `mutants_judged`, `round`, `open_points` (open in its list after this review), `notes`, `fingerprint` |
 | `mapping` | `behaviours`, `questions`, `ambiguities`, `edge_cases` |
 | `mutants` | `file`, `total`, `killed`, `survived`, `timeout`, `baseline` |
 | `evaluator` | `verdict` |

@@ -5,8 +5,8 @@ Usage: python3 evals/compare_insights.py FILE [FILE...]
 
 Each file holds one or more digests as `intent.py insights` (or /lodestar:insights, or /lodestar:close) prints
 them: whatever prose around them, the JSON block that follows the line `--- insights json ---` is read. Every
-numeric measure of a flow (approvals, restarts, review rounds, tokens, time to green, agreement per model
-pair...) is compared under a dotted name such as `agents.tokens` or `agreement.haiku/sonnet.share`. A measure
+numeric measure of a flow (approvals, restarts, review rounds, tokens, time to green, agreement per
+pair...) is compared under a dotted name such as `agents.tokens` or `agreement.promises/tests.share`. A measure
 missing or null in a digest is left out of that measure's count, never read as zero.
 
 Exit codes: 0 compared; 2 an input can't be read, holds no digest, or holds a digest whose JSON is broken.

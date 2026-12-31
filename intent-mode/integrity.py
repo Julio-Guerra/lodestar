@@ -13,7 +13,7 @@ SAME, CHANGED, MISSING, UNRECORDED = "same", "changed", "missing", "unrecorded"
 
 
 class FolderLock:
-    """An exclusive lock around a read-modify-write in `folder` (three reviewers may finish at once), held on the
+    """An exclusive lock around a read-modify-write in `folder` (both reviewers may finish at once), held on the
     folder itself so that no lock file is left behind. Without fcntl (or on any error) the write goes ahead unlocked
     rather than failing."""
     def __init__(self, folder):
