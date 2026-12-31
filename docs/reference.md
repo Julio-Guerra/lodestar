@@ -37,7 +37,7 @@ In a terminal, with `<script>` = `~/.claude/plugins/cache/lodestar/lodestar/<ver
 | `python3 <script> check` | runs each distinct `verify` (or `## Checks`) command once, checks the flow's other done conditions and the verdict, and ends with the stage list; exit 0 = done |
 | `python3 <script> status` | shows the branch, the working folder, whether the intent is approved, and what was changed or deleted outside Lodestar, if anything |
 | `python3 <script> lint` | quality of the intent; exit 1 on a placeholder |
-| `python3 <script> approve` | approves an intent you edited yourself (type `YES`; refused to Claude) |
+| `python3 <script> approve` | approves an intent you edited yourself, in the checkout the terminal is in (type `YES`; refused to Claude). Shows the branch and the working folder before asking and on its last line, and names the other checkouts whose current branch has an intent waiting. Exit 1 when there is nothing it can approve, or when the intent still isn't approved afterwards, with the reason |
 | `python3 <script> restore` | puts back the approved `INTENT.md` and `criteria.json` where they were changed or deleted without approval; the text it replaces is kept as `.approved/<name>.replaced` (then `.replaced-2`…, never overwritten). Exit 1 when a file has no usable copy. Claude may run it: it can only bring back what you approved |
 | `python3 <script> mutants <test-file>` | behaviour flow: mutation report for one mapped test file (see [Mutation reports](#mutation-reports-mutants)); exit 1 when the file isn't mapped, the baseline is broken or the run fails |
 | `python3 <script> insights` | the insights digest, as `/lodestar:insights` shows it; always exits 0 |

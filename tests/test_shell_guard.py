@@ -163,7 +163,7 @@ class TestRefusedInTheShell(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(bash(r, cmd), "deny")
                 self.assertTrue(last_log(r).endswith("deny " + tag), last_log(r))
-        self.assertEqual(reason(r, commands[0]), text)
+        self.assertEqual(reason(r, commands[0]), text.replace("<approve>", KIT.approve_cmd(KIT.Ctx(str(r.path)))))
 
     def test_redirections(self):
         self.refused([f.format(W=W, name=n) for n in self.NAMES for f in self.FORMS]
@@ -185,8 +185,27 @@ class TestRefusedInTheShell(unittest.TestCase):
                 self.assertEqual(write(r, f"{W}/{name}"), "deny")
 
     def test_approving_stays_the_humans(self):
-        self.refused(("python3 x/intent.py approve", "env -u CLAUDECODE python3 x.py", "unset CLAUDECODE; ls"),
-                     "Intent mode: approving the intent is the human's job, in their own terminal.", "bash-approve")
+        """B6 of the task on what `approve` names: the form its messages give (`cd … && …`) is refused like the others."""
+        self.refused(("python3 x/intent.py approve", "env -u CLAUDECODE python3 x.py", "unset CLAUDECODE; ls",
+                      "cd ~/x && python3 ~/k/intent.py approve",
+                      "cd ~/'my x' && python3 \"/my k/intent.py\" approve"),
+                     "Intent mode: approving the intent is the human's job, in their own terminal. The command, "
+                     "which works from any folder: `<approve>`.", "bash-approve")
+
+    def test_approve_itself_refuses_claude(self):
+        """B6: past the guard, `approve` still refuses without a terminal, or with CLAUDECODE set, and records
+        nothing."""
+        r = BRepo()
+        r.write_behaviours()
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+        for terminal, extra in ((False, {}), (True, {"CLAUDECODE": "1"})):
+            with self.subTest(terminal=terminal), mock.patch.dict(os.environ, dict(env, **extra), clear=True), \
+                    mock.patch.object(KIT.sys, "stdin", mock.Mock(isatty=lambda: terminal)), \
+                    mock.patch("builtins.input", return_value="YES"):
+                with self.assertRaises(SystemExit) as stop:
+                    KIT.run_hook("approve", {}, KIT.Ctx(str(r.path)))
+                self.assertIn("REFUSED: manual approval must be done by a human", str(stop.exception.code))
+                self.assertFalse((r.work / ".lock.json").exists())
 
 
 class TestFreeChangesAreDetected(unittest.TestCase):
