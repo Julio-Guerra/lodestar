@@ -4,7 +4,7 @@ Imported lazily by intent.py (never at its top level), so a task in the criteria
 file, and a missing or broken copy makes the behaviour flow's check fail with a reason instead of crashing a hook.
 Standard library only, Python 3.9.
 """
-import ast, fnmatch, hashlib, importlib.util, json, os, re, subprocess
+import ast, fnmatch, hashlib, importlib.util, json, os, re, subprocess, time
 from pathlib import Path, PurePosixPath
 
 
@@ -19,6 +19,7 @@ def _sibling(name):
 
 
 integrity = _sibling("integrity")
+points = _sibling("points")
 
 SIZES = ("S", "M", "L")
 STATUSES = ("active", "done")
@@ -29,6 +30,10 @@ SECTION = re.compile(r"^##[ \t]+(.+?)\s*$")
 ITEM = re.compile(r"^[-*]\s+")
 BEHAVIOUR = re.compile(r"^[-*]\s+(B\d+)(\s*\(critical\))?:\s*(.+)$")
 COMMAND = re.compile(r"`([^`\n]+)`")
+DECISION = re.compile(r"^[-*]\s+(?:`([^`]+)`|(\S.*?))\s*:\s+((?:accept|up to)\b.*)$", re.I)
+ACCEPTED = re.compile(r"^accept(?:s|ed)?\s+((?:[PT][1-9]\d*)(?:(?:\s*,\s*|\s+and\s+|\s*,\s*and\s+)[PT][1-9]\d*)*)"
+                      r"\s*(?:[(.:—–-].*)?$", re.I)
+UP_TO = re.compile(r"^up\s+to\s+([1-9]\d*)\s+versions?\s*(?:[(.:—–-].*)?$", re.I)
 GIVEN_WHEN_THEN = re.compile(r"\bgiven\b.*\bwhen\b.*\bthen\b", re.I | re.S)
 
 
@@ -125,9 +130,35 @@ def parse_intent(text):
             checks += [c.strip() for c in COMMAND.findall(line) if c.strip()]
     if not checks:
         errors.append("## Checks names no command: list the commands the task needs, e.g. the full test suite")
+    decisions, wrong = review_decisions(sections.get("review decisions", []))
     return {"flow": flow, "size": size, "status": status, "spec": spec, "guard_base": guard_base,
-            "behaviours": behaviours,
-            "checks": checks, "errors": errors, "warnings": warnings}
+            "behaviours": behaviours, "decisions": decisions,
+            "checks": checks, "errors": errors + wrong, "warnings": warnings}
+
+
+def review_decisions(lines):
+    """({test file: {"accept": {point ids}, "limit": number or None}}, errors): what the human decided for the files
+    whose reviews don't end, one item each: `- tests/test_x.py: accept P1, T2` or `- tests/test_x.py: up to 6 versions`
+    (both, separated by `;`, are fine). An item that can't be read settles nothing and is an error: a decision that the
+    human approved must not be lost silently."""
+    out, errors = {}, []
+    for line in lines:
+        if not ITEM.match(line):
+            continue
+        m = DECISION.match(line.rstrip())
+        read = []
+        for part in (m.group(3).split(";") if m else []):
+            ids, limit = ACCEPTED.match(part.strip()), UP_TO.match(part.strip())
+            read.append(("accept", {i.upper() for i in re.findall(r"[PT]\d+", ids.group(1), re.I)}) if ids else
+                        ("limit", int(limit.group(1))) if limit else None)
+        if not read or None in read:
+            errors.append("a review decision can't be read (expected `- <test file>: accept P1, T2` or "
+                          f"`- <test file>: up to 6 versions`): {line.strip()[:80]}")
+            continue
+        entry = out.setdefault((m.group(1) or m.group(2)).strip(), {"accept": set(), "limit": None})
+        for kind, value in read:
+            entry[kind] = entry["accept"] | value if kind == "accept" else value
+    return out, errors
 
 
 def requirements_text(text):
@@ -434,12 +465,11 @@ def guard_problems(root, base, tmap, found=None):
     return problems, notes
 
 
-# ---------------------------------------------------------------- reviews, seals and the quorum
-REVIEW_MODELS = ("haiku", "sonnet", "opus")
+# ---------------------------------------------------------------- reviews, seals and the two reviewers
+REVIEWERS = tuple(points.LETTERS)   # the folder of each under reviews/: test-reviewer-<name>, both on Opus
 REVIEWS_DIR = "reviews"
 SEALS_NAME = ".review-seals.json"
 MUTANTS_DIR = ".mutants"
-QUORUM = 2
 VERDICT_LINE = re.compile(r"^VERDICT:[ \t]*(ACCEPT|REJECT)[ \t]*$")
 
 
@@ -514,12 +544,12 @@ def mutation_notes(work, tmap):
     return notes
 
 
-def review_file(work, model, rel):
-    return Path(work) / REVIEWS_DIR / model / (key_of(rel) + ".md")
+def review_file(work, reviewer, rel):
+    return Path(work) / REVIEWS_DIR / reviewer / (key_of(rel) + ".md")
 
 
 def read_seals(work):
-    """The review seals, {"<model>/<key>": seal}, or None when the record is unreadable, malformed or changed outside
+    """The review seals, {"<name>/<key>": seal}, or None when the record is unreadable, malformed or changed outside
     Lodestar (then no review counts: never read as permission). No record yet is an empty one."""
     path = Path(work) / SEALS_NAME
     if not path.exists() and not path.is_symlink():
@@ -535,13 +565,13 @@ def read_seals(work):
     return seals
 
 
-def review_intact(work, model, rel):
+def review_intact(work, reviewer, rel):
     """Is this review what its reviewer last wrote?"""
-    name = review_file(work, model, rel).relative_to(work).as_posix()
+    name = review_file(work, reviewer, rel).relative_to(work).as_posix()
     return integrity.state(work, name) == integrity.SAME
 
 
-CHANGED = "changed while its reviewer worked"   # in a seal, in the place of a fingerprint: it matches none
+CHANGED = points.CHANGED   # in a seal, in the place of a fingerprint
 
 
 def judged(root, work, intent, tmap, rel):
@@ -551,28 +581,65 @@ def judged(root, work, intent, tmap, rel):
             "mutants": mutants_fp(work, rel)}
 
 
-def seal_review(root, work, intent, tmap, model, rel, given=None):
-    """Records that reviewer `model` wrote its review of `rel` for what is there now, and vouches for the review and
-    the seals. `given` is what was there when it started (judged(); None when its start wasn't seen): what changed
-    since then is sealed as CHANGED, as nobody knows which version it read, so the review stays stale even once the
-    change is taken back. Returns None, or why nothing was sealed (the review then doesn't count). Under a lock, as
-    three reviewers may finish at once. Raises OSError, with the other reviews' seals untouched."""
-    if model not in REVIEW_MODELS:
-        return f"unknown reviewer model {model}"
+def decided(intent, rel):
+    """(the ids of the points the human accepted for this file, how many versions may be reviewed)."""
+    entry = intent.get("decisions", {}).get(rel, {})
+    return entry.get("accept", set()), entry.get("limit") or points.LIMIT
+
+
+def seal_review(root, work, intent, tmap, reviewer, rel, given=None, run=None):
+    """Records that this reviewer wrote its review of `rel` for what is there now, puts what it says in the reviewer's
+    list (points.py), and vouches for the review, the list and the seals. `given` is what was there when it started
+    (judged(); None when its start wasn't seen): what changed since then is sealed as CHANGED, as nobody knows which
+    version it read, so the review stays stale even once the change is taken back. Its points are kept all the same.
+    `run` tells this start from the others. Returns None, or why nothing was sealed (the review then doesn't count).
+    Under a lock, as both reviewers may finish at once. Raises OSError, with the other reviews' seals untouched."""
+    if reviewer not in REVIEWERS:
+        return f"unknown reviewer {reviewer}"
     if not isinstance(tmap, dict) or rel not in tmap:
         return f"{rel} is not in {MAP_NAME}"
-    now, review = judged(root, work, intent, tmap, rel), review_file(work, model, rel)
+    now, review = judged(root, work, intent, tmap, rel), review_file(work, reviewer, rel)
     if now["file"] is None:
         return f"{rel} is missing or unreadable"
     if integrity.fingerprint(review) is None:
         return "the review can't be read"
+    seal = {k: v if given is None or given.get(k) == v else CHANGED for k, v in now.items()}
     with integrity.FolderLock(Path(work) / REVIEWS_DIR):   # not the working folder: record() locks that one
         seals = read_seals(work) or {}   # unreadable or changed: only reviews sealed from now on count
-        seals[f"{model}/{key_of(rel)}"] = {k: v if given is None or given.get(k) == v else CHANGED
-                                           for k, v in now.items()}
+        keep_points(root, work, intent, tmap, reviewer, rel, seal, run, f"{reviewer}/{key_of(rel)}" in seals)
+        seals[f"{reviewer}/{key_of(rel)}"] = seal   # last: a review counts only once its points are kept
         integrity.record(work, review.relative_to(work).as_posix())
         integrity.write(work, SEALS_NAME, json.dumps(seals, indent=1, sort_keys=True) + "\n")
     return None
+
+
+def keep_points(root, work, intent, tmap, reviewer, rel, seal, run, sealed):
+    """Adds the review being sealed to its reviewer's list for `rel`, keeps a copy of the version it judged (unless the
+    file changed meanwhile: the copy stays the last one known), and its notes. `intent` may hold a decision that isn't
+    approved yet: here it only keeps its ids from being given to a new point. A list that can't be used is started
+    again, with the limit it hid counted as reached. Raises OSError when the list can't be written."""
+    key, review = key_of(rel), review_file(work, reviewer, rel)
+    accepted, limit = decided(intent, rel)
+    rounds, following, why = points.read_list(work, integrity, reviewer, key, sealed)
+    if why:
+        rounds = [{"at": time.time_ns(), "lost": max(limit, points.LIMIT)}]
+    parsed = points.parse_review(review.read_text(errors="replace"), _verdict(review))
+    counts = CHANGED not in seal.values() and (seal["mutants"] is not None
+                                               or not python_targets(intent, tmap.get(rel, {})))
+    rounds, following = points.new_round(rounds, following, parsed, seal, counts, run, reviewer, accepted,
+                                         review.relative_to(work).as_posix())
+    name = points.list_name(reviewer, key)
+    (Path(work) / name).parent.mkdir(parents=True, exist_ok=True)
+    if seal["file"] != CHANGED:
+        data = (Path(root) / rel).read_bytes()
+        if hashlib.sha256(data).hexdigest() == seal["file"]:
+            integrity.write_whole(Path(work) / points.version_name(reviewer, key), data)
+            integrity.record(work, points.version_name(reviewer, key))
+    integrity.write(work, name, points.list_text(rel, reviewer, rounds, following))
+    try:   # the notes block nothing: a file that can't take them doesn't cost the review
+        points.add_notes(work, rel, reviewer, points.round_notes(rounds))
+    except OSError:
+        pass
 
 
 def _verdict(path):
@@ -586,89 +653,157 @@ def _verdict(path):
 
 
 _UNREAD = object()
+# Where one reviewer stands on a file (standing()). The first two are current reviews.
+ACCEPTS, REJECTS, NONE, WHOLE, RECHECK, LOOK = "accepts", "rejects", "none", "whole", "recheck", "look"
 
 
-def review_status(root, work, intent, tmap, rel, seals=_UNREAD):
-    """("accepted"|"rejected"|"pending", reasons) for one mapped file. A review counts only while it is as its
-    reviewer wrote it (review_intact) and its seal matches now on every field: the test file, the claimed
-    behaviours and map entry, and the mutation report; for a file claiming a critical behaviour with a Python target, a review sealed before any
-    report (or against an older one) doesn't count. 2 fresh ACCEPTs: accepted. 2 fresh REJECTs: rejected, the reasons being the review paths.
-    Anything else is pending, the reasons naming each missing or stale review. `seals`: read_seals(work)'s result,
-    passed in to read the record once for many files (None: unreadable, so no review counts)."""
-    if seals is _UNREAD:
-        seals = read_seals(work)
-    entry, now = tmap.get(rel, {}), judged(root, work, intent, tmap, rel)
-    # A file claiming a critical behaviour with a Python target: a review counts only when written after the
-    # mutation report it was sealed with (the reviewer saw the survivors), and while that report is the current one.
-    needs_report = bool(python_targets(intent, entry))
-    predates = f"review predates the mutation report: run intent.py mutants {rel}, then review again"
+def work_name(root, work):
+    """The working folder's path as shown to Claude: from the repository's root when it is inside."""
     try:
-        work_rel = Path(work).resolve().relative_to(Path(root).resolve()).as_posix()
+        return Path(work).resolve().relative_to(Path(root).resolve()).as_posix()
     except (OSError, ValueError):
-        work_rel = str(work)
-    accepts, rejects, others = [], [], []
-    for model in REVIEW_MODELS:
-        f = review_file(work, model, rel)
-        if not f.exists():
-            others.append(f"{model}: no review")
-            continue
-        if seals is None:
-            others.append(f"{model}: not counted (the review seals can't be read, or were changed outside Lodestar)")
-            continue
-        seal = seals.get(f"{model}/{key_of(rel)}")
-        if not isinstance(seal, dict) or not review_intact(work, model, rel):
-            others.append(f"{model}: not sealed (not written by test-reviewer-{model}, or changed since)")
-            continue
-        why = []
-        if seal.get("file") != now["file"]:
-            why.append("the test file changed")
-        if seal.get("req") != now["req"]:
-            why.append("its behaviours or map entry changed")
-        if needs_report and (seal.get("mutants") is None or
-                             (now["mutants"] is not None and seal.get("mutants") != now["mutants"])):
-            others.append(f"{model}: {predates}" + (f" (also: {' and '.join(why)})" if why else ""))
-            continue
-        if seal.get("mutants") != now["mutants"]:
-            why.append("the mutation report changed" if now["mutants"] is not None else
-                       "the mutation report is gone (run intent.py mutants " + rel + ")")
-        if why:
-            others.append(f"{model}: stale, {' and '.join(why)} since the review")
-            continue
-        verdict = _verdict(f)
-        if verdict == "ACCEPT":
-            accepts.append(model)
-        elif verdict == "REJECT":
-            rejects.append((model, f"{work_rel}/{REVIEWS_DIR}/{model}/{f.name}"))
-        else:
-            others.append(f"{model}: no `VERDICT: ACCEPT` or `VERDICT: REJECT` first line")
-    if len(accepts) >= QUORUM:
-        return "accepted", []
-    if len(rejects) >= QUORUM:
-        return "rejected", [shown for _, shown in rejects]
-    counted = [f"{m}: ACCEPT" for m in accepts] + [f"{m}: REJECT" for m, _ in rejects]
-    return "pending", counted + others
+        return str(work)
 
 
-def fresh_verdicts(root, work, intent, tmap, rel):
-    """{model: "ACCEPT" | "REJECT" | None} for each review of `rel` that counts now (sealed for the file's current
-    fingerprint, behaviours and mutation report, as review_status reads them); None: no verdict line. For the
-    round's summary to the human, never for a decision (review_status decides)."""
-    seals = read_seals(work) or {}
-    now, needs_report = judged(root, work, intent, tmap, rel), bool(python_targets(intent, tmap.get(rel, {})))
+def read_lists(work, rel, seals):
+    """{reviewer: (rounds, why)} for a file: its lists as they are now, rounds None when one can't be used."""
     out = {}
-    for model in REVIEW_MODELS:
-        f = review_file(work, model, rel)
-        seal = seals.get(f"{model}/{key_of(rel)}")
-        if not f.exists() or not isinstance(seal, dict) or not review_intact(work, model, rel):
-            continue
-        if any(seal.get(k) != now[k] for k in now) or (needs_report and seal.get("mutants") is None):
-            continue
-        out[model] = _verdict(f)
+    for name in REVIEWERS:
+        rounds, _, why = points.read_list(work, integrity, name, key_of(rel), f"{name}/{key_of(rel)}" in (seals or {}))
+        out[name] = (rounds, why)
     return out
 
 
+def standing(root, work, intent, tmap, rel, reviewer, seals, rounds, now):
+    """(where this reviewer stands on the file, the words `check` says it with). ACCEPTS and REJECTS: its review
+    counts, being as it was written (review_intact) and sealed for what is there now: the test file, the claimed
+    behaviours and map entry, and the mutation report (for a critical behaviour with a Python target, a review sealed
+    before any report doesn't count). A REJECT whose every open point the human accepted is an ACCEPTS; with a list
+    that can't be read (`rounds` None) it stays a REJECT. Otherwise what is asked of the reviewer next: NONE or WHOLE
+    (read the whole file), RECHECK (its list, then what changed), LOOK (what changed since its ACCEPT)."""
+    f, agent, key = review_file(work, reviewer, rel), f"test-reviewer-{reviewer}", f"{reviewer}/{key_of(rel)}"
+    if not f.exists():
+        return NONE, f"{agent}: no review"
+    if seals is None:
+        return NONE, f"{agent}: not counted (the review seals can't be read, or were changed outside Lodestar)"
+    seal = seals.get(key)
+    if not isinstance(seal, dict) or not review_intact(work, reviewer, rel):
+        return NONE, f"{agent}: not sealed (not written by {agent}, or changed since)"
+    why, verdict = [], _verdict(f)
+    if seal.get("file") != now["file"]:
+        why.append("the test file changed")
+    if seal.get("req") != now["req"]:
+        why.append("its behaviours or map entry changed")
+    if python_targets(intent, tmap.get(rel, {})) and (seal.get("mutants") is None or
+                                                     (now["mutants"] is not None and seal["mutants"] != now["mutants"])):
+        return WHOLE, (f"{agent}: review predates the mutation report: run intent.py mutants {rel}, then review again"
+                       + (f" (also: {' and '.join(why)})" if why else ""))
+    if seal.get("mutants") != now["mutants"]:
+        why.append("the mutation report changed" if now["mutants"] is not None else
+                   "the mutation report is gone (run intent.py mutants " + rel + ")")
+    if why:
+        only_file = why == ["the test file changed"] and seal.get("file") != CHANGED and verdict is not None
+        ask = WHOLE if not only_file else LOOK if verdict == "ACCEPT" else RECHECK
+        return ask, f"{agent}: stale, {' and '.join(why)} since the review"
+    if verdict == "ACCEPT":
+        return ACCEPTS, f"{agent}: ACCEPT"
+    if verdict != "REJECT":
+        return NONE, f"{agent}: no `VERDICT: ACCEPT` or `VERDICT: REJECT` first line"
+    accepted, _ = decided(intent, rel)
+    if rounds and points.settled(rounds, accepted):
+        return ACCEPTS, f"{agent}: REJECT, but the human accepted every open point"
+    shown = work_name(root, work)
+    return REJECTS, (f"{agent}: REJECT (its list: {shown}/{points.list_name(reviewer, key_of(rel))}; its review: "
+                     f"{shown}/{REVIEWS_DIR}/{reviewer}/{f.name})")
+
+
+def standings(root, work, intent, tmap, rel, seals=_UNREAD):
+    """({reviewer: standing()}, read_lists()) for one mapped file. `seals`: read_seals(work)'s result, passed in to
+    read the record once for many files (None: unreadable, so no review counts)."""
+    seals = read_seals(work) if seals is _UNREAD else seals
+    lists, now = read_lists(work, rel, seals), judged(root, work, intent, tmap, rel)
+    return {name: standing(root, work, intent, tmap, rel, name, seals, lists[name][0], now) for name in REVIEWERS}, lists
+
+
+def review_status(root, work, intent, tmap, rel, seals=_UNREAD):
+    """("accepted"|"rejected"|"pending", reasons) for one mapped file. Accepted: both reviewers accept what is there
+    now (standing()). Rejected: at least one rejects it. Anything else is pending. The reasons say where each reviewer
+    stands; none for an accepted file."""
+    where, _ = standings(root, work, intent, tmap, rel, seals)
+    kinds, reasons = [kind for kind, _ in where.values()], [text for _, text in where.values()]
+    if all(kind == ACCEPTS for kind in kinds):
+        return "accepted", []
+    return "rejected" if REJECTS in kinds else "pending", reasons
+
+
+def fresh_verdicts(root, work, intent, tmap, rel):
+    """{reviewer: "ACCEPT" | "REJECT" | None} for each review of `rel` that counts now (sealed for the file's current
+    fingerprint, behaviours and mutation report, as standing reads them); None: no verdict line. For the round's
+    summary to the human, never for a decision (review_status decides)."""
+    seals = read_seals(work) or {}
+    now, needs_report = judged(root, work, intent, tmap, rel), bool(python_targets(intent, tmap.get(rel, {})))
+    out = {}
+    for name in REVIEWERS:
+        f = review_file(work, name, rel)
+        seal = seals.get(f"{name}/{key_of(rel)}")
+        if not f.exists() or not isinstance(seal, dict) or not review_intact(work, name, rel):
+            continue
+        if any(seal.get(k) != now[k] for k in now) or (needs_report and seal.get("mutants") is None):
+            continue
+        out[name] = _verdict(f)
+    return out
+
+
+def next_step(where):
+    """What to do for a file that isn't accepted, below the limit: whom to ask, in which order, and for what."""
+    def agents(*kinds):
+        return [f"test-reviewer-{name}" for name, (kind, _) in where.items() if kind in kinds]
+    whole, again, look = agents(NONE, WHOLE), agents(REJECTS, RECHECK), agents(LOOK)
+    steps = []
+    if whole:
+        steps.append(f"run {' and '.join(whole)} on the whole file, " + ("both together, " if len(whole) > 1 else "")
+                     + "in the background, and stop none")
+    if agents(REJECTS):
+        steps.append("fix each open point with its similar cases, or tell the reviewer why you decline it")
+    if again:
+        steps.append(f"send the file back to {' and '.join(again)} (it checks its own list, then what changed)")
+    if look:
+        steps.append(f"{'once no point is open, ' if again else ''}send it to {' and '.join(look)}, which accepted it "
+                     "before, to read only the changes")
+    return "Next: " + "; then ".join(steps) + "." if steps else ""
+
+
+def short(text, width=240):
+    """A point's text for one line of `check`; the whole text is in the list."""
+    return text if len(text) <= width else text[:width - 1].rstrip() + "…"
+
+
+def limit_line(root, work, intent, rel, where, lists):
+    """The line of a file whose reviews reached the limit, or None below it: stop the rounds and ask the human one
+    question for all such files. A list that can't be used counts as the limit reached, so that editing one never buys
+    a round. A reviewer that hasn't judged this version yet does so first: the file may well be accepted."""
+    accepted, limit = decided(intent, rel)
+    broken = [f"the list of test-reviewer-{name} {why}" for name, (_, why) in lists.items() if why]
+    count = points.versions({name: rounds or [] for name, (rounds, _) in lists.items()}, accepted)
+    if count < limit and not broken:
+        return None
+    still = [p for rounds, _ in lists.values() if rounds for i, p in points.fold(rounds).items()
+             if p["status"] == points.OPEN and i not in accepted]
+    now = file_fp(root, rel)
+    seen = any(r.get("file") == now for rounds, _ in lists.values() for r in rounds or [])
+    missing = [f"test-reviewer-{name}" for name, (kind, _) in where.items() if kind not in (ACCEPTS, REJECTS)]
+    said = "; ".join(broken) if broken else f"{count} versions reviewed without acceptance, the limit being {limit}"
+    first = (f"First let {' and '.join(missing)} judge this version, without another edit; if it still isn't accepted: "
+             if missing and (seen or not still) else "")
+    return (f"{rel} review limit reached ({said}). {first}Stop the rounds and ask the human ONE "
+            f"question for all the files whose line says so, in needs-human. For each file they can accept its points or "
+            f"allow more versions, with a line under `## Review decisions` in INTENT.md: `- {rel}: accept "
+            f"{', '.join(p['id'] for p in still) or 'P1'}` or `- {rel}: up to {max(limit, count) + 2} versions`. "
+            f"Open points: {' | '.join(p['id'] + ': ' + short(p['text']) for p in still) or 'none that can be read'}")
+
+
 def review_problems(root, work, intent, tmap):
-    """One problem line per mapped file (supporting ones included) that the quorum hasn't accepted. A file that
+    """One problem line per mapped file (supporting ones included) that the two reviewers haven't accepted. A file that
     doesn't exist is left to the coverage problems."""
     seals = read_seals(work)
     problems = []
@@ -676,10 +811,71 @@ def review_problems(root, work, intent, tmap):
         if not (Path(root) / rel).is_file():
             continue
         status, reasons = review_status(root, work, intent, tmap, rel, seals=seals)
-        if status == "rejected":
-            problems.append(f"{rel} rejected by {len(reasons)} reviewers: read the findings in "
-                            f"{', '.join(reasons)}, fix the tests, then have them reviewed again")
-        elif status == "pending":
-            problems.append(f"{rel} review pending (2 of 3 fresh ACCEPTs needed: run the test-reviewer agents "
-                            f"on it): {'; '.join(reasons)}")
+        if status == "accepted":
+            continue
+        where, lists = standings(root, work, intent, tmap, rel, seals)
+        stuck = limit_line(root, work, intent, rel, where, lists)
+        if stuck:
+            problems.append(f"{stuck} ({'; '.join(reasons)})")
+        elif status == "rejected":
+            by = " and ".join(f"test-reviewer-{name}" for name, (kind, _) in where.items() if kind == REJECTS)
+            problems.append(f"{rel} rejected by {by}: {'; '.join(reasons)}. {next_step(where)}")
+        else:
+            problems.append(f"{rel} review pending (both test-reviewer-promises and test-reviewer-tests must accept "
+                            f"it): {'; '.join(reasons)}. {next_step(where)}")
     return problems
+
+
+def review_notes(root, work, intent, tmap):
+    """What `check` says of the lists without failing: one that can't be used, for a file accepted all the same, and
+    the open points of a file that is no longer mapped or no longer there (renamed or split, say), for the evaluator."""
+    seals, notes = read_seals(work), []
+    for rel in sorted(tmap):
+        if (Path(root) / rel).is_file() and review_status(root, work, intent, tmap, rel, seals=seals)[0] == "accepted":
+            notes += [f"{rel}: the list of test-reviewer-{name} {why}" for name, (_, why)
+                      in read_lists(work, rel, seals).items() if why]
+    for name in REVIEWERS:
+        for f in sorted((Path(work) / points.LISTS_DIR / name).glob("*.json")):
+            rel = rel_of(f.name[:-len(".json")])
+            if rel in tmap and (Path(root) / rel).is_file():
+                continue
+            rounds, _, why = points.read_list(work, integrity, name, key_of(rel), True)
+            still = sorted(set(points.open_ids(rounds or [])) - set(decided(intent, rel)[0]))
+            if still or why:
+                notes.append(f"open review points left on {rel}, which is no longer mapped or no longer there "
+                             f"(the evaluator must judge them): {why or ', '.join(still)} "
+                             f"({work_name(root, work)}/{points.list_name(name, key_of(rel))})")
+    return notes
+
+
+def open_and_notes(work, reviewer, rel):
+    """{"open_points", "notes"} of the review just added to this list, for the local metrics; None when unknown."""
+    rounds, _, _ = points.read_list(work, integrity, reviewer, key_of(rel), True)
+    return {"open_points": len(points.open_ids(rounds)), "notes": len(points.round_notes(rounds))} if rounds else None
+
+
+def lists_for(root, work, intent, tmap, reviewer):
+    """What this reviewer is told of its lists when it starts, [(line, has open points)], the files with open points
+    first: each mapped file it has a list for, with the list's path, the version it last judged, and what else
+    changed since."""
+    seals, shown, out = read_seals(work), work_name(root, work), []
+    for rel in sorted(tmap):
+        rounds, why = read_lists(work, rel, seals)[reviewer]
+        if why:
+            out.append((f"- {rel}: your list {why}, so work without it: read the whole file, as the first time.", True))
+            continue
+        if not rounds:
+            continue
+        accepted, _ = decided(intent, rel)
+        still = [i for i in points.open_ids(rounds) if i not in accepted]
+        copy = points.version_name(reviewer, key_of(rel))
+        line = (f"- {rel}: list {shown}/{points.list_name(reviewer, key_of(rel))} ({len(still)} open); version you last "
+                "judged " + (f"{shown}/{copy}" if integrity.state(work, copy) == integrity.SAME else
+                             "not kept, so read the whole file"))
+        last, now = rounds[-1], judged(root, work, intent, tmap, rel)
+        if any(last.get(k) != now[k] for k in ("req", "mutants")):
+            line += "; its behaviours, map entry or mutation report changed since, so read the whole file again"
+        if accepted:
+            line += f"; the human accepted {', '.join(sorted(accepted))}: don't raise that gap again"
+        out.append((line, bool(still)))
+    return sorted(out, key=lambda entry: not entry[1])

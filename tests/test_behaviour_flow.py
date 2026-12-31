@@ -90,13 +90,15 @@ class BRepo(Repo):
     def check(self, env=None):
         return run([sys.executable, str(ROOT / "intent-mode" / "intent.py"), "check"], self.path, env=env)
 
-    def review(self, rel, model, verdict="ACCEPT", agent="", tool="Write"):
-        """A reviewer's Write of reviews/<model>/<key>.md through the hook path: pre-tool, then the file, then
-        post-tool. agent="" means test-reviewer-<model>; None means the main session. Returns the decision."""
+    def review(self, rel, model, verdict="ACCEPT", agent="", tool="Write", body=None):
+        """A reviewer's Write of reviews/<name>/<key>.md through the hook path: pre-tool, then the file, then
+        post-tool. agent="" means test-reviewer-<name>; None means the main session. `body`: what follows the verdict line.
+        Returns the decision."""
         name = f"reviews/{model}/{key_of(rel)}.md"
         payload = dict(self.edit(self.rel_work(name), tool),
                        agent_type=f"test-reviewer-{model}" if agent == "" else agent)
-        content = f"VERDICT: {verdict}\n- B1: covered — the test checks it\n\n## Findings\nNone.\n\n## Mutants\nNone.\n"
+        content = f"VERDICT: {verdict}\n" + (body if body is not None else
+                                            "- B1: covered — the test checks it\n\n## Findings\nNone.\n\n## Mutants\nNone.\n")
         payload["tool_input"]["content"] = content
         d = self.decision(self.hook("pre-tool", payload))
         if d != "deny":
@@ -109,8 +111,8 @@ class BRepo(Repo):
     def mutants(self, rel, env=None):
         return run([sys.executable, str(ROOT / "intent-mode" / "intent.py"), "mutants", rel], self.path, env=env)
 
-    def accept_all(self, models=("haiku", "sonnet")):
-        """Two sealed ACCEPT reviews for every mapped file that exists (the quorum a done task needs). A file
+    def accept_all(self, names=("promises", "tests")):
+        """Both reviewers' sealed ACCEPT for every mapped file that exists (what a done task needs). A file
         claiming a critical behaviour with a Python target gets its mutation report first, as a review of it
         counts only when written after the report."""
         critical = critical_ids((self.work / "INTENT.md").read_text())
@@ -121,7 +123,7 @@ class BRepo(Repo):
                 if any(b in critical and re.search(r"\.py::.+$", targets.get(b, ""))
                        for b in entry.get("behaviours", [])):
                     self.mutants(rel)   # a broken target fails here and in check: tests expecting done see it
-                for m in models:
+                for m in names:
                     assert self.review(rel, m) != "deny", (rel, m)
 
 
@@ -949,7 +951,7 @@ def frontmatter(text):
     return {k.strip(): v.strip() for k, v in pairs}, body
 
 
-REVIEWER_MODELS = ("haiku", "sonnet", "opus")
+REVIEWERS = ("promises", "tests")   # both on Opus
 
 
 def agent_call(agent, model=None, tool="Agent", with_model=True):
@@ -961,25 +963,31 @@ def agent_call(agent, model=None, tool="Agent", with_model=True):
 
 class ReviewerGuards(unittest.TestCase):
     def test_agent_models_fixed(self):
-        for model in REVIEWER_MODELS:
-            front, _ = frontmatter((ROOT / "agents" / f"test-reviewer-{model}.md").read_text())
-            self.assertEqual(front["name"], f"test-reviewer-{model}")
-            self.assertEqual(front["model"], model)
+        """B2: both run on Opus, and no other test reviewer is left."""
+        self.assertEqual({f.stem for f in (ROOT / "agents").glob("test-reviewer-*.md")},
+                         {f"test-reviewer-{name}" for name in REVIEWERS})
+        for name in REVIEWERS:
+            front, _ = frontmatter((ROOT / "agents" / f"test-reviewer-{name}.md").read_text())
+            self.assertEqual(front["name"], f"test-reviewer-{name}")
+            self.assertEqual(front["model"], "opus")
             self.assertTrue(front["description"])
             self.assertEqual([t.strip() for t in front["tools"].split(",")], ["Read", "Grep", "Glob", "Bash", "Write"])
 
-    def test_prompts_identical(self):
-        bodies = {m: frontmatter((ROOT / "agents" / f"test-reviewer-{m}.md").read_text()) for m in REVIEWER_MODELS}
-        texts = {m: b for m, (_, b) in bodies.items()}
-        self.assertEqual(texts["haiku"], texts["sonnet"])
-        self.assertEqual(texts["haiku"], texts["opus"])
-        heads = {m: {k: v for k, v in f.items() if k not in ("name", "model")} for m, (f, _) in bodies.items()}
-        self.assertEqual(heads["haiku"], heads["sonnet"])
-        self.assertEqual(heads["haiku"], heads["opus"])
-        body = texts["haiku"]
-        for needle in ("VERDICT: ACCEPT", "VERDICT: REJECT", "## Findings", "## Mutants", "reviews/<model>/<key>.md",
-                       ".mutants/<key>.json", "test-map.json", "%25", "%2F", "${CLAUDE_PLUGIN_ROOT}"):
-            self.assertIn(needle, body)
+    def test_prompts_differ_only_by_their_angle(self):
+        """The steps are the same, less each one's own folder and letter; each asks its own question."""
+        texts = {n: frontmatter((ROOT / "agents" / f"test-reviewer-{n}.md").read_text())[1] for n in REVIEWERS}
+        steps = {n: t[t.index("\n1. Find the branch's working folder"):] for n, t in texts.items()}
+        self.assertEqual(steps["promises"].replace("reviews/promises/", "reviews/tests/")
+                         .replace(".points/promises/", ".points/tests/").replace("- P1:", "- T1:")
+                         .replace("- P2:", "- T2:"), steps["tests"])
+        questions = {"promises": "**Your question: Does the work, or what its tests require, already contradict a behaviour?**",
+                     "tests": "**Your question: Which wrong version of the work would these tests accept?**"}
+        for name, question in questions.items():
+            self.assertIn(question, texts[name])
+            for needle in ("VERDICT: ACCEPT", "VERDICT: REJECT", "## Points", "## Blocking", "## Notes", "## Mutants",
+                           f"reviews/{name}/<key>.md", f".points/{name}/<key>.json", ".mutants/<key>.json",
+                           "test-map.json", "%25", "%2F", "${CLAUDE_PLUGIN_ROOT}"):
+                self.assertIn(needle, texts[name])
 
     def test_hooks_match_agent_tools(self):
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
@@ -993,33 +1001,33 @@ class ReviewerGuards(unittest.TestCase):
         r = BRepo()
         r.write_behaviours(); r.approve()
         rel = "tests/test_behaviours.py"
-        for agent in (None, "test-reviewer-sonnet", "intent-evaluator", "intent-implementer", "example-mapper"):
-            self.assertEqual(r.review(rel, "haiku", agent=agent), "deny", agent)
-            self.assertEqual(r.review(rel, "haiku", agent=agent, tool="Edit"), "deny", agent)
-        self.assertFalse((r.work / "reviews" / "haiku").exists())
+        for agent in (None, "test-reviewer-tests", "intent-evaluator", "intent-implementer", "example-mapper"):
+            self.assertEqual(r.review(rel, "promises", agent=agent), "deny", agent)
+            self.assertEqual(r.review(rel, "promises", agent=agent, tool="Edit"), "deny", agent)
+        self.assertFalse((r.work / "reviews" / "promises").exists())
         self.assertFalse((r.work / ".review-seals.json").exists())
-        self.assertNotEqual(r.review(rel, "haiku"), "deny")
-        self.assertNotEqual(r.review(rel, "opus", agent="lodestar:test-reviewer-opus"), "deny")
+        self.assertNotEqual(r.review(rel, "promises"), "deny")
+        self.assertNotEqual(r.review(rel, "tests", agent="lodestar:test-reviewer-tests"), "deny")
         seals = json.loads((r.work / ".review-seals.json").read_text())
-        self.assertEqual(set(seals), {f"haiku/{key_of(rel)}", f"opus/{key_of(rel)}"})
+        self.assertEqual(set(seals), {f"promises/{key_of(rel)}", f"tests/{key_of(rel)}"})
         # a reviewer may only write a review file directly in its own folder
-        nested = dict(r.edit(r.rel_work("reviews/haiku/sub/x.md"), "Write"), agent_type="test-reviewer-haiku")
+        nested = dict(r.edit(r.rel_work("reviews/promises/sub/x.md"), "Write"), agent_type="test-reviewer-promises")
         self.assertEqual(r.decision(r.hook("pre-tool", nested)), "deny")
         def shell(cmd):
             return r.hook("pre-tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
-        self.assertEqual(r.decision(shell("echo VERDICT: ACCEPT > .claude/work/main/reviews/haiku/x.md")), "deny")
+        self.assertEqual(r.decision(shell("echo VERDICT: ACCEPT > .claude/work/main/reviews/promises/x.md")), "deny")
         # Deleting one isn't refused: the review no longer counts (an altered one: test_shell_forged_review_has_no_seal).
         self.assertNotIn("review pending", r.check().stdout)
-        res = shell(f"rm .claude/work/main/reviews/haiku/{key_of(rel)}.md")
+        res = shell(f"rm .claude/work/main/reviews/promises/{key_of(rel)}.md")
         self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))   # let through, not crashed
-        (r.work / "reviews" / "haiku" / (key_of(rel) + ".md")).unlink()
+        (r.work / "reviews" / "promises" / (key_of(rel) + ".md")).unlink()
         self.assertIn("review pending", r.check().stdout)
 
     def test_model_override_refused(self):
         r = BRepo()
-        for agent, other in (("test-reviewer-haiku", "sonnet"), ("test-reviewer-sonnet", "opus"),
-                             ("test-reviewer-opus", "haiku"), ("example-mapper", "opus"),
-                             ("lodestar:test-reviewer-opus", "sonnet")):
+        for agent, other in (("test-reviewer-promises", "sonnet"), ("test-reviewer-tests", "haiku"),
+                             ("test-reviewer-promises", "fable"), ("example-mapper", "opus"),
+                             ("lodestar:test-reviewer-tests", "sonnet")):
             res = r.hook("pre-tool", agent_call(agent, other))
             self.assertEqual(r.decision(res), "deny", agent)
             reason = json.loads(res.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
@@ -1028,9 +1036,9 @@ class ReviewerGuards(unittest.TestCase):
 
     def test_no_override_allowed(self):
         r = BRepo()
-        for model in REVIEWER_MODELS:
-            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call(f"test-reviewer-{model}", with_model=False))))
-            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call(f"test-reviewer-{model}", model))))
+        for name in REVIEWERS:
+            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call(f"test-reviewer-{name}", with_model=False))))
+            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call(f"test-reviewer-{name}", "opus"))))
         self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("example-mapper", "sonnet"))))
         # other agents may be launched with any model
         self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("general-purpose", "opus"))))
@@ -1038,20 +1046,20 @@ class ReviewerGuards(unittest.TestCase):
 
     def test_Task_tool_name_also_guarded(self):
         r = BRepo()
-        self.assertEqual(r.decision(r.hook("pre-tool", agent_call("test-reviewer-haiku", "opus", tool="Task"))),
+        self.assertEqual(r.decision(r.hook("pre-tool", agent_call("test-reviewer-promises", "sonnet", tool="Task"))),
                          "deny")
-        self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("test-reviewer-haiku", None, tool="Task"))))
+        self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("test-reviewer-promises", None, tool="Task"))))
 
     def test_full_model_id_override_refused(self):
         r = BRepo()
-        for model in ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "inherit", "opus[1m]"):
-            self.assertEqual(r.decision(r.hook("pre-tool", agent_call("test-reviewer-sonnet", model))), "deny", model)
+        for model in ("claude-opus-5-6", "claude-sonnet-4-5-20250929", "inherit", "opus[1m]"):
+            self.assertEqual(r.decision(r.hook("pre-tool", agent_call("test-reviewer-tests", model))), "deny", model)
         self.assertEqual(r.decision(r.hook("pre-tool", agent_call("example-mapper", "inherit"))), "deny")
 
     def test_empty_model_treated_as_absent(self):
         r = BRepo()
         for model in ("", "  ", None):
-            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("test-reviewer-opus", model))), repr(model))
+            self.assertIsNone(r.decision(r.hook("pre-tool", agent_call("test-reviewer-tests", model))), repr(model))
 
     def test_other_agent_calls_ignored(self):
         r = BRepo()
@@ -1059,7 +1067,7 @@ class ReviewerGuards(unittest.TestCase):
         for sub in ("pre-tool", "post-tool"):
             res = r.hook(sub, agent_call("general-purpose", "opus"))
             self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""), sub)
-        res = r.hook("post-tool", dict(agent_call("test-reviewer-haiku"), tool_response={"totalTokens": 5}))
+        res = r.hook("post-tool", dict(agent_call("test-reviewer-promises"), tool_response={"totalTokens": 5}))
         self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
         self.assertFalse((r.work / ".sessions").exists())   # launching an agent is not a change
 
@@ -1085,7 +1093,7 @@ class ReviewerGuards(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertTrue(any(l.startswith("✗") and "tests/my test.py" in l for l in res.stdout.splitlines()), res.stdout)
         r.accept_all()
-        self.assertTrue((r.work / "reviews" / "haiku" / "tests%2Fmy test.py.md").is_file())
+        self.assertTrue((r.work / "reviews" / "promises" / "tests%2Fmy test.py.md").is_file())
         res = r.check()
         self.assertEqual(res.returncode, 0, res.stdout)
 
@@ -1187,7 +1195,7 @@ class Freeze(unittest.TestCase):
         r = BRepo()
         r.write_behaviours(); r.approve(); r.eval_pass()
         rel = "tests/test_behaviours.py"
-        for model in REVIEWER_MODELS:
+        for model in REVIEWERS:
             f = r.work / "reviews" / model / (key_of(rel) + ".md")
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text("VERDICT: ACCEPT\n")
@@ -1197,7 +1205,7 @@ class Freeze(unittest.TestCase):
         # a sealed review rewritten afterwards doesn't count either
         r.accept_all()
         self.assertEqual(r.check().returncode, 0)
-        for model in ("haiku", "sonnet"):
+        for model in ("promises", "tests"):
             (r.work / "reviews" / model / (key_of(rel) + ".md")).write_text("VERDICT: ACCEPT\nedited\n")
         res = r.check()
         self.assertEqual(res.returncode, 1, res.stdout)
@@ -1209,7 +1217,7 @@ class Freeze(unittest.TestCase):
         self.assertEqual(r.check().returncode, 0)
         seals = r.work / ".review-seals.json"
         rel = "tests/test_behaviours.py"
-        for broken in ("{not json", "[]", json.dumps({f"haiku/{key_of(rel)}": "x"})):
+        for broken in ("{not json", "[]", json.dumps({f"promises/{key_of(rel)}": "x"})):
             seals.write_text(broken)
             res = r.check()
             self.assertEqual(res.returncode, 1, (broken, res.stdout))
@@ -1227,88 +1235,81 @@ class Freeze(unittest.TestCase):
         r.accept_all()
         self.assertEqual(r.hook("stop").returncode, 0)   # the cached failure is not reused
         rel = "tests/test_behaviours.py"
-        (r.work / "reviews" / "haiku" / (key_of(rel) + ".md")).write_text("VERDICT: ACCEPT\nforged\n")
+        (r.work / "reviews" / "promises" / (key_of(rel) + ".md")).write_text("VERDICT: ACCEPT\nforged\n")
         self.assertEqual(r.hook("stop").returncode, 2)
 
 
-class Quorum(unittest.TestCase):
+class BothMustAccept(unittest.TestCase):
+    """B1. Two ACCEPTs out of three were enough before the two reviewers."""
+
     def setup(self):
         r = BRepo()
         r.write_behaviours(); r.approve(); r.eval_pass()
         return r, "tests/test_behaviours.py"
 
-    def test_two_accepts_accept(self):
-        r, rel = self.setup()
-        r.review(rel, "haiku")
-        res = r.check()
-        self.assertEqual(res.returncode, 1, res.stdout)
-        self.assertTrue(failing_lines(res.stdout, rel), res.stdout)
-        r.review(rel, "opus")
-        res = r.check()
-        self.assertEqual(res.returncode, 0, res.stdout)
-        r.review(rel, "sonnet", "REJECT")   # 2 of 3 is enough
-        self.assertEqual(r.check().returncode, 0)
+    def test_one_accept_is_not_enough_and_two_are(self):
+        for first, second in (REVIEWERS, REVIEWERS[::-1]):
+            with self.subTest(first=first):
+                r, rel = self.setup()
+                r.review(rel, first)
+                res = r.check()
+                self.assertEqual(res.returncode, 1, res.stdout)
+                (line,) = failing_lines(res.stdout, rel)
+                self.assertIn("pending", line)
+                self.assertIn(f"test-reviewer-{second}: no review", line)
+                self.assertEqual(r.hook("stop").returncode, 2)
+                r.review(rel, second)
+                res = r.check()
+                self.assertEqual(res.returncode, 0, res.stdout)
 
-    def test_two_rejects_fail_and_point_to_findings(self):
-        r, rel = self.setup()
-        r.review(rel, "haiku", "REJECT")
-        r.review(rel, "sonnet", "ACCEPT")
-        r.review(rel, "opus", "REJECT")
-        res = r.check()
-        self.assertEqual(res.returncode, 1, res.stdout)
-        lines = failing_lines(res.stdout, rel)
-        self.assertTrue(lines, res.stdout)
-        joined = " ".join(lines)
-        self.assertIn("reject", joined.lower())
-        self.assertIn(f"reviews/haiku/{key_of(rel)}.md", joined)
-        self.assertIn(f"reviews/opus/{key_of(rel)}.md", joined)
-        self.assertNotIn(f"reviews/sonnet/{key_of(rel)}.md", joined)
-        self.assertEqual(r.hook("stop").returncode, 2)
+    def test_one_reject_fails_and_points_to_its_findings(self):
+        for accepts, rejects in (REVIEWERS, REVIEWERS[::-1]):
+            with self.subTest(rejects=rejects):
+                r, rel = self.setup()
+                r.review(rel, accepts)
+                r.review(rel, rejects, "REJECT")
+                res = r.check()
+                self.assertEqual(res.returncode, 1, res.stdout)
+                (line,) = failing_lines(res.stdout, rel)
+                self.assertIn(f"{rel} rejected by test-reviewer-{rejects}", line)
+                self.assertIn(f"reviews/{rejects}/{key_of(rel)}.md", line)
+                self.assertIn(f".points/{rejects}/{key_of(rel)}.json", line)
+                self.assertNotIn(f"reviews/{accepts}/", line)
+                self.assertEqual(r.hook("stop").returncode, 2)
+                self.assertEqual(r.hook("stop").returncode, 2)   # and the session stays held
 
-    def test_one_accept_one_reject_pending(self):
+    def test_one_of_two_stale_reviews_done_again_is_pending(self):
         r, rel = self.setup()
-        r.review(rel, "haiku", "ACCEPT")
-        r.review(rel, "sonnet", "REJECT")
-        res = r.check()
-        self.assertEqual(res.returncode, 1, res.stdout)
-        joined = " ".join(failing_lines(res.stdout, rel))
-        self.assertIn("pending", joined)
-        self.assertIn("opus", joined)   # the missing review is named
-        self.assertEqual(r.hook("stop").returncode, 2)
-        self.assertEqual(r.hook("stop").returncode, 2)   # and the session stays held
-
-    def test_three_reviews_two_stale_pending(self):
-        r, rel = self.setup()
-        for m in REVIEWER_MODELS:
-            r.review(rel, m)
+        for name in REVIEWERS:
+            r.review(rel, name)
         self.assertEqual(r.check().returncode, 0)
         r.write_file(rel, "# covers B1\n# changed\n")
-        r.review(rel, "opus")   # only one re-review
+        r.review(rel, "tests")   # only one re-review
         r.eval_pass()
         res = r.check()
         self.assertEqual(res.returncode, 1, res.stdout)
-        joined = " ".join(failing_lines(res.stdout, rel))
-        self.assertIn("pending", joined)
-        self.assertIn("haiku", joined)
-        self.assertIn("sonnet", joined)
+        (line,) = failing_lines(res.stdout, rel)
+        self.assertIn("pending", line)
+        self.assertIn("test-reviewer-promises: stale, the test file changed", line)
+        self.assertIn("test-reviewer-tests: ACCEPT", line)
 
     def test_malformed_verdict_does_not_count(self):
         r, rel = self.setup()
-        r.review(rel, "haiku")
-        name = f"reviews/sonnet/{key_of(rel)}.md"
-        payload = dict(r.edit(r.rel_work(name), "Write"), agent_type="test-reviewer-sonnet")
+        r.review(rel, "promises")
+        name = f"reviews/tests/{key_of(rel)}.md"
+        payload = dict(r.edit(r.rel_work(name), "Write"), agent_type="test-reviewer-tests")
         (r.work / name).parent.mkdir(parents=True, exist_ok=True)
         (r.work / name).write_text("I think it's fine.\nVERDICT: ACCEPT\n")
         r.hook("post-tool", payload)
         self.assertEqual(r.check().returncode, 1)
 
-    def test_supporting_file_needs_quorum(self):
+    def test_supporting_file_needs_both(self):
         r, rel = self.setup()
         r.write_file("tests/conftest.py", "import os\n")
         tmap = json.loads((r.work / "test-map.json").read_text())
         tmap["tests/conftest.py"] = {"supporting": True, "command": "true"}
         r.write_map(tmap)
-        r.review(rel, "haiku"); r.review(rel, "sonnet")
+        r.review(rel, "promises"); r.review(rel, "tests")
         r.eval_pass()
         res = r.check()
         self.assertEqual(res.returncode, 1, res.stdout)
@@ -1461,14 +1462,14 @@ class Mutation(unittest.TestCase):
         r = self.setup()
         name = r.rel_work(f".mutants/{key_of(TEST_M)}.json")
         self.assertEqual(r.decision(r.hook("pre-tool", r.edit(name, "Write"))), "deny")
-        reviewer = dict(r.edit(name, "Write"), agent_type="test-reviewer-opus")
+        reviewer = dict(r.edit(name, "Write"), agent_type="test-reviewer-tests")
         self.assertEqual(r.decision(r.hook("pre-tool", reviewer)), "deny")
         bash = {"tool_name": "Bash", "tool_input": {"command": f"echo '{{}}' > {name}"}}
         self.assertEqual(r.decision(r.hook("pre-tool", bash)), "deny")
 
     def test_review_without_report_does_not_count_for_critical_python(self):
         r = self.setup()
-        r.review(TEST_M, "haiku"); r.review(TEST_M, "sonnet"); r.eval_pass()
+        r.review(TEST_M, "promises"); r.review(TEST_M, "tests"); r.eval_pass()
         res = r.check()
         self.assertEqual(res.returncode, 1, res.stdout)
         joined = " ".join(failing_lines(res.stdout, TEST_M))
@@ -1576,9 +1577,9 @@ class DoneAndStop(unittest.TestCase):
     def test_rejected_review(self):
         r = BRepo()
         r.write_behaviours(); r.approve(); r.eval_pass()
-        for m in ("haiku", "sonnet"):
+        for m in ("promises", "tests"):
             r.review("tests/test_behaviours.py", m, "REJECT")
-        self.assert_not_done(r, "rejected by 2 reviewers")
+        self.assert_not_done(r, "rejected by test-reviewer-promises and test-reviewer-tests")
 
     def test_changed_test_file_unmapped(self):
         r = self.green()
@@ -1689,7 +1690,7 @@ class DoneAndStop(unittest.TestCase):
     def test_stop_holds_after_review_file_changes_cache_not_reused(self):
         r = self.green()
         self.assertEqual(r.hook("stop").returncode, 0)   # green, cached
-        (r.work / "reviews" / "sonnet" / (key_of("tests/test_behaviours.py") + ".md")).unlink()
+        (r.work / "reviews" / "tests" / (key_of("tests/test_behaviours.py") + ".md")).unlink()
         self.assertEqual(r.hook("stop").returncode, 2)
 
     def test_stop_not_reused_after_map_change(self):
@@ -1848,12 +1849,12 @@ class Metrics(unittest.TestCase):
                          "## Findings\nNone.\n\n## Mutants\n- m1: missing test — no zero case\n"
                          "- m2: equivalent — same result\n- m3: equivalent — dead branch\n")
             r.hook("post-tool", payload)
-        review("haiku", "ACCEPT", "covered")
-        review("sonnet", "REJECT", "not covered")
-        review("haiku", "ACCEPT", "covered")
+        review("promises", "ACCEPT", "covered")
+        review("tests", "REJECT", "not covered")
+        review("promises", "ACCEPT", "covered")
         got = events(r, "review")
-        self.assertEqual([(e["model"], e["verdict"], e["round"]) for e in got],
-                         [("haiku", "ACCEPT", 1), ("sonnet", "REJECT", 1), ("haiku", "ACCEPT", 2)])
+        self.assertEqual([(e["reviewer"], e["verdict"], e["round"]) for e in got],
+                         [("promises", "ACCEPT", 1), ("tests", "REJECT", 1), ("promises", "ACCEPT", 2)])
         for e in got:
             self.assert_common(e, "behaviours")
             self.assertEqual(e["file"], rel)
@@ -1899,7 +1900,7 @@ class Metrics(unittest.TestCase):
         r.write_behaviours(); r.approve()
         given = {"totalTokens": 1234, "totalDurationMs": 5678, "usage": {"input_tokens": 10, "output_tokens": 20}}
         for response in (given, {"usage": {"output_tokens": 7}}, None, "a string", {"totalTokens": "many"}):
-            payload = dict(agent_call("lodestar:test-reviewer-haiku"), **SID)
+            payload = dict(agent_call("lodestar:test-reviewer-promises"), **SID)
             if response is not None:
                 payload["tool_response"] = response
             res = r.hook("post-tool", payload)
@@ -1908,7 +1909,7 @@ class Metrics(unittest.TestCase):
         self.assertEqual(len(got), 5)
         for e in got:
             self.assert_common(e, "behaviours")
-            self.assertEqual(e["agent"], "lodestar:test-reviewer-haiku")
+            self.assertEqual(e["agent"], "lodestar:test-reviewer-promises")
         self.assertEqual({k: got[0][k] for k in ("tokens", "duration_ms", "input_tokens", "output_tokens")},
                          {"tokens": 1234, "duration_ms": 5678, "input_tokens": 10, "output_tokens": 20})
         self.assertEqual(got[1]["output_tokens"], 7)
@@ -1969,7 +1970,7 @@ class Metrics(unittest.TestCase):
             if broken:
                 (b.work / ".metrics.jsonl").mkdir()
             out.append(b.approve())
-            b.review("tests/test_behaviours.py", "haiku")
+            b.review("tests/test_behaviours.py", "promises")
             (b.work / "draft.md").write_text("## Behaviours\n" + B1 + "\n")
             (b.work / "mapping.md").write_text("- [B1] question: why?\n")
             out.append(b.hook("post-tool", dict(b.edit(".claude/work/main/mapping.md", "Write"),
@@ -2050,8 +2051,8 @@ class Metrics(unittest.TestCase):
         r = BRepo()
         r.write_behaviours(); r.approve()
         rel = "tests/test_behaviours.py"
-        r.review(rel, "haiku")
-        seal = json.loads((r.work / ".review-seals.json").read_text())[f"haiku/{key_of(rel)}"]
+        r.review(rel, "promises")
+        seal = json.loads((r.work / ".review-seals.json").read_text())[f"promises/{key_of(rel)}"]
         (got,) = events(r, "review")
         self.assertEqual(got["fingerprint"], seal["file"])
         self.assertTrue(got["fingerprint"])
@@ -2508,7 +2509,7 @@ class Interface(unittest.TestCase):
         r.write_behaviours(behaviours=(B1, B2.replace(" (critical)", "")), checks=(f"echo ran >> {runs}",))
         r.approve(); r.eval_pass()
         r.hook("post-tool", dict(r.edit("app.py"), **SID))
-        start = {"hook_event_name": "SubagentStart", "agent_type": "test-reviewer-haiku", **SID}
+        start = {"hook_event_name": "SubagentStart", "agent_type": "test-reviewer-promises", **SID}
         out = out_json(r.hook("subagent-start", start))   # no check has run yet
         ctx = out["hookSpecificOutput"]
         self.assertEqual(ctx["hookEventName"], "SubagentStart")
@@ -2610,7 +2611,7 @@ class Interface(unittest.TestCase):
         tmap["tests/test_more.py"] = {"behaviours": ["B1"], "command": "true"}
         b.write_map(tmap)
         b.approve()
-        b.review("tests/test_behaviours.py", "haiku"); b.review("tests/test_behaviours.py", "sonnet")
+        b.review("tests/test_behaviours.py", "promises"); b.review("tests/test_behaviours.py", "tests")
         out = b.check().stdout
         stages = stage_lines(out)
         names = [STAGE_LINE.match(l).group(2).split(":")[0] for l in stages]
@@ -2658,23 +2659,24 @@ class Interface(unittest.TestCase):
         r = BRepo()
         r.write_behaviours(); r.approve()
         rel = "tests/test_behaviours.py"
-        self.assertIsNone(self.review_out(r, rel, "haiku", "ACCEPT"))
-        self.assertIsNone(self.review_out(r, rel, "sonnet", "REJECT", "- the sum is never checked"))
-        msg = self.review_out(r, rel, "opus", "ACCEPT")                # the third review ends the round
+        self.assertIsNone(self.review_out(r, rel, "promises", "ACCEPT"))
+        msg = self.review_out(r, rel, "tests", "REJECT", "- the sum is never checked")   # the second one ends the round
         self.assertTrue(msg.startswith("[Lodestar] "), msg)
         self.assertIn(rel, msg)
-        self.assertIn("accepted", msg)
+        self.assertIn("rejected", msg)
         lines = msg.splitlines()
-        for model, verdict in (("haiku", "ACCEPT"), ("sonnet", "REJECT"), ("opus", "ACCEPT")):
-            (line,) = [l for l in lines if l.lstrip("- ").startswith(model + ":")]
+        for name, verdict in (("promises", "ACCEPT"), ("tests", "REJECT")):
+            (line,) = [l for l in lines if l.lstrip("- ").startswith(name + ":")]
             self.assertIn(verdict, line)
         self.assertIn("the sum is never checked", msg)
-        two = BRepo()
-        two.write_behaviours(); two.approve()
-        self.assertIsNone(self.review_out(two, rel, "haiku", "REJECT", "- weak"))
-        msg = self.review_out(two, rel, "opus", "REJECT", "- weaker")   # 2 agreeing ends it too
+        # A repeat round asks only the reviewer that rejected: its new rejection ends it, its ACCEPT doesn't.
+        r.write_file(rel, "# covers B1, edited\n")
+        msg = self.review_out(r, rel, "tests", "REJECT", "- still not checked")
         self.assertIn("rejected", msg)
-        self.assertIn("opus: REJECT", msg)
+        self.assertIn("promises: no current review", msg)
+        r.write_file(rel, "# covers B1, edited again\n")
+        self.assertIsNone(self.review_out(r, rel, "tests", "ACCEPT"))
+        self.assertIn("accepted", self.review_out(r, rel, "promises", "ACCEPT"))
 
     # ------------------------------------------------------------ the status line script
     def statusline(self, cwd, env=None):
@@ -2907,7 +2909,7 @@ class Docs(unittest.TestCase):
         for needed in ("Flow: behaviours", "Flow: criteria", "by default", "Size:", "Status:", "Spec:",
                        "## Behaviours", "(critical)", "## Checks", "draft.md", "example-mapper", "AskUserQuestion",
                        "up to 4", "## Clarifications", "test-map.json", "supporting", "path.py::function",
-                       "every changed test file", "mutants", "test-reviewer-haiku", "without a model override",
+                       "every changed test file", "mutants", "test-reviewer-promises", "without a model override",
                        "task list", "insights-notes.md", "digest", "{WORK}", "{SCRIPT}"):
             self.assertIn(needed, method, needed)
         # Placeholders are filled in the injected text: none is left for the session to read.

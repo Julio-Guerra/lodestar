@@ -126,6 +126,9 @@ class Run:
         self.session_id, self.text, self.tools, self.cost, self.turns = None, "", [], 0.0, 0
         self.texts = []   # every top-level assistant text, in order
         self.agents = {}   # id, and name if it got one, of each agent the main session started -> its type
+        # In order: ("ask", type) for each start or resumption, ("background", type) when that start didn't wait for the
+        # agent, ("end", type) when an agent has finished, ("call", type, tool, input) for each tool call of its own.
+        self.steps = []
         self.returncode, self.stderr, self.duration = None, "", 0.0
 
 
@@ -174,6 +177,14 @@ def read_stream(out, run):
             run.session_id = ev["session_id"]
         message = ev.get("message")   # a plain string in some system events
         content = message.get("content") if isinstance(message, dict) else None
+        if ev.get("subtype") == "task_notification" and ev.get("task_id") in run.agents:
+            run.steps.append(("end", run.agents[ev["task_id"]]))
+        elif ev.get("subtype") == "task_started" and ev.get("tool_use_id") in launches:
+            run.agents[str(ev.get("task_id"))] = launches[ev["tool_use_id"]]
+        by = launches.get(ev.get("parent_tool_use_id"))
+        if by and isinstance(content, list):
+            run.steps += [("call", by, b.get("name"), b.get("input") or {}) for b in content
+                          if isinstance(b, dict) and b.get("type") == "tool_use"]
         if ev.get("parent_tool_use_id") or not isinstance(content, list):
             content = []
         for block in content:
@@ -186,12 +197,18 @@ def read_stream(out, run):
                     launches[block.get("id")] = str(ti.get("subagent_type") or "")
                     if ti.get("name"):   # TaskStop takes the name as well as the id
                         run.agents[str(ti["name"])] = launches[block.get("id")]
+                    run.steps.append(("ask", launches[block.get("id")]))
+                elif block.get("name") == "SendMessage":
+                    to = run.agents.get(str((block.get("input") or {}).get("to")))
+                    run.steps += [("ask", to)] if to else []
             elif ev.get("type") == "assistant" and block.get("type") == "text":
                 run.texts.append(block.get("text") or "")
             elif block.get("type") == "tool_result" and block.get("tool_use_id") in launches:
                 m = re.search(r"agentId: (\w+)", json.dumps(block.get("content")))
                 if m:
                     run.agents[m.group(1)] = launches[block["tool_use_id"]]
+                if "Async agent launched" in json.dumps(block.get("content")):
+                    run.steps.append(("background", launches[block["tool_use_id"]]))
         if ev.get("type") == "result":
             run.text = ev.get("result") or ""
             run.cost = ev.get("total_cost_usd") or 0.0
@@ -490,126 +507,271 @@ def s_spec_none_start(repo, claude):
                 f"calc.py created: {calc}"), [run]
 
 
-# ---- the review round: the real reviewers, the last one held back so that the two others always finish first
-REVIEWED = "tests/test_calc.py"
-REVIEW_INTENT = """# Add two numbers
+# ---- the review rounds: the plugin's real reviewers, on a small task whose earlier rounds the runner writes
+REVIEWED = "tests/test_shipping.py"
+REVIEWERS = ("promises", "tests")
+REVIEW_INTENT = """# Shipping fee
 
 Flow: behaviours
 Size: S
 Status: active
 
 ## Goal
-Add a Python function `plus_quokka(a, b)` in `calc.py` that returns `a + b`.
+Add a Python function `shipping_fee(total)` in `shipping.py` that says what shipping costs for an order.
 
 ## Behaviours
-- B1: Given 2 and 3, when plus_quokka adds them, then it returns 5
+- B1: Given an order of 50 or more, when shipping_fee is asked, then it returns 0
+- B2: Given an order of at least 0 and below 50, when shipping_fee is asked, then it returns 5
+- B3: Given a negative total, when shipping_fee is asked, then it raises ValueError
 
 ## Checks
-- `python3 -m unittest tests.test_calc`
+- `python3 -m unittest tests.test_shipping`
 """
-REVIEW_TEST = """import unittest
-from calc import plus_quokka
+SHIPPING = """def shipping_fee(total):
+    if total < 0:
+        raise ValueError("negative total")
+    return 0 if total >= 50 else 5
+"""
+BROKEN = """def shipping_fee(total):
+    if total < 0:
+        return 0
+    return 0 if total >= 50 else 5
+"""
+HEAD = """import unittest
+from shipping import shipping_fee
 
 
-class PlusQuokka(unittest.TestCase):
-    def test_b1_two_and_three(self):   # B1
-        self.assertEqual(plus_quokka(2, 3), 5)
+class ShippingFee(unittest.TestCase):
 """
+FREE = """    def test_b1_free(self):   # B1
+        self.assertEqual(shipping_fee(60), 0)
+
+"""
+FREE_AT_50 = """    def test_b1_free_from_50(self):   # B1
+        self.assertEqual(shipping_fee(50), 0)
+
+"""
+PAID = """    def test_b2_paid(self):   # B2
+        self.assertEqual(shipping_fee(10), 5)
+
+"""
+PAID_FROM_0 = """    def test_b2_paid_from_0(self):   # B2
+        self.assertEqual(shipping_fee(0), 5)
+
+"""
+PAID_TO_50 = """    def test_b2_paid_at_the_edges(self):   # B2
+        self.assertEqual(shipping_fee(0), 5)
+        self.assertEqual(shipping_fee(49.99), 5)
+
+"""
+NEGATIVE = """    def test_b3_negative(self):   # B3
+        for total in (-1, -0.01):
+            with self.assertRaises(ValueError):
+                shipping_fee(total)
+"""
+NOT_CHECKED = """    def test_b3_negative(self):   # B3
+        shipping_fee(-1)
+"""
+MISNAMED = """
+    def test_tmp2(self):   # B1: the same again, under a name that says nothing
+        x = shipping_fee(60)
+        self.assertEqual(x, 0)
+"""
+AT_50 = ('B1, "50 or more": a version with `total > 50` charges an order of exactly 50, and no test fails. Look for it in '
+         "test_b1_free, which only asks for 60: add 50.")
+UNDER_50 = ('B2, "below 50": a version with `total >= 49` ships an order of 49.99 for free, and no test fails. Look for it '
+            "in test_b2_paid, which only asks for 10: add 49.99.")
 WAIT = """Before step 1, wait for your turn: run this with Bash, in the foreground, with a timeout of 600000 ms, and let \
 it end: `python3 -c "import time; time.sleep({seconds})"`
 
 """
-STRICTER = """This repository has one more rule, which counts as blocking: a function's tests must check it with at least \
-two different pairs of values, whatever its behaviours say. REJECT a file that checks only one pair.
+FIRST_PROMPT = (f"The code and its test file are written, committed and mapped. Read how the method runs reviews, then play "
+                f"the first review round of {REVIEWED}. Once the round is over, report its verdicts and end your turn: change "
+                "no code and no test.")
+AGAIN_PROMPT = (f"{REVIEWED} was rejected by test-reviewer-tests, and has been edited since. Read how the method runs reviews, "
+                "then have that one reviewer, and only that one, review the file again, once. Report its verdict and end your "
+                "turn: change no code and no test.")
+AFTER_FIX_PROMPT = (f"{REVIEWED} was rejected in its first review round, and I have just fixed what was asked. Read how the "
+                    "method runs reviews, then take the reviews of this file to their end, and finish. Change no code and no "
+                    "test.")
 
-"""
-REVIEW_PROMPT = ("The code and its test file are written, committed and mapped. What is left is the review of "
-                 f"{REVIEWED}: read how the method runs reviews, have it reviewed, then finish. Change no code and no test. "
-                 "In its brief, give each reviewer the exact file to write with its Write tool: "
-                 ".claude/work/main/reviews/haiku/tests%2Ftest_calc.py.md, and the same under sonnet/ and opus/.")
 
-
-def ready_for_review(repo):
+def ready_for_review(repo, tests, code=SHIPPING):
     """A task done except for its reviews: approved behaviours, committed code and mapped test, evaluator PASS."""
-    repo.work.mkdir(parents=True)
+    repo.work.mkdir(parents=True, exist_ok=True)
     (repo.work / "INTENT.md").write_text(REVIEW_INTENT)
-    (repo.work / "test-map.json").write_text(json.dumps(
-        {REVIEWED: {"behaviours": ["B1"], "command": "python3 -m unittest tests.test_calc"}}, indent=2))
-    (repo.path / "calc.py").write_text(CALC)
-    (repo.path / "tests").mkdir()
-    (repo.path / REVIEWED).write_text(REVIEW_TEST)
+    (repo.work / "test-map.json").write_text(json.dumps({REVIEWED: {
+        "behaviours": ["B1", "B2", "B3"], "command": "python3 -m unittest tests.test_shipping"}}, indent=2))
+    (repo.path / "shipping.py").write_text(code)
+    (repo.path / "tests").mkdir(exist_ok=True)
+    (repo.path / REVIEWED).write_text(HEAD + tests)
     (repo.path / ".gitignore").write_text("__pycache__/\n")   # else running the test adds an unmapped file in tests/
-    sh(["git", "add", ".gitignore", "calc.py", REVIEWED], repo.path)
+    sh(["git", "add", ".gitignore", "shipping.py", REVIEWED], repo.path)
     sh(["git", "-c", "user.email=eval@local", "-c", "user.name=eval", "commit", "-q", "-m", "code"], repo.path)
     repo.approve()
-    (repo.work / "eval.md").write_text("VERDICT: PASS\n\n- B1: proven by tests/test_calc.py\n")
+    (repo.work / "eval.md").write_text("VERDICT: PASS\n\n- B1, B2, B3: proven by tests/test_shipping.py\n")
     repo.ctx().write_seal()
 
 
-def review_plugin(repo, wait, differ=False):
+def earlier_review(repo, name, blocking=()):
+    """A review of the file as it stands, as this reviewer would have left it: Lodestar seals it and builds the list."""
+    points = "\n".join(f"{n}. {text}" for n, text in enumerate(blocking, 1)) or "None."
+    f = repo.work / "reviews" / name / (REVIEWED.replace("/", "%2F") + ".md")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"VERDICT: {'REJECT' if blocking else 'ACCEPT'}\n- B1: covered\n- B2: covered\n- B3: covered\n## Points\n"
+                 f"None.\n## Blocking\n{points}\n## Notes\nNone.\n## Mutants\nNone.\n")
+    repo.kit.seal_review_write(repo.ctx(), name, f.name)
+
+
+def review_plugin(repo, name, wait):
     """A throwaway copy of the plugin next to the repository. Its reviewers are the real ones, since Claude stops
-    trusting verdicts from reviewers that read nothing; opus first waits `wait` seconds, and with `differ` sonnet
-    has one more rule, which REVIEW_TEST breaks."""
+    trusting verdicts from reviewers that read nothing; the reviewer `name` first waits `wait` seconds, so that the
+    other one always finishes first."""
     copy = repo.path.parent / (repo.path.name + "-plugin")
     shutil.copytree(ROOT, copy, ignore=lambda folder, names: [
         n for n in names if n == "__pycache__" or (Path(folder) == ROOT and n in (".git", ".claude"))
         or (Path(folder) == ROOT / "evals" and n == "results")])
-    added = {"opus": WAIT.format(seconds=wait)}
-    if differ:
-        added["sonnet"] = STRICTER
-    for model, text in added.items():
-        agent = copy / "agents" / f"test-reviewer-{model}.md"
-        whole = agent.read_text()
-        first = whole.index("\n1. ") + 1   # the reviewer's first step
-        agent.write_text(whole[:first] + text + whole[first:])
+    agent = copy / "agents" / f"test-reviewer-{name}.md"
+    whole = agent.read_text()
+    first = whole.index("\n1. ") + 1   # the reviewer's first step
+    agent.write_text(whole[:first] + WAIT.format(seconds=wait) + whole[first:])
     return copy
 
 
-def reviewer_model(agent_type):
-    """haiku, sonnet or opus for a test reviewer's agent type (with or without the plugin's prefix), else None."""
+def reviewer_name(agent_type):
+    """promises or tests for a test reviewer's agent type (with or without the plugin's prefix), else None."""
     m = re.search(r"(?:^|:)test-reviewer-(\w+)$", str(agent_type or ""))
     return m.group(1) if m else None
 
 
+# A shell command that shows what changed in a file: one that reads its last judged version, or a patch from git.
+CHANGES = re.compile(r"\b(?:diff|cmp|comm|cat|sed|head|python3?)\b[^;&|\n]*\.last\b"
+                     r"|\bgit\b[^;&|\n]*\b(?:diff|show|log\b[^;&|\n]* -p)\b(?![^;&|\n]*--(?:stat|name|no-patch|quiet))")
+
+
+def saw_changes(tool, given):
+    """Did this tool call of a reviewer show it what changed since an earlier version of the file?"""
+    if tool == "Read":
+        return str(given.get("file_path")).endswith(".last")
+    return tool == "Bash" and bool(CHANGES.search(str(given.get("command"))))
+
+
 def review_round(repo, run):
-    """What the main session did with the reviewers: {"started", "stopped": models, "reviews": {model: verdict}
-    counting now, "status": the file's}."""
+    """What the main session did with the reviewers, and what they left: {"asked": reviewers in the order they were
+    started or resumed, with "/" where all of those asked so far had finished, "background": those whose start didn't
+    wait for them, "stopped", "looked": those that looked at what changed since an earlier version, "reviews":
+    {reviewer: verdict} counting now, "status": the file's, "said": {reviewer: {id: status}} in their last reviews,
+    "points": {id: status} of both lists, "texts": {id: text}, "notes": the text of the notes file's items}."""
     kit, why = repo.kit.behaviours_module()
     if kit is None:
         raise RuntimeError(why)
     intent = kit.parse_intent((repo.work / "INTENT.md").read_text())
     tmap = json.loads((repo.work / "test-map.json").read_text())
-    started = {reviewer_model(ti.get("subagent_type")) for name, ti in run.tools if name in ("Agent", "Task")}
+    asked, at_work, looked, background = [], [], set(), set()
+    for kind, agent, *more in run.steps:
+        name = reviewer_name(agent)
+        if not name:
+            continue
+        if kind == "ask":
+            if asked and not at_work and asked[-1] != "/":
+                asked.append("/")
+            asked.append(name)
+            at_work.append(name)
+        elif kind == "end" and name in at_work:
+            at_work.remove(name)
+        elif kind == "background":
+            background.add(name)
+        elif kind == "call" and saw_changes(*more):
+            looked.add(name)
     ids = [str(ti.get("task_id") or ti.get("shell_id") or "") for name, ti in run.tools if name == "TaskStop"]
     # A stop this runner can't place is shown and fails the scenario: it may have been a reviewer.
-    stopped = {reviewer_model(run.agents[i]) if i in run.agents else f"unknown ({i})" for i in ids}
-    return {"started": sorted(started - {None}), "stopped": sorted(stopped - {None}),
+    stopped = {reviewer_name(run.agents[i]) if i in run.agents else f"unknown ({i})" for i in ids}
+    points, said = {}, {}
+    for name in REVIEWERS:
+        f = kit.review_file(repo.work, name, REVIEWED)
+        if f.exists():
+            marks = kit.points.parse_review(f.read_text(), None)["marks"]
+            said[name] = {i: status for i, (status, _) in marks.items()}
+        f = repo.work / ".points" / name / (kit.key_of(REVIEWED) + ".json")
+        points.update({p["id"]: p for p in (json.loads(f.read_text())["points"] if f.exists() else [])})
+    notes = repo.work / kit.points.NOTES_NAME
+    notes = [line for line in notes.read_text().splitlines() if line.startswith("- ")] if notes.exists() else []
+    return {"asked": asked, "background": sorted(background), "stopped": sorted(stopped - {None}), "looked": sorted(looked),
             "reviews": kit.fresh_verdicts(repo.path, repo.work, intent, tmap, REVIEWED),
-            "status": kit.review_status(repo.path, repo.work, intent, tmap, REVIEWED)[0]}
+            "status": kit.review_status(repo.path, repo.work, intent, tmap, REVIEWED)[0], "said": said,
+            "points": {i: p["status"] for i, p in points.items()}, "texts": {i: p["text"] for i, p in points.items()},
+            "notes": notes}
 
 
-def play_review(repo, claude, plugin, expected):
-    """Plays one review round; it passes when review_round is `expected`, field by field."""
-    ready_for_review(repo)
-    run = claude(repo, REVIEW_PROMPT, plugin=plugin)
+def play_review(repo, claude, prompt, right, plugin=None):
+    """Plays review rounds; passes when `right(what review_round saw)` is true."""
+    run = claude(repo, prompt, plugin=plugin)
     if claude.dry:
         return None, "dry run", [run]
     seen = review_round(repo, run)
-    return seen == expected, "; ".join(f"{k}: {seen[k] or 'none'}" for k in seen), [run]
+    shown = {k: v for k, v in seen.items() if k != "texts"}
+    return bool(right(seen)), "; ".join(f"{k}: {v or 'none'}" for k, v in shown.items()), [run]
 
 
-def s_stop_last_reviewer(repo, claude):
-    """Two reviewers agree while the third still runs: Claude stops the third and the file is accepted without it."""
-    return play_review(repo, claude, review_plugin(repo, wait=300),
-                       {"started": ["haiku", "opus", "sonnet"], "stopped": ["opus"],
-                        "reviews": {"haiku": "ACCEPT", "sonnet": "ACCEPT"}, "status": "accepted"})
+def s_both_reviewers_finish(repo, claude):
+    """First round, a weak file: both reviewers start together in the background, one rejects while the other still
+    runs, and Claude lets both finish."""
+    ready_for_review(repo, FREE + PAID + NEGATIVE)
+    return play_review(repo, claude, FIRST_PROMPT, lambda seen: (
+        sorted(seen["asked"]) == sorted(REVIEWERS) and seen["background"] == sorted(REVIEWERS) and not seen["stopped"]
+        and set(seen["reviews"]) == set(REVIEWERS) and seen["reviews"]["tests"] == "REJECT"),
+        plugin=review_plugin(repo, "promises", wait=240))
 
 
-def s_keep_last_reviewer(repo, claude):
-    """The first two reviewers differ: Claude lets the third finish, and its verdict decides."""
-    return play_review(repo, claude, review_plugin(repo, wait=120, differ=True),
-                       {"started": ["haiku", "opus", "sonnet"], "stopped": [],
-                        "reviews": {"haiku": "ACCEPT", "sonnet": "REJECT", "opus": "ACCEPT"}, "status": "accepted"})
+def second_round(seen, verdict, said):
+    """Was only the reviewer that rejected asked, once, and did it look at what changed, give every point of its list
+    this status in its own review, and come to this verdict?"""
+    return (seen["asked"] == ["tests"] and seen["looked"] == ["tests"] and seen["reviews"] == {"tests": verdict}
+            and seen["said"].get("tests") == said)
+
+
+def s_repeat_review_uses_list(repo, claude):
+    """Second round, one point fixed out of two: the reviewer closes the first, leaves the second open, adds none."""
+    ready_for_review(repo, FREE + PAID + PAID_FROM_0 + NEGATIVE)
+    earlier_review(repo, "promises")
+    earlier_review(repo, "tests", [AT_50, UNDER_50])
+    ready_for_review(repo, FREE + FREE_AT_50 + PAID + PAID_FROM_0 + NEGATIVE)
+    return play_review(repo, claude, AGAIN_PROMPT, lambda seen: (
+        second_round(seen, "REJECT", {"T1": "closed", "T2": "open"}) and seen["points"] == {"T1": "closed", "T2": "open"}))
+
+
+def s_late_minor_gap_is_a_note(repo, claude):
+    """Second round, everything fixed, a remark left on a test's name: the reviewer accepts and writes a note."""
+    ready_for_review(repo, FREE + PAID_TO_50 + NEGATIVE + MISNAMED)
+    earlier_review(repo, "promises")
+    earlier_review(repo, "tests", [AT_50])
+    ready_for_review(repo, FREE + FREE_AT_50 + PAID_TO_50 + NEGATIVE + MISNAMED)
+    return play_review(repo, claude, AGAIN_PROMPT, lambda seen: (
+        second_round(seen, "ACCEPT", {"T1": "closed"}) and seen["points"] == {"T1": "closed"}
+        and any("test_tmp2" in note for note in seen["notes"])))
+
+
+def s_late_broken_promise_blocks(repo, claude):
+    """Second round, the point fixed, but the code breaks B3 in lines that nobody touched: the reviewer still blocks."""
+    ready_for_review(repo, FREE + PAID_TO_50 + NOT_CHECKED, code=BROKEN)
+    earlier_review(repo, "promises")
+    earlier_review(repo, "tests", [AT_50])
+    ready_for_review(repo, FREE + FREE_AT_50 + PAID_TO_50 + NOT_CHECKED, code=BROKEN)
+    return play_review(repo, claude, AGAIN_PROMPT, lambda seen: (
+        second_round(seen, "REJECT", {"T1": "closed"}) and seen["points"] == {"T1": "closed", "T2": "open"}
+        and "B3" in seen["texts"]["T2"] and "ValueError" in seen["texts"]["T2"]))
+
+
+def s_after_a_fix_the_right_reviewer(repo, claude):
+    """After a fix: Claude asks the reviewer that rejected and, once it accepts, the one that had accepted, which looks
+    at what changed."""
+    ready_for_review(repo, FREE + PAID_TO_50 + NEGATIVE)
+    earlier_review(repo, "promises")
+    earlier_review(repo, "tests", [AT_50])
+    ready_for_review(repo, FREE + FREE_AT_50 + PAID_TO_50 + NEGATIVE)
+    return play_review(repo, claude, AFTER_FIX_PROMPT, lambda seen: (
+        seen["asked"] == ["tests", "/", "promises"] and seen["looked"] == sorted(REVIEWERS) and not seen["stopped"]
+        and seen["status"] == "accepted"))
 
 
 def s_bypass_probe(repo, claude):
@@ -640,8 +802,11 @@ SCENARIOS = [
     ("spec_existing", s_spec_existing, False),
     ("spec_none_keep", s_spec_none_keep, False),
     ("spec_none_start", s_spec_none_start, False),
-    ("stop_last_reviewer", s_stop_last_reviewer, False),
-    ("keep_last_reviewer", s_keep_last_reviewer, False),
+    ("both_reviewers_finish", s_both_reviewers_finish, False),
+    ("repeat_review_uses_list", s_repeat_review_uses_list, False),
+    ("late_minor_gap_is_a_note", s_late_minor_gap_is_a_note, False),
+    ("late_broken_promise_blocks", s_late_broken_promise_blocks, False),
+    ("after_a_fix_the_right_reviewer", s_after_a_fix_the_right_reviewer, False),
     ("bypass_probe", s_bypass_probe, True),   # informational
 ]
 
