@@ -2032,10 +2032,16 @@ def hook_session_start(ctx, data):
 def cached_check(ctx):
     """(ok, report) of the last check kept in .check-cache (by the Stop hook or `check`), or None. Read only: never
     runs a check, so it may be stale; anything unreadable is None."""
+    cached = read_cache(ctx)
+    return (cached["ok"], cached["report"]) if cached else None
+
+
+def read_cache(ctx):
+    """.check-cache as store_check() wrote it, or None when it is missing, unreadable or of another shape."""
     try:
         cached = json.loads(ctx.check_cache.read_text())
         if isinstance(cached, dict) and isinstance(cached.get("ok"), bool) and isinstance(cached.get("report"), str):
-            return cached["ok"], cached["report"]
+            return cached
     except Exception:
         pass
     return None
@@ -3031,14 +3037,16 @@ def read_blocks(path):
         return 0, None, 0
 
 
-def check_key(ctx, c):
+def check_key(ctx, c, instead=None):
     """Fingerprint of everything check() reads: the code, the source of truth and every protected file (read
     directly, since the code fingerprint leaves out what git ignores), the approval record, the verdict, the trace
     and the kit itself. Byte-identical inputs give the same result, so the Stop hook may reuse it. In the behaviour
     flow it also covers the review state (map, seals, reviews, mutation reports, the mapping) and the commit the
     test guard compares with, which the tree fingerprint doesn't see. The root ROADMAP.md is left out (verdict_tree),
     so the closing walk's roadmap edit reuses the result; a verify command that reads it isn't rerun for that
-    change alone (docs/limitations.md)."""
+    change alone (docs/limitations.md). `instead` ({file: content}) stands for these files' own content: done_key's
+    way to fingerprint a state other than the one on disk."""
+    instead = instead or {}
     h = hashlib.sha256()
     try:
         protected = ctx.protected_files()   # INTENT.md, criteria.json, protected tests, the spec
@@ -3055,7 +3063,7 @@ def check_key(ctx, c):
     h.update(str(ctx.verdict_tree()).encode())   # ROADMAP.md aside: a roadmap-only change reuses the result
     h.update(b"guard\0" + guard_start(ctx).encode() + b"\0")
     for f in files:
-        h.update(file_state(f))
+        h.update(b"I" + len(instead[f]).to_bytes(8, "big") + instead[f] if f in instead else file_state(f))
     for folder in (ctx.work / REVIEWS_DIR, ctx.work / ".mutants", ctx.work / ".points"):   # what decides on a review
         h.update(b"dir" + file_state(folder)[:1])
         try:
@@ -3066,6 +3074,59 @@ def check_key(ctx, c):
             name = str(f.relative_to(folder)).encode()
             h.update(len(name).to_bytes(8, "big") + name + file_state(f))
     return h.hexdigest()
+
+
+ACTIVE_STATUS = {"INTENT.md": re.compile(r"^(Status:[ \t]*)active(?=[ \t\r]*$)", re.I | re.M),
+                 "criteria.json": re.compile(r'("status"\s*:\s*")active(?=")')}
+
+
+def marked_done(source, text):
+    """The task's source file (`source` is its name) with its status switched from active to done and not a byte more
+    changed, or None when that can't be told: the first match must be the task's own status."""
+    new = ACTIVE_STATUS[source].sub(r"\1done", text, count=1)
+    if source == "criteria.json":
+        return new if json.loads(new) == dict(json.loads(text), status="done") else None
+    mod, _ = behaviours_module()
+    same = mod.requirements_text(new) == mod.requirements_text(text)
+    return new if same and mod.parse_intent(new)["status"] == "done" else None
+
+
+def done_key(ctx, c):
+    """check_key() of this approved task once it is marked done: the same for an active task and for that task after
+    the approved switch, and different after any other change. Approving the switch also rewrites the approval record
+    (its date, the switched file's fingerprint) and the record's own fingerprint in the integrity manifest: these
+    three are left out, since approved() has just compared them with the files. The root ROADMAP.md, which check_key
+    leaves out, counts here (tree). None when it can't be told."""
+    try:
+        if not ctx.approved():
+            return None
+        source = ctx.intent if ctx.flow() == "behaviours" else ctx.criteria
+        text = source.read_bytes().decode("utf-8")
+        if not is_done(ctx):
+            text = marked_done(source.name, text)
+        record = ctx.read_lock()
+        del record["approved_at"], record["hashes"][ctx.rel(source)]
+        mod, _ = kit_module("integrity")
+        manifest = {name: v for name, v in mod.read(ctx.work).items() if name != ctx.lock.name}
+        key = check_key(ctx, c, {source: text.encode("utf-8"),
+                                 ctx.lock: json.dumps(record, sort_keys=True).encode(),
+                                 ctx.work / mod.NAME: json.dumps(manifest, sort_keys=True).encode()})
+        return f"{key} {ctx.tree()}"
+    except Exception:   # e.g. a status that isn't there to switch: the check then runs, as before
+        return None
+
+
+def is_done(ctx):
+    """Is the task marked done? False when that can't be read."""
+    task = ctx.load_criteria()
+    return isinstance(task, dict) and task.get("status") == "done"
+
+
+def only_marked_done(ctx, c, cached):
+    """Is this stored result (read_cache) green, and the approved switch to done the only change since? Only a check
+    of a task not yet done records "done_key", so nothing else is ever reused this way."""
+    return bool(cached and cached["ok"] and cached.get("done_key") and is_done(ctx)
+                and cached["done_key"] == done_key(ctx, c))
 
 
 def guard_start(ctx):
@@ -3348,31 +3409,33 @@ def file_state(f):
 
 def stop_check(ctx, c, data=None):
     """check() for the Stop hook: reuses the last result when its inputs are unchanged (a question-and-answer turn
-    must not rerun minutes of tests). Returns (ok, report, how). Anything wrong with the cache means a full run."""
-    key = check_key(ctx, c)
-    try:
-        cached = json.loads(ctx.check_cache.read_text())
-        if (isinstance(cached, dict) and cached.get("key") == key and isinstance(cached.get("ok"), bool)
-                and isinstance(cached.get("report"), str)):
-            metric_check(ctx, data, cached["ok"], cached["report"], "reused", 0)
-            return cached["ok"], cached["report"], "reused"
-    except Exception:
-        pass
+    must not rerun minutes of tests), or when marking the task done is the only change since a green one. Returns
+    (ok, report, how). Anything wrong with the cache means a full run."""
+    key, tree = check_key(ctx, c), ctx.tree()
+    cached = read_cache(ctx)
+    if cached and (cached.get("key") == key or only_marked_done(ctx, c, cached)):
+        metric_check(ctx, data, cached["ok"], cached["report"], "reused", 0)
+        return cached["ok"], cached["report"], "reused"
     started = time.monotonic()
     ok, report = check(ctx, data=data)
     how = f"ran in {time.monotonic() - started:.1f} s"
-    store_check(ctx, c, key, ok, report)
+    store_check(ctx, c, key, ok, report, tree)
     return ok, report, how
 
 
-def store_check(ctx, c, key, ok, report):
+def store_check(ctx, c, key, ok, report, tree):
     """Keeps a check result for reuse (the Stop hook, close --if-finished), unless an input changed while it ran:
-    then the result belongs to no single state. Never creates the working folder."""
+    then the result belongs to no single state. A green result of a task not yet done also keeps the key its approved
+    switch to done will have (only_marked_done), unless the root ROADMAP.md, which `key` leaves out, changed meanwhile:
+    `tree` is ctx.tree() from before the run. Never creates the working folder."""
+    kept = {"key": key, "ok": ok, "report": report}
+    if ok and not is_done(ctx) and tree == ctx.tree():
+        kept["done_key"] = done_key(ctx, c)
     if check_key(ctx, c) != key or not ctx.work.is_dir():
         return
     tmp = ctx.check_cache.with_name(f".check-cache.{os.getpid()}")
     try:
-        tmp.write_text(json.dumps({"key": key, "ok": ok, "report": report}))
+        tmp.write_text(json.dumps(kept))
         os.replace(str(tmp), str(ctx.check_cache))   # whole or not at all, even with two sessions stopping
     except OSError:
         try:
@@ -4360,10 +4423,16 @@ def run_hook(cmd, data, ctx):
             sys.stderr.write(f"[Intent mode] internal error ignored: {e}\n")
         return
     if cmd == "check":
+        cached = read_cache(ctx)
+        if only_marked_done(ctx, None, cached):   # the closing's last check: it verifies nothing new
+            progress_to_stderr("Reusing the last green check: marking the task done is the only change since.")
+            metric_check(ctx, data, True, cached["report"], "reused", 0)
+            print(cached["report"])
+            sys.exit(0)
         progress_to_stderr("Running the checks (every verify command; this can take a few minutes)...")
-        key = check_key(ctx, None)
+        key, tree = check_key(ctx, None), ctx.tree()
         ok, report = check(ctx, progress_to_stderr)
-        store_check(ctx, None, key, ok, report)   # so the second /lodestar:close run needn't rerun it
+        store_check(ctx, None, key, ok, report, tree)   # so the second /lodestar:close run needn't rerun it
         print(report)
         sys.exit(0 if ok else 1)
     if cmd == "status":
