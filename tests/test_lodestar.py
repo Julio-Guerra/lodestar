@@ -81,6 +81,34 @@ class TestSideSessions(unittest.TestCase):
 
 
 class TestNeedsHuman(unittest.TestCase):
+    """B2 of the task that keeps a question until the human has answered it; tests.test_open_question has the rest."""
+
+    def test_only_an_answer_from_the_human_lets_a_change_clear_it(self):
+        def dialog(result=None, **fields):
+            return "post-tool", {"tool_name": "AskUserQuestion", "tool_input": {}, "tool_response": result or fields}
+        yes = {"answers": {"Which license?": "MIT"}}
+        for (sub, event), cleared in [(dialog(**yes), True), (dialog(response="MIT"), True),
+                                      (dialog(afkTimeoutMs=60000, **yes), False), (dialog(answers={}), False),
+                                      (dialog("User rejected tool use"), False),
+                                      (dialog(answers={"Which license?": " "}, response=" "), False),
+                                      (("prompt", {"prompt": "<task-notification>x</task-notification>"}), False),
+                                      (("prompt", {"prompt": '<agent-message from="a1">x</agent-message>'}), False)]:
+            r = started()
+            (r.work / "needs-human").write_text("A: which license?\n")
+            r.hook("post-tool", dict(r.edit(".claude/work/main/needs-human", "Write"), **A))
+            r.hook(sub, dict(event, **A))
+            change_code(r, A)
+            self.assertEqual((r.work / "needs-human").exists(), not cleared, event)
+
+    def test_a_question_by_hand_waits_for_the_human_then_goes(self):
+        r = started()
+        (r.work / "needs-human").write_text("Wait for me.\n")
+        change_code(r, A)
+        self.assertTrue((r.work / "needs-human").exists())
+        r.hook("prompt", dict({"prompt": "go on"}, **A))
+        change_code(r, A)
+        self.assertFalse((r.work / "needs-human").exists())
+
     def test_a_question_and_answer_turn_is_not_blocked(self):
         r = started()
         (r.work / "needs-human").write_text("Which license?\n")
@@ -111,6 +139,10 @@ class TestNeedsHuman(unittest.TestCase):
         self.assertEqual(r.hook("stop", A).returncode, 2)     # A is still held
         change_code(r, A)                                     # A's change doesn't answer B's question
         self.assertTrue((r.work / "needs-human").exists())
+        r.hook("prompt", dict({"prompt": "go on"}, **A))      # nor does a message to A
+        change_code(r, A)
+        self.assertTrue((r.work / "needs-human").exists())
+        r.hook("prompt", dict({"prompt": "Apache-2.0"}, **B))
         change_code(r, B)
         self.assertFalse((r.work / "needs-human").exists())
 
@@ -131,6 +163,7 @@ class TestNeedsHuman(unittest.TestCase):
         env = {"INTENT_MAX_BLOCKS": "1"}
         self.assertEqual([r.hook("stop", B, env).returncode for _ in range(2)], [2, 0])   # B hits its cap
         self.assertEqual(r.hook("stop", C, env).returncode, 2)          # C is still held
+        r.hook("prompt", dict({"prompt": "Apache-2.0"}, **A))
         change_code(r, A)                                                # A's answer keeps B's hand-back
         self.assertIn("Stopped after", (r.work / "needs-human").read_text())
         self.assertEqual(r.hook("stop", B, env).returncode, 0)
@@ -182,9 +215,16 @@ class TestNeedsHuman(unittest.TestCase):
         r.hook("post-tool", dict(r.edit(".claude/work/main/needs-human", "Edit"), **B))
         self.assertEqual(r.hook("stop", A).returncode, 0)
         self.assertEqual(r.hook("stop", B).returncode, 0)
+        r.hook("prompt", dict({"prompt": "Apache-2.0"}, **A))
         change_code(r, A)                                                 # A's answer: B's question stays
+        self.assertIn("B: which name?", (r.work / "needs-human").read_text())
         self.assertEqual(r.hook("stop", A).returncode, 2)
         self.assertEqual(r.hook("stop", B).returncode, 0)
+        change_code(r, B)                                                 # the human has not answered B yet
+        self.assertIn("B: which name?", (r.work / "needs-human").read_text())
+        r.hook("prompt", dict({"prompt": "Lodestar"}, **B))
+        change_code(r, B)                                                 # both are answered now
+        self.assertFalse((r.work / "needs-human").exists())
 
     def test_the_human_message_resets_the_sessions_restart_count(self):
         r = started()

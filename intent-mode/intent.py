@@ -2247,9 +2247,9 @@ def clean_stale_folders(ctx):
     return notes
 
 
-# Prompts Claude Code injects by itself (background task done, other sessions, CI):
+# Prompts Claude Code injects by itself (background task done, a subagent's report, other sessions, CI):
 # they are not the human answering, so they must not reset the Stop gate.
-AUTOMATED_PROMPT = re.compile(r"\s*<(task-notification|side-sessions-event|ci-monitor-event)\b")
+AUTOMATED_PROMPT = re.compile(r"\s*<(task-notification|side-sessions-event|ci-monitor-event|agent-message)\b")
 
 
 def hook_prompt(ctx, data):
@@ -2265,6 +2265,7 @@ def hook_prompt(ctx, data):
         own.write_text("{}")
     # ...but needs-human stays until the session acts on the answer (its next change, see note_change):
     # a question-and-answer turn must not be blocked by Stop.
+    note_answer(ctx, data)
     first = f"first update {intent_files(ctx)} (the human will approve) before coding. "
     if reviewed_in_doc(ctx):
         files = intent_files(ctx)
@@ -2792,8 +2793,9 @@ def holds(ctx, data):
 
 
 def note_change(ctx, data, why):
-    """This session changed code or the source of truth: from now on Stop holds it, and a pending
-    needs-human question counts as answered (the session acted on it)."""
+    """This session changed code or the source of truth: from now on Stop holds it. Its needs-human question is
+    settled if the human has answered it. If not, the question stays, but the session went on without the answer:
+    the question no longer lets it stop (see asked_by)."""
     own = session_file(ctx, data)
     if own and not own.exists() and ctx.work.is_dir():   # no task folder, no task: never create one here
         ctx.sessions.mkdir(exist_ok=True)
@@ -2802,17 +2804,35 @@ def note_change(ctx, data, why):
     sync_askers(ctx)
     if not question_pending(ctx):
         return
-    askers = read_askers(ctx)
-    key = session_key(data)
-    if askers is None or key is None or "*" in askers:   # unknown asker: any change counts, as before
+    askers, answered, went_on = read_questions(ctx)
+    askers = {"*"} if askers is None else askers
+    settled = own_questions(askers, data) & answered
+    if settled and settled == askers:
         clear_question(ctx)
-    elif key in askers:
-        askers.discard(key)
-        if askers:   # another session's question is still waiting: only this one is answered
-            write_askers(ctx, askers)
-            ctx.log(f"session {key[:8]}'s question answered; others still pending")
-        else:
-            clear_question(ctx)
+        return
+    write_askers(ctx, askers - settled, answered, went_on | {session_key(data) or "*"})
+    ctx.log("a question was answered; others still pending" if settled
+            else "needs-human kept: no answer yet, and this session went on")
+
+
+def note_answer(ctx, data):
+    """The human spoke in this session: its question is answered, and so is one whose asker is unknown."""
+    sync_askers(ctx)
+    if not question_pending(ctx):
+        return
+    askers, answered, went_on = read_questions(ctx)
+    askers = {"*"} if askers is None else askers
+    write_askers(ctx, askers, answered | own_questions(askers, data), went_on)
+
+
+def dialog_answered(response):
+    """Did the human answer this AskUserQuestion dialog (an option, or a typed response)? Claude Code sets afkTimeoutMs
+    only when the dialog closed by itself. An unknown format is no answer: the question then stays."""
+    if not isinstance(response, dict) or response.get("afkTimeoutMs") is not None:
+        return False
+    answers, typed = response.get("answers"), response.get("response")
+    return (isinstance(answers, dict) and any(str(a).strip() for a in answers.values())
+            or isinstance(typed, str) and bool(typed.strip()))
 
 
 def question_hash(ctx):
@@ -2826,16 +2846,29 @@ def read_askers(ctx):
     """The sessions whose question is in needs-human, or None when unknown (written by hand, through the
     shell, or before this was tracked). "*" stands for a question nobody can be told apart for: anything
     written there since the kit last recorded it (by the human, or through the shell) counts as "*"."""
+    return read_questions(ctx)[0]
+
+
+def read_questions(ctx, own_write=False):
+    """(askers, answered, went_on): read_askers, those of them the human has answered since they last wrote, and the
+    sessions that changed something with the question still open. A text the kit hasn't recorded is a new question: no
+    answer to it yet, and no session went on without one, unless it's a session's `own_write`, being recorded."""
     if not question_pending(ctx):
-        return None
+        return None, set(), set()
     try:
         rec = json.loads(ctx.askers.read_text())
-        askers = set(rec["askers"])
+        askers, answered, went_on = set(rec["askers"]), set(rec.get("answered", [])), set(rec.get("went_on", []))
     except Exception:
-        return None
-    if rec.get("hash") != question_hash(ctx):
-        askers.add("*")
-    return askers
+        return None, set(), set()
+    if rec.get("hash") != question_hash(ctx) and not own_write:
+        return askers | {"*"}, answered - {"*"}, set()
+    return askers, answered, went_on
+
+
+def own_questions(askers, data):
+    """Those of `askers` this session answers for: itself and the unknown one, or all when it can't be told apart."""
+    key = session_key(data)
+    return askers if key is None else askers & {key, "*"}
 
 
 def folder_aside(ctx, path):
@@ -2862,21 +2895,24 @@ def sync_askers(ctx):
     if not question_pending(ctx):
         ctx.askers.unlink(missing_ok=True)
         return
-    askers = read_askers(ctx)
+    askers, answered, went_on = read_questions(ctx)
     if askers is not None:
-        ctx.askers.write_text(json.dumps({"askers": sorted(askers), "hash": question_hash(ctx)}))
+        write_askers(ctx, askers, answered, went_on)
 
 
-def write_askers(ctx, askers):
-    ctx.askers.write_text(json.dumps({"askers": sorted(askers), "hash": question_hash(ctx)}))
+def write_askers(ctx, askers, answered, went_on):
+    ctx.askers.write_text(json.dumps({"askers": sorted(askers), "answered": sorted(answered & askers),
+                                      "went_on": sorted(went_on), "hash": question_hash(ctx)}))
 
 
 def add_asker(ctx, data, before=None):
     """Record this session as asking. `before`: the askers as they stood before its write (from pre-tool),
-    so a question written by hand just before stays "*" rather than being taken for this session's."""
-    askers = set(before if before is not None else (read_askers(ctx) or set()))
-    askers.add(session_key(data) or "*")
-    write_askers(ctx, askers)
+    so a question written by hand just before stays "*" rather than being taken for this session's.
+    What it just wrote waits for a new answer, and lets it stop again."""
+    key = {session_key(data) or "*"}
+    known, answered, went_on = read_questions(ctx, own_write=before is not None)
+    askers = set(before if before is not None else (known or set()))
+    write_askers(ctx, askers | key, answered - key, went_on - key)
 
 
 def clear_question(ctx):
@@ -2886,11 +2922,19 @@ def clear_question(ctx):
 
 
 def asked_by(ctx, data):
-    """Does the pending question hand this session back? Yes if it asked it, or if the asker is unknown."""
+    """Does the pending question hand this session back? Yes if it asked it, or if the asker is unknown, unless the
+    session has gone on working since: an old question must not let it stop for ever."""
     if not question_pending(ctx):
         return False
-    askers = read_askers(ctx)
-    return askers is None or "*" in askers or session_key(data) is None or session_key(data) in askers
+    askers, _, went_on = read_questions(ctx)
+    return (session_key(data) or "*") not in went_on and (askers is None or bool(own_questions(askers, data)))
+
+
+def tell_open_question(ctx):
+    """The session is let go as finished with a question still there: tell the human, so it isn't lost in silence."""
+    if question_pending(ctx):
+        emit_json({"systemMessage": f"[Lodestar] a question for you is still open in {ctx.rel(ctx.needs_human)}: "
+                                    "answer it, or delete the file if it no longer matters."})
 
 
 def remember_tree(ctx):
@@ -2912,6 +2956,10 @@ def hook_post_tool(ctx, data):
         after = remember_tree(ctx)
         if before and after and before != after:
             note_change(ctx, data, "shell change")
+        return
+    if data.get("tool_name") == "AskUserQuestion":   # its answer comes as a result, never through the prompt hook
+        if dialog_answered(data.get("tool_response")):
+            note_answer(ctx, data)
         return
     if data.get("tool_name") in AGENT_TOOLS:   # the subagent finished: record it, nothing else (not a change)
         ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
@@ -3612,6 +3660,7 @@ def hook_stop(ctx, data):
     if c is not None and c.get("status") == "done" and ctx.approved():
         ctx.log("stop allowed: task done")
         metric(ctx, data, "stop", outcome="allowed", reason="task done")
+        tell_open_question(ctx)
         return
     if not holds(ctx, data):   # e.g. a /btw side chat or a second terminal that only reads
         ctx.log(f"stop allowed: session {session_key(data)[:8]} changed nothing for the task")
@@ -3640,6 +3689,7 @@ def hook_stop(ctx, data):
         reset()
         ctx.log(f"stop allowed: check green ({how})")
         metric(ctx, data, "stop", outcome="allowed", reason="check green")
+        tell_open_question(ctx)
         return
     n, last_tree, total = read_blocks(counter)
     tree = ctx.tree()
