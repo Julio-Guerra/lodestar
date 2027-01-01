@@ -30,9 +30,10 @@ AGENT_SILENCE = 30 * 60   # seconds without a sign of life after which Stop no l
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 EVALUATOR = "intent-evaluator"
 MAPPER = ("example-mapper", "sonnet")   # the only writer of mapping.md, and its model
-# The test reviewers and their fixed models: test-reviewer-<model> alone writes reviews/<model>/<key>.md.
-REVIEWERS = {"test-reviewer-haiku": "haiku", "test-reviewer-sonnet": "sonnet", "test-reviewer-opus": "opus"}
-FIXED_MODELS = dict(REVIEWERS, **{MAPPER[0]: MAPPER[1]})   # agents never launched on another model
+# The two test reviewers, both on Opus, each with its own angle: test-reviewer-<name> alone writes
+# reviews/<name>/<key>.md (behaviours.REVIEWERS holds the same names).
+REVIEWERS = {"test-reviewer-promises": "promises", "test-reviewer-tests": "tests"}
+FIXED_MODELS = dict({agent: "opus" for agent in REVIEWERS}, **{MAPPER[0]: MAPPER[1]})   # agents never launched on another model
 AGENT_TOOLS = {"Agent", "Task"}   # the tool that launches a subagent (Task in older Claude Code versions)
 REVIEWS_DIR = "reviews"
 # Kit-owned state: never written by Claude, through the edit tools or the shell.
@@ -41,7 +42,7 @@ KIT_FILES = (".integrity.json", ".lock.json", ".eval-seal", ".stop-blocks", ".ho
 APPROVED_DIR = ".approved"   # the approved text of INTENT.md and criteria.json (Ctx.keep_approved)
 AGENTS_DIR = ".agents"   # what Lodestar remembers of the agents at work (agent_record)
 # Kit-only folders in the working folder: every file under them is the kit's.
-KIT_DIRS = (".mutants", APPROVED_DIR, ".sessions", AGENTS_DIR)
+KIT_DIRS = (".mutants", APPROVED_DIR, ".sessions", AGENTS_DIR, ".points")
 SOURCE_FILES = ("INTENT.md", "criteria.json", "eval.md", "mapping.md")
 # Free working-folder files: editing them is not a code change (Stop doesn't start holding the session for it).
 # test-map.json is deliberately absent: "done" depends on it, so editing it counts as a change for the task
@@ -192,6 +193,25 @@ def metrics_helper(name, *args):
         return None
 
 
+def closing_text(ctx):
+    """What the closing step shows last: how many review notes there are and where, then the insights digest."""
+    return review_notes_line(ctx) + insights_text(ctx)
+
+
+def review_notes_line(ctx):
+    """How many notes the test reviewers left, and where, or "" with none. They wait for no answer. Never raises."""
+    try:
+        mod, _ = kit_module("points")
+        n = mod.count_notes(ctx.work) if mod is not None else 0
+        where = f"{ctx.rel(ctx.work)}/{mod.NOTES_NAME}" if mod is not None else ""
+    except Exception:
+        return ""
+    if n == 0:
+        return ""
+    return (f"Review notes: {'some, unreadable' if n is None else n}, in {where} (remarks of the test reviewers that "
+            "block nothing and need no answer; deleted with the working folder).\n\n")
+
+
 def insights_text(ctx):
     """The task's insights digest (metrics.digest), or one line saying why there is none. Never raises: the
     digest is a courtesy, and close must go on whatever happens here."""
@@ -308,7 +328,8 @@ class Ctx:
         try:
             p = mod.parse_intent(text)
             return {"flow": "behaviours", "size": p["size"], "status": p["status"], "spec": p["spec"],
-                    "behaviours": p["behaviours"], "errors": p["errors"], "protected_tests": [],
+                    "behaviours": p["behaviours"], "decisions": p["decisions"], "errors": p["errors"],
+                    "protected_tests": [],
                     "criteria": [{"id": f"K{i}", "text": cmd, "verify": cmd} for i, cmd in enumerate(p["checks"], 1)]}
         except Exception as e:
             self.flow_error = f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"
@@ -597,7 +618,7 @@ class Ctx:
         That last one can't be told without integrity.py (a partly installed plugin), nor without any manifest (none
         could be written: take_over_records would have taken the record as it is). The kit's own trouble never
         turns an approval into a refusal."""
-        human = "the human must re-approve (intent.py approve)"
+        human = f"the human must re-approve (in a terminal: {approve_cmd(self)})"
         if self.lock_lost():
             return f"the approval record is missing (deleted?): {human}"
         if not self.lock.exists():
@@ -610,7 +631,7 @@ class Ctx:
         if mod.read(self.work) is None:
             return f"the approval can't be confirmed ({mod.NAME} is unreadable): {human}"
         return ("the approval record isn't the one this Lodestar last wrote (changed outside it, or by an older version "
-                f"of it): the human must re-approve ({script_cmd()} approve)")
+                f"of it): {human}")
 
     def lock_problems(self):
         flow = self.flow()
@@ -637,7 +658,7 @@ class Ctx:
         merged = self.merged_in(changed) if changed else []
         if merged:   # explains the problem, never clears it: only the human re-approves
             probs.append(f"{', '.join(merged)}: brought in by a merge since the approval (another task's approved "
-                         f"version?); if so, the human re-approves it with {script_cmd()} approve in a terminal, "
+                         f"version?); if so, the human re-approves it with `{approve_cmd(self)}` in a terminal, "
                          "and next time closes this branch's task before merging into it")
         return probs + (self.restore_hint(lock) if changed else [])
 
@@ -951,9 +972,22 @@ def replace_file(path, data):
 def script_cmd():
     p = Path(__file__).resolve()
     try:
-        return "python3 ~/" + str(p.relative_to(Path.home()))
-    except ValueError:
-        return f'python3 "{p}"'
+        rel = str(p.relative_to(Path.home()))
+        if shlex.quote(rel) == rel:   # with a space, say, the whole path is quoted instead (the shell guard reads it)
+            return "python3 ~/" + rel
+    except (ValueError, RuntimeError):   # not under the home folder, or no home folder
+        pass
+    return f'python3 "{p}"'
+
+
+def approve_cmd(ctx):
+    """The command with which the human approves this checkout's intent, from any folder: `approve` acts on the
+    checkout the terminal is in, and each worktree has its own intent."""
+    try:
+        folder = "~/" + shlex.quote(str(ctx.root.relative_to(Path.home())))
+    except (ValueError, RuntimeError):
+        folder = shlex.quote(str(ctx.root))
+    return f"cd {folder} && {script_cmd()} approve"
 
 
 # ---------------------------------------------------------------- intent quality
@@ -1228,10 +1262,22 @@ def drop_record(ctx, path):
     ctx.vouch(path.relative_to(ctx.work).as_posix())
 
 
+RUN_KEY = ""   # in what note_given keeps, the token of this start: no test file has an empty path
+
+
+def run_of(ctx, data):
+    """The token of this reviewer's last start, which tells a second save in one run from a later round (points.py), or
+    None when its start wasn't seen or can't be read back: its save then replaces no earlier one."""
+    try:
+        return (read_record(ctx, agent_record(ctx, "given", data["agent_id"])) or {}).get(RUN_KEY)
+    except Exception:
+        return None
+
+
 def note_given(ctx, data):
     """A test reviewer starts, or is resumed: keeps what it is given to judge (behaviours.judged, for each mapped test
     file that exists), since its review counts for that, not for what is there when it is saved. Never raises."""
-    if not reviewer_model(data) or not data.get("agent_id") or not ctx.work.is_dir():
+    if not reviewer_name(data) or not data.get("agent_id") or not ctx.work.is_dir():
         return
     record = agent_record(ctx, "given", data["agent_id"])
     try:
@@ -1239,8 +1285,8 @@ def note_given(ctx, data):
         if mod is None:
             raise RuntimeError(why)
         intent, tmap = mod.parse_intent(read_or_none(ctx.intent) or ""), mod.load_map(ctx.work)[0] or {}
-        keep_record(ctx, record, {rel: mod.judged(ctx.root, ctx.work, intent, tmap, rel)
-                                  for rel in tmap if (ctx.root / rel).is_file()})
+        given = {rel: mod.judged(ctx.root, ctx.work, intent, tmap, rel) for rel in tmap if (ctx.root / rel).is_file()}
+        keep_record(ctx, record, dict(given, **{RUN_KEY: os.urandom(8).hex()}))
     except Exception as e:
         ctx.log(f"what {data.get('agent_type')} is given wasn't recorded: {type(e).__name__}: {e}")
         try:   # the save must find a start it can't read back, not one that nobody saw
@@ -1266,15 +1312,16 @@ def given_to(ctx, data, rel):
     return (given[rel], None) if rel in given else (None, "it was missing or not mapped when its reviewer started")
 
 
-def own_model(folder):
-    """The model of the only reviewer this folder of reviews/ names: `haiku`, but also `haiku-5-5`, where that reviewer
-    sometimes writes (issue 87). None when it names none or several: reviewers at work together would share it."""
-    named = [m for m in REVIEWERS.values() if m in folder.casefold()]
+def own_reviewer(folder):
+    """The only reviewer this folder of reviews/ names: `promises`, but also `test-reviewer-promises`, as reviewers
+    sometimes write in a folder of their own making (issue 87). None when it names none or both: reviewers at work
+    together would share it."""
+    named = [n for n in REVIEWERS.values() if n in folder.casefold()]
     return named[0] if len(named) == 1 else None
 
 
-def own_saves(ctx, model, cmd):
-    """[(file, its test file)] for the reviews a shell command of reviewer `model` names, in its own folder first, then
+def own_saves(ctx, reviewer, cmd):
+    """[(file, its test file)] for the reviews a shell command of this reviewer names, in its own folder first, then
     in each stray one. The file's name is enough: commands often reach the folder with `cd` or a variable."""
     mod = behaviours_module()[0]
     tmap = (mod.load_map(ctx.work)[0] if mod is not None else None) or {}
@@ -1287,8 +1334,8 @@ def own_saves(ctx, model, cmd):
         return []
     base = ctx.work / REVIEWS_DIR
     there = base.iterdir() if base.is_dir() else []
-    strays = sorted(f for f in there if f.name != model and own_model(f.name) == model)
-    return [(folder / (mod.key_of(rel) + ".md"), rel) for folder in [base / model] + strays for rel in named]
+    strays = sorted(f for f in there if f.name != reviewer and own_reviewer(f.name) == reviewer)
+    return [(folder / (mod.key_of(rel) + ".md"), rel) for folder in [base / reviewer] + strays for rel in named]
 
 
 def review_there(f):
@@ -1300,9 +1347,9 @@ def review_there(f):
 def note_before(ctx, data, cmd):
     """Before a test reviewer's shell command that names reviews of its own: keeps what is there (review_there), so that
     what the command itself writes can be told from it. Never raises."""
-    model = reviewer_model(data)
+    reviewer = reviewer_name(data)
     try:
-        saves = own_saves(ctx, model, cmd) if model else []
+        saves = own_saves(ctx, reviewer, cmd) if reviewer else []
         if saves:
             keep_record(ctx, agent_record(ctx, "before", data.get("agent_id"), data.get("tool_use_id")),
                         {f.relative_to(ctx.work).as_posix(): review_there(f) for f, _ in saves})
@@ -1314,11 +1361,11 @@ def seal_shell_saves(ctx, data):
     """After a test reviewer's shell command: a review of its own that the command names, and whose text is new since
     just before, is its save, and counts like one made with the Write tool. The hook can't see which files a command
     changed, so a text that was already there is somebody's, nobody knows whose: it isn't sealed. Never raises."""
-    model = reviewer_model(data)
-    if not model:
+    reviewer = reviewer_name(data)
+    if not reviewer:
         return
     try:
-        saves = own_saves(ctx, model, str((data.get("tool_input") or {}).get("command") or ""))
+        saves = own_saves(ctx, reviewer, str((data.get("tool_input") or {}).get("command") or ""))
         if not saves:
             return
         record = agent_record(ctx, "before", data.get("agent_id"), data.get("tool_use_id"))
@@ -1333,18 +1380,19 @@ def seal_shell_saves(ctx, data):
             if rel in sealed or not now or now == was:
                 continue
             if was is False:
-                ctx.log(f"review not sealed ({model}, {rel}): what was there before the command couldn't be read")
+                ctx.log(f"review not sealed ({reviewer}, {rel}): what was there before the command couldn't be read")
                 continue
             sealed.add(rel)   # its own folder comes first: a stray copy of the same save is left alone
-            said.append(seal_review_write(ctx, model, f.name, data, f))
+            said.append(seal_review_write(ctx, reviewer, f.name, data, f))
         tell_rounds(said)
     except Exception as e:
-        ctx.log(f"review not sealed ({model}, saved through the shell): {type(e).__name__}: {e}")
+        ctx.log(f"review not sealed ({reviewer}, saved through the shell): {type(e).__name__}: {e}")
 
 
-def seal_review_write(ctx, model, name, data=None, saved=None):
-    """A test reviewer just wrote reviews/<model>/<name>, or `saved` in a stray folder of its own, which is then copied
-    there: seal it with the fingerprints of the test file, the claimed behaviours and the mutation report it was given.
+def seal_review_write(ctx, reviewer, name, data=None, saved=None):
+    """A test reviewer just wrote reviews/<reviewer>/<name>, or `saved` in a stray folder of its own, which is then copied
+    there: seal it with the fingerprints of the test file, the claimed behaviours and the mutation report it was given,
+    which also puts its points in this reviewer's list.
     Whatever goes wrong leaves the review unsealed (it doesn't count) and is logged, never raised. Returns the round's
     summary for the human when this review ends one (round_summary), else None."""
     try:
@@ -1364,21 +1412,21 @@ def seal_review_write(ctx, model, name, data=None, saved=None):
         intent = mod.parse_intent(read_or_none(ctx.intent) or "")
         given, why = given_to(ctx, data, rel) if rel in tmap else (None, f"{rel} is not in {mod.MAP_NAME}")
         if not why:
-            own = mod.review_file(ctx.work, model, rel)
+            own = mod.review_file(ctx.work, reviewer, rel)
             if saved is not None and not (own.exists() and os.path.samefile(str(saved), str(own))):
                 own.parent.mkdir(exist_ok=True)
                 replace_file(own, saved.read_bytes())
-            why = mod.seal_review(ctx.root, ctx.work, intent, tmap, model, rel, given)
-        ctx.log(f"review not sealed ({model}, {rel}): {why}" if why else f"review sealed: {model} {rel}")
+            why = mod.seal_review(ctx.root, ctx.work, intent, tmap, reviewer, rel, given, run_of(ctx, data))
+        ctx.log(f"review not sealed ({reviewer}, {rel}): {why}" if why else f"review sealed: {reviewer} {rel}")
         if not why:
-            fields = metrics_helper("review_fields", read_or_none(ctx.work / REVIEWS_DIR / model / name) or "")
+            fields = metrics_helper("review_fields", read_or_none(ctx.work / REVIEWS_DIR / reviewer / name) or "")
             verdict, behaviours, judged = fields or (None, {}, {})
-            earlier = metrics_helper("count", ctx.work, "review", {"model": model, "file": rel}) or 0
-            seal = given or (mod.read_seals(ctx.work) or {}).get(f"{model}/{key}")   # the version it was given
-            metric(ctx, data, "review", model=model, file=rel, verdict=verdict, behaviours=behaviours,
-                   mutants_judged=judged, round=earlier + 1,
+            earlier = metrics_helper("count", ctx.work, "review", {"reviewer": reviewer, "file": rel}) or 0
+            seal = given or (mod.read_seals(ctx.work) or {}).get(f"{reviewer}/{key}")   # the version it was given
+            metric(ctx, data, "review", reviewer=reviewer, file=rel, verdict=verdict, behaviours=behaviours,
+                   mutants_judged=judged, round=earlier + 1, **(mod.open_and_notes(ctx.work, reviewer, rel) or {}),
                    fingerprint=seal.get("file") if isinstance(seal, dict) else None)
-            return round_summary(ctx, mod, intent, tmap, rel)
+            return round_summary(ctx, mod, in_force(ctx, intent), tmap, rel, reviewer)
     except Exception as e:
         ctx.log(f"review not sealed: {type(e).__name__}: {e}")
 
@@ -1389,23 +1437,25 @@ def tell_rounds(summaries):
         emit_json({"systemMessage": "\n".join(s for s in summaries if s)})
 
 
-def round_summary(ctx, mod, intent, tmap, rel):
-    """When a file's review round ends (its third fresh review, or two that agree): each model's one-line verdict, for
-    the human (tell_rounds). None before that. A courtesy: whatever fails here is logged, and the seal stands."""
+def round_summary(ctx, mod, intent, tmap, rel, reviewer):
+    """When a file's review round ends (both reviews count, or a repeat review rejects, as only its reviewer was asked):
+    each reviewer's one-line verdict, for the human (tell_rounds). None before that. A courtesy: whatever fails here is
+    logged, and the seal stands."""
     try:
         fresh = mod.fresh_verdicts(ctx.root, ctx.work, intent, tmap, rel)
-        votes = list(fresh.values())
-        accepts, rejects = votes.count("ACCEPT"), votes.count("REJECT")
-        if len(fresh) < 3 and accepts < 2 and rejects < 2:
+        repeat = all(mod.review_file(ctx.work, name, rel).exists() for name in mod.REVIEWERS)
+        if len(fresh) < len(mod.REVIEWERS) and not (repeat and fresh.get(reviewer) == "REJECT"):
             return None
-        outcome = "accepted" if accepts >= 2 else "rejected" if rejects >= 2 else "no quorum"
-        lines = [f"[Lodestar] review round for {rel}: {outcome} ({accepts} ACCEPT, {rejects} REJECT)"]
-        for model in mod.REVIEW_MODELS:
-            if model not in fresh:
-                lines.append(f"- {model}: no current review")
+        outcome = mod.review_status(ctx.root, ctx.work, intent, tmap, rel)[0]
+        votes = list(fresh.values())
+        lines = [f"[Lodestar] review round for {rel}: {outcome} ({votes.count('ACCEPT')} ACCEPT, "
+                 f"{votes.count('REJECT')} REJECT)"]
+        for name in mod.REVIEWERS:
+            if name not in fresh:
+                lines.append(f"- {name}: no current review")
                 continue
-            finding = first_finding(read_or_none(mod.review_file(ctx.work, model, rel)) or "")
-            lines.append(f"- {model}: {fresh[model] or 'no verdict line'}" + (f" — {finding}" if finding else ""))
+            finding = first_finding(read_or_none(mod.review_file(ctx.work, name, rel)) or "")
+            lines.append(f"- {name}: {fresh[name] or 'no verdict line'}" + (f" — {finding}" if finding else ""))
         return "\n".join(lines)
     except Exception as e:
         ctx.log(f"review round summary skipped: {type(e).__name__}: {e}")
@@ -1413,15 +1463,13 @@ def round_summary(ctx, mod, intent, tmap, rel):
 
 
 def first_finding(text):
-    """The first item under a review's `## Findings`, as one short line; "" when there is none."""
+    """The first item under a review's `## Blocking` (or `## Findings`), as one short line; "" when there is none."""
     inside = False
     for line in text.splitlines():
         if line.startswith("## "):
-            if inside:
-                break
-            inside = line[3:].strip().lower() == "findings"
+            inside = line[3:].strip().lower() in ("blocking", "findings")
             continue
-        item = re.sub(r"^\s*[-*]\s*", "", line).strip()
+        item = re.sub(r"^\s*(?:[-*]|\d+[.)])\s*", "", line).strip()
         if inside and item and item.lower() not in ("none", "none."):
             return one_line(item, 80)
     return ""
@@ -1465,8 +1513,8 @@ def progress_to_stderr(msg):
 
 def behaviour_problems(ctx, c, results=None):
     """The behaviour flow's own done conditions: (problems, notes), one line each. Problems make check fail
-    (coverage against test-map.json, every changed test file mapped, every mapped file accepted by the review
-    quorum); notes are shown and never fail (a deleted test file, a non-Python target). Anything that can't be
+    (coverage against test-map.json, every changed test file mapped, every mapped file accepted by both test
+    reviewers); notes are shown and never fail (a deleted test file, a non-Python target, points left behind). Anything that can't be
     evaluated is a problem, never a pass. `results` (a dict, for the stage list) gets the counts per stage."""
     results = {} if results is None else results
     mod, why = behaviours_module()
@@ -1484,10 +1532,11 @@ def behaviour_problems(ctx, c, results=None):
         reviews = mod.review_problems(ctx.root, ctx.work, c, tmap)
         present = [rel for rel in sorted(tmap) if (ctx.root / rel).is_file()]
         results["reviews"] = (len(present) - len(reviews), len(present),
-                              any(" rejected by " in p for p in reviews))
+                              any(" rejected by " in p or " review limit reached " in p for p in reviews))
         needs = [rel for rel in present if mod.python_targets(c, tmap[rel])]
         results["mutants"] = (sum(1 for rel in needs if mod.mutants_fp(ctx.work, rel) is not None), len(needs))
-        return problems + more + reviews, notes + more_notes + mod.mutation_notes(ctx.work, tmap)
+        return problems + more + reviews, (notes + more_notes + mod.mutation_notes(ctx.work, tmap)
+                                              + mod.review_notes(ctx.root, ctx.work, c, tmap))
     except Exception as e:
         results["tests"] = [f"{type(e).__name__}: {e}"]
         return [f"behaviour flow can't be evaluated: {type(e).__name__}: {e}"], []
@@ -1983,10 +2032,16 @@ def hook_session_start(ctx, data):
 def cached_check(ctx):
     """(ok, report) of the last check kept in .check-cache (by the Stop hook or `check`), or None. Read only: never
     runs a check, so it may be stale; anything unreadable is None."""
+    cached = read_cache(ctx)
+    return (cached["ok"], cached["report"]) if cached else None
+
+
+def read_cache(ctx):
+    """.check-cache as store_check() wrote it, or None when it is missing, unreadable or of another shape."""
     try:
         cached = json.loads(ctx.check_cache.read_text())
         if isinstance(cached, dict) and isinstance(cached.get("ok"), bool) and isinstance(cached.get("report"), str):
-            return cached["ok"], cached["report"]
+            return cached
     except Exception:
         pass
     return None
@@ -2042,11 +2097,47 @@ def task_state(ctx):
     return parts["head"] + items + parts["open"]
 
 
+def in_force(ctx, intent):
+    """The parsed INTENT.md with its review decisions only while it is approved as it stands: a line that the human
+    hasn't approved accepts no point. `check` stops at such a change before it judges any review; this keeps what the
+    reviewers and the human are told true meanwhile."""
+    return intent if ctx.approved() else dict(intent, decisions={})
+
+
+def reviewer_lists(ctx, data, room):
+    """For a test reviewer that starts or is resumed: its lists (behaviours.lists_for) in at most `room` characters,
+    the files with open points first, and the folder of the ones left out. None for anyone else, or with no list yet.
+    Never raises: a reviewer without this message still reads the whole file."""
+    name = reviewer_name(data)
+    if not name:
+        return None
+    try:
+        mod, why = behaviours_module()
+        if mod is None:
+            raise RuntimeError(why)
+        tmap = mod.load_map(ctx.work)[0] or {}
+        entries = mod.lists_for(ctx.root, ctx.work, in_force(ctx, mod.parse_intent(read_or_none(ctx.intent) or "")), tmap,
+                                name)
+        if not entries:
+            return None
+        text = ("Your lists from earlier rounds, one per file. For the file under review, check its list first: give "
+                "each point a status, then read what changed since the version you last judged.")
+        for n, (line, _) in enumerate(entries):
+            left = f"\n- {len(entries) - n} more: one list per file in {ctx.rel(ctx.work)}/.points/{name}/"
+            if len(text) + len(line) + 1 + len(left) > room:
+                return text + left
+            text += "\n" + line
+        return text
+    except Exception as e:
+        ctx.log(f"the lists of {data.get('agent_type')} weren't given: {type(e).__name__}: {e}")
+        return None
+
+
 def hook_subagent_start(ctx, data):
     """Gives a subagent (a reviewer, the evaluator, an implementer) the task's state as additionalContext, so it
-    starts from it instead of re-reading files. Within the budget: the open conditions first, then the items
-    whole, or one line each, or cut, naming the file that holds them. Nothing when the branch has no task; never
-    runs a check."""
+    starts from it instead of re-reading files. Within the budget: the open conditions first, then a test reviewer's
+    lists, then the items whole, or one line each, or cut, naming the file that holds them. Nothing when the branch
+    has no task; never runs a check."""
     note_given(ctx, data)
     parts = task_parts(ctx)
     if not parts:
@@ -2054,6 +2145,9 @@ def hook_subagent_start(ctx, data):
     fit = Fitter()
     fit.must("\n".join([f"[Lodestar] The task on branch \"{ctx.branch}\" (working folder {ctx.rel(ctx.work)}/):"]
                        + parts["head"][:3] + parts["open"]))
+    told = reviewer_lists(ctx, data, fit.room() // 2)
+    if told:
+        fit.must(told)
     title = parts["head"][3]
     items = [f"- {i.get('id')}: {i.get('text')}" for i in parts["items"]] or ["- (none readable)"]
     full = "\n".join([title] + items)
@@ -2284,8 +2378,8 @@ def named_agent(agent, names):
     return next((n for n in names if agent == n or agent.endswith(":" + n)), None)
 
 
-def reviewer_model(data):
-    """The model of the test reviewer running this tool call (from its agent_type), or None for anyone else."""
+def reviewer_name(data):
+    """Which test reviewer runs this tool call, `promises` or `tests` (from its agent_type), or None for anyone else."""
     name = named_agent(data.get("agent_type"), REVIEWERS)
     return REVIEWERS[name] if name else None
 
@@ -2310,14 +2404,14 @@ def model_override(data):
 
 
 def review_folder_target(ctx, path):
-    """(model, file name) when `path` is directly inside a folder that names one model (own_model) under the working
+    """(reviewer, file name) when `path` is directly inside a folder that names one reviewer (own_reviewer) under the working
     folder's reviews/, ("", "") for any other path under reviews/, None outside it."""
     if not ctx._under(path, ctx.work / REVIEWS_DIR):
         return None
     base = len(ctx.key(ctx.work / REVIEWS_DIR))
     parts = tuple((ctx.canon_rel(path) or "").split("/"))[base:]   # spelled as on disk where it exists
-    if len(parts) == 2 and own_model(parts[0]):
-        return own_model(parts[0]), parts[1]
+    if len(parts) == 2 and own_reviewer(parts[0]):
+        return own_reviewer(parts[0]), parts[1]
     return "", ""
 
 
@@ -2577,17 +2671,17 @@ def hook_pre_tool(ctx, data):
         decide("deny", "Intent mode: only the example-mapper agent writes mapping.md. Run that agent on draft.md.")
     review = review_folder_target(ctx, path)
     if review is not None:
-        own = reviewer_model(data)
+        own = reviewer_name(data)
         if own and review[0] == own and review[1].endswith(".md"):
             return
         ctx.log(f"deny review-by-{data.get('agent_type') or 'main-session'}")
-        decide("deny", "Intent mode: only test-reviewer-<model> writes reviews, and only its own file "
-                       f"{REVIEWS_DIR}/<model>/<key>.md. Run that reviewer agent on the test file.")
+        decide("deny", "Intent mode: only test-reviewer-<name> writes reviews, and only its own file "
+                       f"{REVIEWS_DIR}/<name>/<key>.md. Run that reviewer agent on the test file.")
     if ctx.is_protected(path) and no_prompts(data):
         ctx.log(f"deny protected-in-{data.get('permission_mode')} {ctx.canon_rel(path)}")
         decide("deny", "Intent mode: this permission mode skips approval prompts, so the source of truth "
                        "can't be changed now. Ask the human to switch to a mode with prompts (or to edit "
-                       "it themselves and run intent.py approve).")
+                       f"it themselves and run `{approve_cmd(ctx)}` in a terminal).")
     if ctx.is_protected(path):
         unformatted = format_refusal(ctx, path, data)
         if unformatted:
@@ -2650,7 +2744,8 @@ def pre_bash(ctx, data):
         decide("deny", "Intent mode: " + msg)
     if (APPROVE_CMD.search(cmd)
             or re.search(r"(env\s+(-\S+\s+)*-u\s*|unset\s+)CLAUDECODE\b", cmd)):
-        deny("approve", "approving the intent is the human's job, in their own terminal.")
+        deny("approve", "approving the intent is the human's job, in their own terminal. The command, which works "
+             f"from any folder: `{approve_cmd(ctx)}`.")
     if CLOSE_CMD.search(cmd):
         deny("close", "closing the task is the human's job: ask them to type /lodestar:close "
              f"(or to run `{script_cmd()} close` in a terminal).")
@@ -2661,12 +2756,12 @@ def pre_bash(ctx, data):
     for target in REDIRECT.findall(cmd):
         parts = cf(re.sub("[\"')]", "", target)).split("/")   # quoted, or the last word of a `( … )`
         # A reviewer's own review is let through: seal_shell_saves recognises it once the command has run.
-        own = parts[-3:-2] == [REVIEWS_DIR] and own_model(parts[-2]) == (reviewer_model(data) or "")
+        own = parts[-3:-2] == [REVIEWS_DIR] and own_reviewer(parts[-2]) == (reviewer_name(data) or "")
         if parts[-1] in [cf(n) for n in SOURCE_FILES + KIT_FILES] or \
                 (named and any(p in KIT_DIRS + (() if own else (REVIEWS_DIR,)) for p in parts[:-1])):
             deny("redirect", "change INTENT.md / criteria.json only with the edit tools (the human approves). "
                  "eval.md, mapping.md and reviews/ are each written by their own agent (intent-evaluator, "
-                 "example-mapper, test-reviewer-<model>) with its Write tool: written any other way, they don't "
+                 "example-mapper, test-reviewer-<name>) with its Write tool: written any other way, they don't "
                  "count. The kit's other files are its own.")
     for part in re.split(r"[;&|\n]", cmd):   # one simple command at a time
         rm = RM_ARGS.search(part)
@@ -2891,7 +2986,7 @@ def hook_post_tool(ctx, data):
                **(metrics_helper("mapping_fields", read_or_none(ctx.mapping) or "") or {}))
         return
     review = review_folder_target(ctx, path)
-    if review and review[0] and review[0] == reviewer_model(data):
+    if review and review[0] and review[0] == reviewer_name(data):
         tell_rounds([seal_review_write(ctx, review[0], review[1], data, Path(path))])
         return
     k, w = ctx.key(path), ctx.key(ctx.work)
@@ -2990,21 +3085,23 @@ def read_blocks(path):
         return 0, None, 0
 
 
-def check_key(ctx, c):
+def check_key(ctx, c, instead=None):
     """Fingerprint of everything check() reads: the code, the source of truth and every protected file (read
     directly, since the code fingerprint leaves out what git ignores), the approval record, the verdict, the trace
     and the kit itself. Byte-identical inputs give the same result, so the Stop hook may reuse it. In the behaviour
     flow it also covers the review state (map, seals, reviews, mutation reports, the mapping) and the commit the
     test guard compares with, which the tree fingerprint doesn't see. The root ROADMAP.md is left out (verdict_tree),
     so the closing walk's roadmap edit reuses the result; a verify command that reads it isn't rerun for that
-    change alone (docs/limitations.md)."""
+    change alone (docs/limitations.md). `instead` ({file: content}) stands for these files' own content: done_key's
+    way to fingerprint a state other than the one on disk."""
+    instead = instead or {}
     h = hashlib.sha256()
     try:
         protected = ctx.protected_files()   # INTENT.md, criteria.json, protected tests, the spec
     except Exception:
         protected = [ctx.intent, ctx.criteria]
     module = os.environ.get("INTENT_BEHAVIOURS_MODULE") or "behaviours"   # the one behaviours_module() loads
-    kit = [Path(__file__), HERE / "behaviours.py", HERE / "mutants.py", HERE / "integrity.py"]
+    kit = [Path(__file__), HERE / "behaviours.py", HERE / "mutants.py", HERE / "integrity.py", HERE / "points.py"]
     if MODULE_NAME.match(module):
         kit.append(HERE / f"{module}.py")
     h.update(b"module\0" + module.encode() + b"\0")
@@ -3014,8 +3111,8 @@ def check_key(ctx, c):
     h.update(str(ctx.verdict_tree()).encode())   # ROADMAP.md aside: a roadmap-only change reuses the result
     h.update(b"guard\0" + guard_start(ctx).encode() + b"\0")
     for f in files:
-        h.update(file_state(f))
-    for folder in (ctx.work / REVIEWS_DIR, ctx.work / ".mutants"):   # what the review quorum reads, file by file
+        h.update(b"I" + len(instead[f]).to_bytes(8, "big") + instead[f] if f in instead else file_state(f))
+    for folder in (ctx.work / REVIEWS_DIR, ctx.work / ".mutants", ctx.work / ".points"):   # what decides on a review
         h.update(b"dir" + file_state(folder)[:1])
         try:
             entries = sorted(folder.rglob("*"))
@@ -3025,6 +3122,59 @@ def check_key(ctx, c):
             name = str(f.relative_to(folder)).encode()
             h.update(len(name).to_bytes(8, "big") + name + file_state(f))
     return h.hexdigest()
+
+
+ACTIVE_STATUS = {"INTENT.md": re.compile(r"^(Status:[ \t]*)active(?=[ \t\r]*$)", re.I | re.M),
+                 "criteria.json": re.compile(r'("status"\s*:\s*")active(?=")')}
+
+
+def marked_done(source, text):
+    """The task's source file (`source` is its name) with its status switched from active to done and not a byte more
+    changed, or None when that can't be told: the first match must be the task's own status."""
+    new = ACTIVE_STATUS[source].sub(r"\1done", text, count=1)
+    if source == "criteria.json":
+        return new if json.loads(new) == dict(json.loads(text), status="done") else None
+    mod, _ = behaviours_module()
+    same = mod.requirements_text(new) == mod.requirements_text(text)
+    return new if same and mod.parse_intent(new)["status"] == "done" else None
+
+
+def done_key(ctx, c):
+    """check_key() of this approved task once it is marked done: the same for an active task and for that task after
+    the approved switch, and different after any other change. Approving the switch also rewrites the approval record
+    (its date, the switched file's fingerprint) and the record's own fingerprint in the integrity manifest: these
+    three are left out, since approved() has just compared them with the files. The root ROADMAP.md, which check_key
+    leaves out, counts here (tree). None when it can't be told."""
+    try:
+        if not ctx.approved():
+            return None
+        source = ctx.intent if ctx.flow() == "behaviours" else ctx.criteria
+        text = source.read_bytes().decode("utf-8")
+        if not is_done(ctx):
+            text = marked_done(source.name, text)
+        record = ctx.read_lock()
+        del record["approved_at"], record["hashes"][ctx.rel(source)]
+        mod, _ = kit_module("integrity")
+        manifest = {name: v for name, v in mod.read(ctx.work).items() if name != ctx.lock.name}
+        key = check_key(ctx, c, {source: text.encode("utf-8"),
+                                 ctx.lock: json.dumps(record, sort_keys=True).encode(),
+                                 ctx.work / mod.NAME: json.dumps(manifest, sort_keys=True).encode()})
+        return f"{key} {ctx.tree()}"
+    except Exception:   # e.g. a status that isn't there to switch: the check then runs, as before
+        return None
+
+
+def is_done(ctx):
+    """Is the task marked done? False when that can't be read."""
+    task = ctx.load_criteria()
+    return isinstance(task, dict) and task.get("status") == "done"
+
+
+def only_marked_done(ctx, c, cached):
+    """Is this stored result (read_cache) green, and the approved switch to done the only change since? Only a check
+    of a task not yet done records "done_key", so nothing else is ever reused this way."""
+    return bool(cached and cached["ok"] and cached.get("done_key") and is_done(ctx)
+                and cached["done_key"] == done_key(ctx, c))
 
 
 def guard_start(ctx):
@@ -3307,31 +3457,33 @@ def file_state(f):
 
 def stop_check(ctx, c, data=None):
     """check() for the Stop hook: reuses the last result when its inputs are unchanged (a question-and-answer turn
-    must not rerun minutes of tests). Returns (ok, report, how). Anything wrong with the cache means a full run."""
-    key = check_key(ctx, c)
-    try:
-        cached = json.loads(ctx.check_cache.read_text())
-        if (isinstance(cached, dict) and cached.get("key") == key and isinstance(cached.get("ok"), bool)
-                and isinstance(cached.get("report"), str)):
-            metric_check(ctx, data, cached["ok"], cached["report"], "reused", 0)
-            return cached["ok"], cached["report"], "reused"
-    except Exception:
-        pass
+    must not rerun minutes of tests), or when marking the task done is the only change since a green one. Returns
+    (ok, report, how). Anything wrong with the cache means a full run."""
+    key, tree = check_key(ctx, c), ctx.tree()
+    cached = read_cache(ctx)
+    if cached and (cached.get("key") == key or only_marked_done(ctx, c, cached)):
+        metric_check(ctx, data, cached["ok"], cached["report"], "reused", 0)
+        return cached["ok"], cached["report"], "reused"
     started = time.monotonic()
     ok, report = check(ctx, data=data)
     how = f"ran in {time.monotonic() - started:.1f} s"
-    store_check(ctx, c, key, ok, report)
+    store_check(ctx, c, key, ok, report, tree)
     return ok, report, how
 
 
-def store_check(ctx, c, key, ok, report):
+def store_check(ctx, c, key, ok, report, tree):
     """Keeps a check result for reuse (the Stop hook, close --if-finished), unless an input changed while it ran:
-    then the result belongs to no single state. Never creates the working folder."""
+    then the result belongs to no single state. A green result of a task not yet done also keeps the key its approved
+    switch to done will have (only_marked_done), unless the root ROADMAP.md, which `key` leaves out, changed meanwhile:
+    `tree` is ctx.tree() from before the run. Never creates the working folder."""
+    kept = {"key": key, "ok": ok, "report": report}
+    if ok and not is_done(ctx) and tree == ctx.tree():
+        kept["done_key"] = done_key(ctx, c)
     if check_key(ctx, c) != key or not ctx.work.is_dir():
         return
     tmp = ctx.check_cache.with_name(f".check-cache.{os.getpid()}")
     try:
-        tmp.write_text(json.dumps({"key": key, "ok": ok, "report": report}))
+        tmp.write_text(json.dumps(kept))
         os.replace(str(tmp), str(ctx.check_cache))   # whole or not at all, even with two sessions stopping
     except OSError:
         try:
@@ -3388,6 +3540,65 @@ def unreadable_report(ctx):
     if gone and lock is not None and lock["hashes"].get(ctx.rel(ctx.criteria)) is None:
         return f"✗ {ctx.rel(ctx.intent)} is missing: restore the approved version (approval needed)."
     return f"✗ {ctx.rel(ctx.criteria)} is missing or not valid JSON: fix it (approval needed)."
+
+
+def cannot_approve(ctx):
+    """Why the working folder holds nothing an approval could make count, or None. Approving it all the same would
+    say "Approved" over an intent that stays unapproved (see lock_problems)."""
+    flow = ctx.flow()
+    if flow == "conflict":
+        return "INTENT.md says `Flow: behaviours` but criteria.json exists; keep one flow (remove the line or the file)"
+    if flow == "behaviours":
+        return None
+    intent, criteria = ctx.intent.exists(), ctx.criteria.exists()
+    if not intent:
+        return "INTENT.md is missing" if criteria else "there is no intent for this branch in this checkout"
+    if criteria:
+        return None
+    return "criteria.json is missing" if flow == "criteria" else \
+        "INTENT.md has no `Flow: behaviours` line, and there is no criteria.json"
+
+
+def waiting_elsewhere(ctx):
+    """[(branch, command)] for the repository's other checkouts whose current branch has an intent to approve: the
+    human's terminal may be in the wrong one. A courtesy: a checkout that can't be read is left out."""
+    out = []
+    for line in (git("worktree", "list", "--porcelain", cwd=ctx.root) or "").splitlines():
+        if not line.startswith("worktree "):
+            continue
+        try:
+            path = Path(line[len("worktree "):]).resolve()
+            other = Ctx(str(path))
+            # git answers for the checkout around a folder that lost its own .git
+            if (other.active and other.root.resolve() == path != ctx.root.resolve()
+                    and cannot_approve(other) is None and not other.approved()):
+                out.append((other.branch, approve_cmd(other)))
+        except Exception:
+            continue
+    return out
+
+
+def cmd_approve(ctx):
+    """The human's approval in a terminal (run_hook has refused everyone else). Names the branch and the folder before
+    and after, and says "Approved" only once the intent is. Returns the exit code."""
+    where, why = f"branch {ctx.branch}, folder {ctx.work}", cannot_approve(ctx)
+    print(f"Branch: {ctx.branch}\nFolder: {ctx.work}")
+    if not why:
+        print(f"Intent: {state_summary(ctx)}")
+    for branch, command in waiting_elsewhere(ctx):
+        print(f"Another checkout has an intent waiting for approval, branch {branch}: `{command}`")
+    if why:
+        print(f"Nothing to approve here: {why}.")
+        return 1
+    if input("Approve the current version of the intent? Type YES: ").strip() != "YES":
+        sys.exit("Cancelled.")
+    try:
+        ctx.relock()
+        problems = ctx.lock_problems()
+    except OSError as e:
+        problems = [f"the approval can't be recorded ({e})"]
+    print(f"NOT approved: {'; '.join(problems)} ({where})" if problems else f"Approved: {where}")
+    return 1 if problems else 0
 
 
 def cmd_restore(ctx):
@@ -3765,9 +3976,9 @@ def cmd_close(ctx, yes, force=False, reuse=False, digest=True):
         settle_close(ctx, yes, force, reuse)
     except SystemExit:
         if digest:
-            print("\n" + insights_text(ctx))
+            print("\n" + closing_text(ctx))
         raise
-    print("\n" + insights_text(ctx))   # the last chance: the metrics go with the folder
+    print("\n" + closing_text(ctx))   # the last chance: the metrics go with the folder
     ctx.deleting = True   # from here on, an error may have deleted part of the folder
     shutil.rmtree(ctx.work)
     for d in (ctx.work.parent, ctx.work.parent.parent):   # .claude/work, then .claude, if left empty
@@ -3872,7 +4083,7 @@ def cmd_close_if_finished(ctx, yes):
         print(f"Not closed: the task isn't marked done yet (its status in {ctx.rel(source)} {state}), so "
               "the closing steps come first. Nothing was checked or deleted.")
         print("\n".join(archive_hint(ctx)))
-        print("\n" + insights_text(ctx))
+        print("\n" + closing_text(ctx))
         return
     real = sys.stderr
     sys.stderr = sys.stdout   # one stream: whatever close says reaches Claude in order
@@ -3884,7 +4095,7 @@ def cmd_close_if_finished(ctx, yes):
                 print(e.code)
             print("\nNot closed: nothing was deleted.")
             print("\n".join(archive_hint(ctx)))
-            print("\n" + insights_text(ctx))
+            print("\n" + closing_text(ctx))
     except Exception as e:   # e.g. a criteria.json marked done but malformed: say so instead of aborting the command
         partway = getattr(ctx, "deleting", False)
         print(f"\nNot closed: Lodestar stopped on an error ({type(e).__name__}: {e}). "
@@ -3892,7 +4103,7 @@ def cmd_close_if_finished(ctx, yes):
                  if partway else "Nothing was deleted: fix what the error names, then type /lodestar:close again."))
         print("\n".join(archive_hint(ctx)))
         if not partway:
-            print("\n" + insights_text(ctx))
+            print("\n" + closing_text(ctx))
     finally:
         sys.stderr = real
 
@@ -4262,10 +4473,16 @@ def run_hook(cmd, data, ctx):
             sys.stderr.write(f"[Intent mode] internal error ignored: {e}\n")
         return
     if cmd == "check":
+        cached = read_cache(ctx)
+        if only_marked_done(ctx, None, cached):   # the closing's last check: it verifies nothing new
+            progress_to_stderr("Reusing the last green check: marking the task done is the only change since.")
+            metric_check(ctx, data, True, cached["report"], "reused", 0)
+            print(cached["report"])
+            sys.exit(0)
         progress_to_stderr("Running the checks (every verify command; this can take a few minutes)...")
-        key = check_key(ctx, None)
+        key, tree = check_key(ctx, None), ctx.tree()
         ok, report = check(ctx, progress_to_stderr)
-        store_check(ctx, None, key, ok, report)   # so the second /lodestar:close run needn't rerun it
+        store_check(ctx, None, key, ok, report, tree)   # so the second /lodestar:close run needn't rerun it
         print(report)
         sys.exit(0 if ok else 1)
     if cmd == "status":
@@ -4288,11 +4505,8 @@ def run_hook(cmd, data, ctx):
         if not sys.stdin.isatty() or os.environ.get("CLAUDECODE"):
             sys.exit("REFUSED: manual approval must be done by a human, in a real terminal "
                      "(not from a Claude Code tool).")
-        print(f"Intent: {state_summary(ctx)}")
-        if input("Approve the current version of the intent? Type YES: ").strip() != "YES":
-            sys.exit("Cancelled.")
-        ctx.relock()
-        print("Approved.")
+        if cmd_approve(ctx):
+            sys.exit(1)
         return
     if cmd == "restore":
         sys.exit(cmd_restore(ctx))
